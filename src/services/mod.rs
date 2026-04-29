@@ -1,1 +1,1 @@
-pub mod lolapi;
+pub mod lol;
