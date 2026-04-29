@@ -1,4 +1,5 @@
 use std::error::Error;
+use serde_json::Value;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -8,7 +9,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn get_data() -> Result<String, Box<dyn Error>> {
+async fn get_data() -> Result<Value, Box<dyn Error>> {
     const LOL_API_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 
     let client = reqwest::Client::builder()
@@ -16,7 +17,7 @@ async fn get_data() -> Result<String, Box<dyn Error>> {
         .build()?;
 
     let response = client.get(LOL_API_URL).send().await?;
-    let response_text: String = response.text().await?;
+    let response_json: Value = response.json().await?;
 
-    Ok(response_text)
+    Ok(response_json)
 }
