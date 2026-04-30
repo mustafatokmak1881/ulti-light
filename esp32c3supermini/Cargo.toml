@@ -4,5 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# Sürümleri bir miktar yükseltmek sorunu çözecektir
 esp-hal = { version = "0.17.0", features = ["esp32c3"] }
-esp-backtrace = { version = "0.11.0", features = ["esp32c3", "panic-handler", "exception-handler", "println"] }
+esp-backtrace = { version = "0.11.1", features = ["esp32c3", "panic-handler", "exception-handler", "println"] }
+esp-println = { version = "0.9.1", features = ["esp32c3", "log"] } # Eğer doğrudan kullanıyorsanız{ version = "0.11.0", features = ["esp32c3", "panic-handler", "exception-handler", "println"] }
+
+[build]
+target = "riscv32imc-unknown-none-elf"
+
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --monitor"
+rustflags = [
+    "-C", "link-arg=-Tlinkall.x",
+    "-C", "force-frame-pointers",
+]
