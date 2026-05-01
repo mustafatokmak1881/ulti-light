@@ -99,10 +99,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 last_mp = current_mp;
 
-                // print!(
-                //     "\rŞampiyon: {:<12} | HP: %{:<3} | MP: %{:<3} | R: {:<12}",
-                //     my_champion, hp_pct, mp_pct, ulti_status_text
-                // );
+                print!(
+                    "\rŞampiyon: {:<12} | HP: %{:<3} | MP: %{:<3} | R: {:<12}",
+                    my_champion, hp_pct, mp_pct, ulti_status_text
+                );
                 io::stdout().flush().unwrap();
             }
             Err(_) => {
