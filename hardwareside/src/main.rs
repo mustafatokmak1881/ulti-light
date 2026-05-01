@@ -95,11 +95,11 @@ fn led_visual_on(led: &mut Output<'_>) {
     }
 }
 
-#[inline]
-fn delay_ms(ms: u64) {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(ms) {}
-}
+// #[inline]
+// fn delay_ms(ms: u64) {
+//     let start = Instant::now();
+//     while start.elapsed() < Duration::from_millis(ms) {}
+// }
 
 #[main]
 fn main() -> ! {
