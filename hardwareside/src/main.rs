@@ -2,6 +2,8 @@
 //! - `ULTI` → LED ~3 saniye hızlı yanıp söner.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
+//! LED çoğu C3 kartında **aktif-düşük**; `LED_ACTIVE_LOW` ile hizala.
+//!
 //! Satır sonu: `\n` veya `\r\n`
 
 #![no_std]
@@ -24,12 +26,39 @@ const ULTI_EFFECT_MS: u64 = 3000;
 /// Yanıp sönme periyodu (her kenarda toggle).
 const ULTI_BLINK_MS: u64 = 70;
 
+/// Çoğu ESP32-C3 kartında dahili LED **aktif-düşük** (GPIO LOW = yanar).
+/// Açılışta LED yanıyorsa `false`, ulti hiç görünmüyorsa `true` yapıp dene.
+const LED_ACTIVE_LOW: bool = true;
+
+#[inline]
+fn led_visual_off(led: &mut Output<'_>) {
+    if LED_ACTIVE_LOW {
+        led.set_high();
+    } else {
+        led.set_low();
+    }
+}
+
+#[inline]
+fn led_visual_on(led: &mut Output<'_>) {
+    if LED_ACTIVE_LOW {
+        led.set_low();
+    } else {
+        led.set_high();
+    }
+}
+
 #[main]
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    let mut led = Output::new(peripherals.GPIO8, Level::Low, OutputConfig::default());
+    let led_idle_level = if LED_ACTIVE_LOW {
+        Level::High
+    } else {
+        Level::Low
+    };
+    let mut led = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[hardwareside] LoL bridge. ULTI | STAT:...\r\n");
@@ -46,7 +75,7 @@ fn main() -> ! {
         if let Some((end_at, last_toggle)) = ulti_fx.take() {
             let now = Instant::now();
             if now >= end_at {
-                led.set_low();
+                led_visual_off(&mut led);
                 ulti_fx = None;
             } else {
                 if now - last_toggle >= Duration::from_millis(ULTI_BLINK_MS) {
@@ -69,7 +98,7 @@ fn main() -> ! {
                     let l = &line[..line_len];
                     if l == b"ULTI" {
                         let now = Instant::now();
-                        led.set_high();
+                        led_visual_on(&mut led);
                         ulti_fx = Some((
                             now + Duration::from_millis(ULTI_EFFECT_MS),
                             now,
