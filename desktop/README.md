@@ -24,6 +24,8 @@ Aynı tick’te birden fazla kenar varsa baytlar **OR** ile birleşir:
 | `0x06` | E + Q |
 | `0x07` | R + E + Q |
 
+**LED (firmware):** Pakette **R (`0x01`) biti varsa** uzun yanıp sönme (ulti). **R yokken** yalnızca E/Q vb. (`0x02`…`0x06`) ise LED bir kez nabız (kısa açık → kısa kapalı) verir, ardından **sürekli açık** kalır. `0x03`…`0x07` gibi R içeren değerlerde yine ulti efekti kullanılır.
+
 ## ESP onayı (firmware → masaüstü)
 
 Yetenek baytı `flags` olarak alınırsa ESP cevap olarak **`0x80 \| flags`** gönderir, ardından `\n` (ör. sadece ulti için `0x81`).
