@@ -112,23 +112,23 @@ fn main() -> ! {
         Level::Low
     };
     let mut led8 = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
-    let mut led0 = Output::new(preipherals.GPIO0, led_idle_level, OutputConfig::default());
+    let mut led0 = Output::new(peripherals.GPIO0, led_idle_level, OutputConfig::default());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
     let _ = serial.flush_tx();
 
   
-   for _ in 0..100 {
+   for _ in 0..1000 {
         led_visual_on(&mut led8);
-        delay_ms(200);
+        delay_ms(100);
         led_visual_off(&mut led8);
-        delay_ms(200);
+        delay_ms(100);
 
         led_visual_on(&mut led0);
-        delay_ms(200);
+        delay_ms(100);
         led_visual_off(&mut led0);
-        delay_ms(200);
+        delay_ms(100);
    }
 
 
@@ -144,10 +144,10 @@ fn main() -> ! {
             match fx {
                 LedFx::Ulti { end_at, last_toggle } => {
                     if now >= end_at {
-                        led_visual_off(&mut led);
+                        led_visual_off(&mut led8);
                         led_fx = None;
                     } else if now - last_toggle >= Duration::from_millis(ULTI_BLINK_MS) {
-                        led.toggle();
+                        led8.toggle();
                         led_fx = Some(LedFx::Ulti {
                             end_at,
                             last_toggle: now,
@@ -163,7 +163,7 @@ fn main() -> ! {
                     match phase {
                         SkillPulsePhase::HoldOn => {
                             if now - phase_start >= Duration::from_millis(SKILL_HOLD_MS) {
-                                led_visual_off(&mut led);
+                                led_visual_off(&mut led8);
                                 led_fx = Some(LedFx::SkillPulse {
                                     phase: SkillPulsePhase::GapOff,
                                     phase_start: now,
@@ -177,7 +177,7 @@ fn main() -> ! {
                         }
                         SkillPulsePhase::GapOff => {
                             if now - phase_start >= Duration::from_millis(SKILL_GAP_MS) {
-                                led_visual_on(&mut led);
+                                led_visual_on(&mut led8);
                                 led_fx = None;
                             } else {
                                 led_fx = Some(LedFx::SkillPulse {
@@ -209,7 +209,7 @@ fn main() -> ! {
                         if b != 0 && (b & 0x80) == 0 {
                             let now = Instant::now();
                             let has_r = (b & WIRE_BIT_R) != 0;
-                            led_visual_on(&mut led);
+                            led_visual_on(&mut led8);
                             if has_r {
                                 led_fx = Some(LedFx::Ulti {
                                     end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
@@ -227,7 +227,7 @@ fn main() -> ! {
                         }
                     } else if t.eq_ignore_ascii_case(b"ULTI") {
                         let now = Instant::now();
-                        led_visual_on(&mut led);
+                        led_visual_on(&mut led8);
                         led_fx = Some(LedFx::Ulti {
                             end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
                             last_toggle: now,
