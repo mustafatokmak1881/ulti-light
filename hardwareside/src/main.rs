@@ -1,6 +1,6 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
-//! - `ULTI` → R atılınca LED ~1.2s yanar.
-//! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır (ikinci monitörde görmek için).
+//! - `ULTI` → LED ~3 saniye hızlı yanıp söner.
+//! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
 //! Satır sonu: `\n` veya `\r\n`
 
@@ -19,7 +19,10 @@ use esp_hal::{
 esp_bootloader_esp_idf::esp_app_desc!();
 
 const LINE_CAP: usize = 192;
-const ULTI_LED_MS: u64 = 1200;
+/// Ulti efektinin toplam süresi.
+const ULTI_EFFECT_MS: u64 = 3000;
+/// Yanıp sönme periyodu (her kenarda toggle).
+const ULTI_BLINK_MS: u64 = 70;
 
 #[main]
 fn main() -> ! {
@@ -36,13 +39,22 @@ fn main() -> ! {
 
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
-    let mut ulti_until: Option<Instant> = None;
+    // (efekt bitiş anı, son toggle anı)
+    let mut ulti_fx: Option<(Instant, Instant)> = None;
 
     loop {
-        if let Some(until) = ulti_until {
-            if Instant::now() >= until {
-                ulti_until = None;
+        if let Some((end_at, last_toggle)) = ulti_fx.take() {
+            let now = Instant::now();
+            if now >= end_at {
                 led.set_low();
+                ulti_fx = None;
+            } else {
+                if now - last_toggle >= Duration::from_millis(ULTI_BLINK_MS) {
+                    led.toggle();
+                    ulti_fx = Some((end_at, now));
+                } else {
+                    ulti_fx = Some((end_at, last_toggle));
+                }
             }
         }
 
@@ -56,9 +68,13 @@ fn main() -> ! {
                 if line_len > 0 {
                     let l = &line[..line_len];
                     if l == b"ULTI" {
+                        let now = Instant::now();
                         led.set_high();
-                        ulti_until = Some(Instant::now() + Duration::from_millis(ULTI_LED_MS));
-                        let _ = tx.write(b"[hardwareside] ULTI -> LED\r\n");
+                        ulti_fx = Some((
+                            now + Duration::from_millis(ULTI_EFFECT_MS),
+                            now,
+                        ));
+                        let _ = tx.write(b"[hardwareside] ULTI -> LED efekt\r\n");
                         let _ = tx.flush_tx();
                     } else {
                         if l.starts_with(b"STAT:") {
