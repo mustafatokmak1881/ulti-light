@@ -1,7 +1,7 @@
 mod serial_link;
 mod services;
 
-use serial_link::{ascii_snippet, OptionalSerialPort};
+use serial_link::{ascii_snippet, AutoSerialPort};
 use std::error::Error;
 use std::io::{self, Write};
 use std::time::Duration;
@@ -13,9 +13,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut r_was_ready = false;
     let mut last_mp = 0.0;
 
-    let esp = OptionalSerialPort::try_open();
+    let esp = AutoSerialPort::start();
 
-    println!("LoL → ESP köprüsü. Ulti tespitinde seriye ULTI + STAT gönderilir.");
+    println!("LoL → ESP köprüsü. Ulti → seriye ULTI (ESP LED); bağlantı koparsa otomatik yeniden denenir.");
 
     loop {
         match services::lol::get_data().await {
@@ -82,13 +82,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 let champ_s = ascii_snippet(my_champion, 24);
                 let stat_line = format!("STAT:{champ_s}:{hp_pct}:{mp_pct}:{r_token}");
-                esp.send_line(&stat_line);
+                let _ = esp.send_line(&stat_line);
 
                 let mut ulti_status_text = "Beklemede";
 
                 if ulti_triggered {
                     println!("\n{} ULTİ ATTI!", my_champion);
-                    esp.send_line("ULTI");
+                    if !esp.send_line("ULTI") {
+                        eprintln!("ULTI seriye yazılamadı (ESP bağlı değil veya kopuk); bekleyin…");
+                    }
                     ulti_status_text = "!!! ATILDI !!!";
                     r_was_ready = false;
                 } else if r_was_ready {

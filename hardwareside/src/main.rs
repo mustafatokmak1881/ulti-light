@@ -1,4 +1,5 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
+//! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
 //! - `ULTI` → LED ~3 saniye hızlı yanıp söner.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
@@ -19,6 +20,24 @@ use esp_hal::{
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = s.split_first() {
+        if first == b' ' || first == b'\t' {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&last, rest)) = s.split_last() {
+        if last == b' ' || last == b'\t' {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    s
+}
 
 const LINE_CAP: usize = 192;
 /// Ulti efektinin toplam süresi.
@@ -61,7 +80,7 @@ fn main() -> ! {
     let mut led = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    let _ = serial.write(b"\r\n[hardwareside] LoL bridge. ULTI | STAT:...\r\n");
+    let _ = serial.write(b"\r\n[hardwareside] LoL bridge. PROBE | ULTI | STAT...\r\n");
     let _ = serial.flush_tx();
 
     let (mut rx, mut tx) = serial.split();
@@ -96,7 +115,11 @@ fn main() -> ! {
             if b == b'\n' {
                 if line_len > 0 {
                     let l = &line[..line_len];
-                    if l == b"ULTI" {
+                    let t = trim_ascii_ws(l);
+                    if t.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
+                        let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
+                        let _ = tx.flush_tx();
+                    } else if t.eq_ignore_ascii_case(b"ULTI") {
                         let now = Instant::now();
                         led_visual_on(&mut led);
                         ulti_fx = Some((
@@ -105,13 +128,11 @@ fn main() -> ! {
                         ));
                         let _ = tx.write(b"[hardwareside] ULTI -> LED efekt\r\n");
                         let _ = tx.flush_tx();
-                    } else {
-                        if l.starts_with(b"STAT:") {
-                            let _ = tx.write(b"[LOL] ");
-                            let _ = tx.write(&l[b"STAT:".len()..]);
-                            let _ = tx.write(b"\r\n");
-                            let _ = tx.flush_tx();
-                        }
+                    } else if t.starts_with(b"STAT:") {
+                        let _ = tx.write(b"[LOL] ");
+                        let _ = tx.write(&t[b"STAT:".len()..]);
+                        let _ = tx.write(b"\r\n");
+                        let _ = tx.flush_tx();
                     }
                 }
                 line_len = 0;
