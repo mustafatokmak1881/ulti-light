@@ -23,22 +23,34 @@ fn normalize_raw_cooldown(v: f64) -> f64 {
     }
 }
 
-/// Kalan bekleme süresi (saniye).
+/// `cooldown` / `cooldownRemaining` / `cooldownRemainingTime` arasında maksimum (aynı anda tutarsız
+/// olabiliyorlar). `cooldownRawValue` **buna karıştırılmaz**: hazır ultide bile taban süre gibi büyük
+/// kalabiliyor; `max(0, 90)` R’yi hiç hazır göstermez, LED ultiyi keser.
 ///
-/// İstemci farklı slotlarda `cooldown`, `cooldownRemaining`, `cooldownRawValue` birlikte dönebiliyor;
-/// biri sürekli 0 iken diğeri gerçek süreyi taşıyabiliyor (Miss Fortune vb.). Bu yüzden **tüm adayların
-/// maksimumu** alınır (kalan süre sinyali genelde en büyük tutarlı değerdir).
+/// Bu üç alan hiçbiri yoksa (veya hepsi `null`) yedek olarak `cooldownRawValue` kullanılır.
 pub fn ability_remaining_sec(ability: &Value) -> f64 {
-    let mut best = 0.0f64;
+    let mut explicit_best = 0.0f64;
+    let mut have_explicit = false;
     for key in ["cooldown", "cooldownRemaining", "cooldownRemainingTime"] {
-        if let Some(x) = nonneg_f64(ability.get(key).and_then(|j| j.as_f64())) {
-            best = best.max(x);
+        match ability.get(key) {
+            Some(v) if !v.is_null() => {
+                have_explicit = true;
+                if let Some(x) = nonneg_f64(v.as_f64()) {
+                    explicit_best = explicit_best.max(x);
+                }
+            }
+            _ => {}
         }
     }
-    if let Some(v) = nonneg_f64(ability.get("cooldownRawValue").and_then(|j| j.as_f64())) {
-        best = best.max(normalize_raw_cooldown(v));
+
+    if have_explicit {
+        return explicit_best;
     }
-    best
+
+    if let Some(v) = nonneg_f64(ability.get("cooldownRawValue").and_then(|j| j.as_f64())) {
+        return normalize_raw_cooldown(v);
+    }
+    0.0
 }
 
 /// Önceki kare `prev_cd`, bu kare `cd`. `latch_ready`: hazırlandı mı (beklemede).

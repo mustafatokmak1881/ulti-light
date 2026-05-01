@@ -27,7 +27,7 @@ Aynı tick’te birden fazla kenar varsa baytlar **OR** ile birleşir:
 
 **LED (firmware):** Pakette **R (`0x01`) biti varsa** uzun yanıp sönme (ulti). **R yokken** E/Q/W (`0x02`…`0x0E`, R yok) için LED bir kez nabız verir, sonra **sürekli açık** kalır. R içeren paketlerde yine ulti efekti kullanılır.
 
-**Masaüstü tespit:** İstemci bazen `cooldown`, bazen `cooldownRawValue` döner; kalan süre `services/lol.rs` içinde birleştirilir, hazır/eşik `ABILITY_CD_READY` ile ölçülür, bir kare kaçırılsa bile yükselen kenar yakalar.
+**Masaüstü tespit:** `cooldown` / `cooldownRemaining` birleştirilir; `cooldownRawValue` yalnızca bu alanlar yoksa kullanılır (hazır ultide Raw büyük kalıp R’yi sürekli CD gösterebilir). `ABILITY_CD_READY` eşiği ve yükselen kenar `skill_just_cast` içinde.
 
 ## ESP onayı (firmware → masaüstü)
 
