@@ -1,9 +1,8 @@
 mod serial_link;
 mod services;
 
-use serial_link::{ascii_snippet, AutoSerialPort, WIRE_ACK_BASE, WIRE_BIT_R};
+use serial_link::{ascii_snippet, AutoSerialPort, WIRE_BIT_R};
 use std::error::Error;
-use std::io::{self, Write};
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -14,13 +13,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut last_mp = 0.0;
 
     let esp = AutoSerialPort::start();
-
-    println!(
-        "LoL→ESP sadece ulti: tek bayt 0x{:02X}+LF; onay ESP 0x{:02X}|0x{:02X}+LF.",
-        WIRE_BIT_R,
-        WIRE_ACK_BASE,
-        WIRE_BIT_R
-    );
 
     // --- TEST kolaylığı (ESP LED): Sadece ulti değil, her can yüzdesi değişiminde de efekt görmek için
     // şu satırın ve döngü içindeki `TEST: HP değişimi` bloğunun yorumunu birlikte kaldırın.
@@ -99,30 +91,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 //     let _ = esp.send_bytes(&[WIRE_BIT_R, b'\n']);
                 // }
 
-                let mut ulti_status_text = "Beklemede";
-
                 if ulti_triggered {
-                    println!("\n@0x{:02X} {}", WIRE_BIT_R, my_champion);
-                    if !esp.send_bytes(&[WIRE_BIT_R, b'\n']) {
-                        eprintln!("0x{:02X} seriye yazılamadı (ESP yok/kopuk).", WIRE_BIT_R);
-                    }
-                    ulti_status_text = "!!! ATILDI !!!";
+                    let _ = esp.send_bytes(&[WIRE_BIT_R, b'\n']);
+                    println!("Ulti atıldı.");
                     r_was_ready = false;
-                } else if r_was_ready {
-                    ulti_status_text = "HAZIR";
                 }
 
                 last_mp = current_mp;
-
-                print!(
-                    "\rŞampiyon: {:<12} | HP: %{:<3} | MP: %{:<3} | R: {:<12}",
-                    my_champion, hp_pct, mp_pct, ulti_status_text
-                );
-                io::stdout().flush().unwrap();
             }
             Err(_) => {
-                print!("\rOyun verisi bekleniyor (Maça girin)...          ");
-                io::stdout().flush().unwrap();
                 r_was_ready = false;
             }
         }

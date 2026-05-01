@@ -20,4 +20,4 @@ Satır sonu `\n` ile biter.
 - **Uyumluluk:** metin `ULTI` → R gibi; onay `0x81` + `\n`
 - **Özet:** `STAT:…` → firmware `[LOL] …`
 
-Sabitler: `desktop/src/serial_link.rs`. ESP davranışı: `hardwareside/src/main.rs` (firmware hâlâ diğer bayrakları da anlayabilir; masaüstü artık göndermez).
+Ulti baytı sabiti: `WIRE_BIT_R` (`desktop/src/serial_link.rs`). ESP davranışı: `hardwareside/src/main.rs` (firmware hâlâ diğer bayrakları da anlayabilir; masaüstü artık göndermez).

@@ -20,17 +20,12 @@ const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 /// Tek bayt kablo yükü: alt 7 bit (bit7=0). Masaüstü yalnızca ulti için **`0x01`** gönderir; ESP LED + `0x81`+LF onaylar.
 pub const WIRE_BIT_R: u8 = 1 << 0;
 
-/// ESP onayı: `0x80 | flags` (tek bayt).
-pub const WIRE_ACK_BASE: u8 = 0x80;
-
 pub struct AutoSerialPort {
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
 }
 
 impl AutoSerialPort {
     pub fn start() -> Self {
-        print_available_ports();
-
         let inner = Arc::new(Mutex::new(None));
         let inner_reconnect = inner.clone();
         thread::spawn(move || reconnect_loop(inner_reconnect));
@@ -54,7 +49,6 @@ impl AutoSerialPort {
             && port.flush().is_ok();
         if !ok {
             *guard = None;
-            eprintln!("Seri yazım hatası — bağlantı sıfırlandı, yeniden aranıyor...");
         }
         ok
     }
@@ -71,38 +65,9 @@ impl AutoSerialPort {
         let ok = port.write_all(data).is_ok() && port.flush().is_ok();
         if !ok {
             *guard = None;
-            eprintln!("Seri yazım hatası — bağlantı sıfırlandı, yeniden aranıyor...");
         }
         ok
     }
-}
-
-fn print_available_ports() {
-    println!("--- Seri portlar ---");
-    match available_ports() {
-        Ok(ports) => {
-            if ports.is_empty() {
-                println!("(hiç port yok)");
-            }
-            for p in ports {
-                let extra = match &p.port_type {
-                    SerialPortType::UsbPort(u) => format!(
-                        " USB VID:PID {:04x}:{:04x} | {:?} | {:?}",
-                        u.vid,
-                        u.pid,
-                        u.manufacturer.as_deref().unwrap_or(""),
-                        u.product.as_deref().unwrap_or("")
-                    ),
-                    SerialPortType::BluetoothPort => String::from(" Bluetooth"),
-                    SerialPortType::Unknown => String::new(),
-                    SerialPortType::PciPort => String::from(" PCI"),
-                };
-                println!("  {} {}", p.port_name, extra);
-            }
-        }
-        Err(e) => eprintln!("Port listesi alınamadı: {e}"),
-    }
-    println!("--------------------");
 }
 
 fn forced_port_from_env_or_argv() -> Option<String> {
@@ -121,10 +86,6 @@ fn forced_port_from_env_or_argv() -> Option<String> {
 fn normalize_serial_path(path: &str) -> String {
     #[cfg(target_os = "macos")]
     if path.starts_with("/dev/tty.") {
-        eprintln!(
-            "Not: macOS'ta yazmak için /dev/cu.* kullanılıyor: {}",
-            path.replace("/dev/tty.", "/dev/cu.")
-        );
         return path.replace("/dev/tty.", "/dev/cu.");
     }
     path.to_string()
@@ -195,9 +156,7 @@ fn open_and_configure(path: &str) -> Result<Box<dyn serialport::SerialPort>, ser
 
 /// Port açık olsa bile gerçekten ulti-light firmware'i yanıtlıyor mu kontrol eder.
 fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
-    println!("El sıkışması: ESP'ye PROBE gönderiliyor, ULTI-LIGHT:OK bekleniyor…");
     if port.write_all(HANDSHAKE_PROBE).is_err() || port.flush().is_err() {
-        eprintln!("El sıkışması: yazılamadı.");
         return false;
     }
 
@@ -214,7 +173,7 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
                     .windows(HANDSHAKE_OK.len())
                     .any(|w| w == HANDSHAKE_OK)
                 {
-                    println!("El sıkışması başarılı — bağlantı aktif.");
+                    println!("Seri port bağlandı.");
                     return true;
                 }
                 if acc.len() > 1024 {
@@ -222,27 +181,18 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
                 }
             }
             Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
-            Err(e) => {
-                eprintln!("El sıkışması okuma hatası: {e}");
+            Err(_) => {
                 return false;
             }
         }
         thread::sleep(Duration::from_millis(10));
     }
 
-    eprintln!(
-        "El sıkışması zaman aşımı — bu port ulti-light ESP firmware'i olmayabilir (FLASH güncel mi?)."
-    );
     false
 }
 
 fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
     let forced = forced_port_from_env_or_argv();
-    if let Some(ref path) = forced {
-        println!("Sabit seri hedefi (yeniden bağlanma bu portta): {path}");
-    } else {
-        println!("Otomatik ESP seri portu aranıyor (USB takılınca bağlanır)…");
-    }
 
     loop {
         thread::sleep(Duration::from_millis(450));
@@ -265,7 +215,6 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
             continue;
         };
 
-        println!("Bağlantı deneniyor: {path}");
         match open_and_configure(&path) {
             Ok(mut p) => {
                 if !handshake_verify(&mut *p) {
@@ -274,7 +223,6 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 if let Ok(mut g) = inner.lock() {
                     if g.is_none() {
                         *g = Some(p);
-                        println!("Bağlantı sağlandı (doğrulandı): {path} @ 115200");
                     }
                 }
             }
@@ -297,13 +245,11 @@ fn spawn_stdout_mirror(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>
             };
             match port.read(&mut buf) {
                 Ok(n) if n > 0 => {
-                    print!("{}", String::from_utf8_lossy(&buf[..n]));
-                    let _ = io::stdout().flush();
+                    let _ = &buf[..n];
                 }
                 Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
                 Err(_) => {
                     *guard = None;
-                    eprintln!("ESP seri okuma koptu — yeniden bağlanılıyor…");
                 }
                 _ => {}
             }
