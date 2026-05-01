@@ -105,7 +105,7 @@ fn main() -> ! {
     } else {
         Level::Low
     };
-    let mut led = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
+    let mut led = Output::new(peripherals.GPIO0, led_idle_level, OutputConfig::default());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
