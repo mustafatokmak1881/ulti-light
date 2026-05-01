@@ -25,6 +25,6 @@ fn main() -> ! {
     loop {
         led.toggle();
         let delay_start = Instant::now();
-        while delay_start.elapsed() < Duration::from_millis(500) {}
+        while delay_start.elapsed() < Duration::from_millis(100) {}
     }
 }
