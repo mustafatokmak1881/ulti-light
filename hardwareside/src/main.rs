@@ -1,6 +1,6 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
 //! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
-//! - Tek bayt **yetenek bayrakları** (bit7=0): bit0=R, bit1=E, bit2=Q — onay **`0x80|flags`** + LF.
+//! - Tek bayt **yetenek bayrakları** (bit7=0): bit0=R, bit1=E, bit2=Q, bit3=W — onay **`0x80|flags`** + LF.
 //!   **R varsa** uzun yanıp sönme; **sadece E/Q (R yok)** kısa tek nabız sonra LED sürekli açık kalır.
 //! - Eski metin **`ULTI`** → R biti gibi davranır.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.

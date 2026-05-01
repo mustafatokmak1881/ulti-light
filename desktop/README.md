@@ -10,7 +10,8 @@ Satır sonu `\n` ile biter. Gönderilen baytın **bit7 = 0** olmalı (alt 7 bit 
 |-----|----------------|-------------------------|
 | 0 | `0x01` | **R** — ulti (LoL’de `abilities.R`) |
 | 1 | `0x02` | **E** — E yeteneği |
-| 2 | `0x04` | **Q** — Q yeteneği (MB2 vb. başka slota `main.rs` içinden bu bite bağlanabilir) |
+| 2 | `0x04` | **Q** — Q yeteneği |
+| 3 | `0x08` | **W** — W (çoğu şampiyonda MB2 burada) |
 
 Aynı tick’te birden fazla kenar varsa baytlar **OR** ile birleşir:
 
@@ -24,7 +25,9 @@ Aynı tick’te birden fazla kenar varsa baytlar **OR** ile birleşir:
 | `0x06` | E + Q |
 | `0x07` | R + E + Q |
 
-**LED (firmware):** Pakette **R (`0x01`) biti varsa** uzun yanıp sönme (ulti). **R yokken** yalnızca E/Q vb. (`0x02`…`0x06`) ise LED bir kez nabız (kısa açık → kısa kapalı) verir, ardından **sürekli açık** kalır. `0x03`…`0x07` gibi R içeren değerlerde yine ulti efekti kullanılır.
+**LED (firmware):** Pakette **R (`0x01`) biti varsa** uzun yanıp sönme (ulti). **R yokken** E/Q/W (`0x02`…`0x0E`, R yok) için LED bir kez nabız verir, sonra **sürekli açık** kalır. R içeren paketlerde yine ulti efekti kullanılır.
+
+**Masaüstü tespit:** İstemci bazen `cooldown`, bazen `cooldownRawValue` döner; kalan süre `services/lol.rs` içinde birleştirilir, hazır/eşik `ABILITY_CD_READY` ile ölçülür, bir kare kaçırılsa bile yükselen kenar yakalar.
 
 ## ESP onayı (firmware → masaüstü)
 

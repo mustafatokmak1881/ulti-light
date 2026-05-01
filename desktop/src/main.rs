@@ -3,7 +3,9 @@ mod services;
 
 use serial_link::{
     ascii_snippet, AutoSerialPort, WIRE_ACK_BASE, WIRE_BIT_E, WIRE_BIT_Q, WIRE_BIT_R,
+    WIRE_BIT_W,
 };
+use services::lol::{ability_remaining_sec, skill_just_cast, ABILITY_CD_READY};
 use std::error::Error;
 use std::io::{self, Write};
 use std::time::Duration;
@@ -15,15 +17,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut r_was_ready = false;
     let mut e_was_ready = false;
     let mut q_was_ready = false;
+    let mut w_was_ready = false;
+    let mut r_prev_cd = 0.0f64;
+    let mut e_prev_cd = 0.0f64;
+    let mut q_prev_cd = 0.0f64;
+    let mut w_prev_cd = 0.0f64;
+    let mut prev_cd_initialized = false;
     let mut last_mp = 0.0;
 
     let esp = AutoSerialPort::start();
 
     println!(
-        "LoL→ESP tek bayt bayrak: R=0x{:02X} E=0x{:02X} Q=0x{:02X} (OR); onay ESP 0x{:02X}|flags+LF.",
+        "LoL→ESP tek bayt bayrak: R=0x{:02X} E=0x{:02X} Q=0x{:02X} W=0x{:02X} (OR); onay ESP 0x{:02X}|flags+LF.",
         WIRE_BIT_R,
         WIRE_BIT_E,
         WIRE_BIT_Q,
+        WIRE_BIT_W,
         WIRE_ACK_BASE
     );
 
@@ -55,24 +64,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 let mp_pct = ((current_mp / max_mp) * 100.0) as u8;
 
                 let r_ability = &json["activePlayer"]["abilities"]["R"];
-                let r_cooldown = r_ability["cooldownRawValue"].as_f64().unwrap_or(0.0);
+                let r_cooldown = ability_remaining_sec(r_ability);
                 let r_level = r_ability["abilityLevel"].as_u64().unwrap_or(0);
 
                 let e_ability = &json["activePlayer"]["abilities"]["E"];
-                let e_cooldown = e_ability["cooldownRawValue"].as_f64().unwrap_or(0.0);
+                let e_cooldown = ability_remaining_sec(e_ability);
                 let e_level = e_ability["abilityLevel"].as_u64().unwrap_or(0);
 
                 let q_ability = &json["activePlayer"]["abilities"]["Q"];
-                let q_cooldown = q_ability["cooldownRawValue"].as_f64().unwrap_or(0.0);
+                let q_cooldown = ability_remaining_sec(q_ability);
                 let q_level = q_ability["abilityLevel"].as_u64().unwrap_or(0);
+
+                let w_ability = &json["activePlayer"]["abilities"]["W"];
+                let w_cooldown = ability_remaining_sec(w_ability);
+                let w_level = w_ability["abilityLevel"].as_u64().unwrap_or(0);
+
+                if !prev_cd_initialized {
+                    r_prev_cd = r_cooldown;
+                    e_prev_cd = e_cooldown;
+                    q_prev_cd = q_cooldown;
+                    w_prev_cd = w_cooldown;
+                    prev_cd_initialized = true;
+                }
 
                 let mut ulti_triggered = false;
 
-                if r_level > 0 && r_cooldown == 0.0 {
+                if r_level > 0 && r_cooldown < ABILITY_CD_READY {
                     r_was_ready = true;
                 }
 
-                if r_was_ready && r_cooldown > 0.0 {
+                if r_was_ready && r_cooldown > ABILITY_CD_READY {
+                    ulti_triggered = true;
+                }
+
+                if r_prev_cd < ABILITY_CD_READY && r_cooldown > ABILITY_CD_READY && r_level > 0 {
                     ulti_triggered = true;
                 }
 
@@ -84,7 +109,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     if let Some(last_event) = events.last() {
                         let current_event_id = last_event["EventID"].as_i64().unwrap_or(-1);
                         if current_event_id > last_event_id {
-                            if r_was_ready && r_cooldown > 0.0 {
+                            if r_was_ready && r_cooldown > ABILITY_CD_READY {
                                 ulti_triggered = true;
                             }
                             last_event_id = current_event_id;
@@ -92,27 +117,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
 
-                let mut e_cast = false;
-                if e_level > 0 && e_cooldown == 0.0 {
-                    e_was_ready = true;
-                }
-                if e_was_ready && e_cooldown > 0.0 {
-                    e_cast = true;
-                }
-
-                let mut q_cast = false;
-                if q_level > 0 && q_cooldown == 0.0 {
-                    q_was_ready = true;
-                }
-                if q_was_ready && q_cooldown > 0.0 {
-                    q_cast = true;
-                }
+                let e_cast = skill_just_cast(e_level, e_prev_cd, e_cooldown, &mut e_was_ready);
+                let q_cast = skill_just_cast(q_level, q_prev_cd, q_cooldown, &mut q_was_ready);
+                let w_cast = skill_just_cast(w_level, w_prev_cd, w_cooldown, &mut w_was_ready);
 
                 let r_token = if ulti_triggered {
                     "CAST"
                 } else if r_level == 0 {
                     "LOCK"
-                } else if r_cooldown > 0.0 {
+                } else if r_cooldown > ABILITY_CD_READY {
                     "CD"
                 } else {
                     "READY"
@@ -137,11 +150,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 if e_cast {
                     wire |= WIRE_BIT_E;
-                    e_was_ready = false;
                 }
                 if q_cast {
                     wire |= WIRE_BIT_Q;
-                    q_was_ready = false;
+                }
+                if w_cast {
+                    wire |= WIRE_BIT_W;
                 }
 
                 if wire != 0 {
@@ -155,6 +169,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
 
                 last_mp = current_mp;
+                r_prev_cd = r_cooldown;
+                e_prev_cd = e_cooldown;
+                q_prev_cd = q_cooldown;
+                w_prev_cd = w_cooldown;
 
                 print!(
                     "\rŞampiyon: {:<12} | HP: %{:<3} | MP: %{:<3} | R: {:<12}",
@@ -168,6 +186,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 r_was_ready = false;
                 e_was_ready = false;
                 q_was_ready = false;
+                w_was_ready = false;
+                prev_cd_initialized = false;
             }
         }
 
