@@ -17,6 +17,16 @@ const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 
+/// Tek bayt kablo yükü: alt 7 bit yetenek kenarı (bit7=0). ESP LED + `0x80|flags` + LF ile onaylar.
+/// - `0x01` = R (ulti), `0x02` = E, `0x04` = Q — aynı tick’te OR ile birleşir (örn. R+E → `0x03`).
+/// - MB2 vb. farklı tuş: LoL API slotunu `main.rs` içindeki bayrak sabitlerini değiştirerek eşle.
+pub const WIRE_BIT_R: u8 = 1 << 0;
+pub const WIRE_BIT_E: u8 = 1 << 1;
+pub const WIRE_BIT_Q: u8 = 1 << 2;
+
+/// ESP onayı: `0x80 | flags` (tek bayt).
+pub const WIRE_ACK_BASE: u8 = 0x80;
+
 pub struct AutoSerialPort {
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
 }
@@ -46,6 +56,23 @@ impl AutoSerialPort {
         let ok = port.write_all(line.as_bytes()).is_ok()
             && port.write_all(b"\r\n").is_ok()
             && port.flush().is_ok();
+        if !ok {
+            *guard = None;
+            eprintln!("Seri yazım hatası — bağlantı sıfırlandı, yeniden aranıyor...");
+        }
+        ok
+    }
+
+    /// Metin satırı değil; `\r\n` eklenmez (ham bayt, örn. ulti `0x01\n`).
+    pub fn send_bytes(&self, data: &[u8]) -> bool {
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        let Some(port) = guard.as_mut() else {
+            return false;
+        };
+        let ok = port.write_all(data).is_ok() && port.flush().is_ok();
         if !ok {
             *guard = None;
             eprintln!("Seri yazım hatası — bağlantı sıfırlandı, yeniden aranıyor...");

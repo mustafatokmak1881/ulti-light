@@ -1,6 +1,7 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
 //! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
-//! - `ULTI` → LED ~3 saniye hızlı yanıp söner.
+//! - Tek bayt **yetenek bayrakları** (bit7=0): bit0=R, bit1=E, bit2=Q — LED efekti; onay **`0x80|flags`** + LF.
+//! - Eski metin **`ULTI`** → R biti gibi davranır.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
 //! LED çoğu C3 kartında **aktif-düşük**; `LED_ACTIVE_LOW` ile hizala.
@@ -40,6 +41,10 @@ fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
 }
 
 const LINE_CAP: usize = 192;
+
+const WIRE_BIT_R: u8 = 1 << 0;
+const WIRE_ACK_BASE: u8 = 0x80;
+
 /// Ulti efektinin toplam süresi.
 const ULTI_EFFECT_MS: u64 = 3000;
 /// Yanıp sönme periyodu (her kenarda toggle).
@@ -80,7 +85,7 @@ fn main() -> ! {
     let mut led = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    let _ = serial.write(b"\r\n[hardwareside] LoL bridge. PROBE | ULTI | STAT...\r\n");
+    let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
     let _ = serial.flush_tx();
 
     let (mut rx, mut tx) = serial.split();
@@ -119,6 +124,19 @@ fn main() -> ! {
                     if t.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
                         let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
                         let _ = tx.flush_tx();
+                    } else if line_len == 1 {
+                        let b = l[0];
+                        if b != 0 && (b & 0x80) == 0 {
+                            let now = Instant::now();
+                            led_visual_on(&mut led);
+                            ulti_fx = Some((
+                                now + Duration::from_millis(ULTI_EFFECT_MS),
+                                now,
+                            ));
+                            let ack = WIRE_ACK_BASE | b;
+                            let _ = tx.write(&[ack, b'\n']);
+                            let _ = tx.flush_tx();
+                        }
                     } else if t.eq_ignore_ascii_case(b"ULTI") {
                         let now = Instant::now();
                         led_visual_on(&mut led);
@@ -126,7 +144,8 @@ fn main() -> ! {
                             now + Duration::from_millis(ULTI_EFFECT_MS),
                             now,
                         ));
-                        let _ = tx.write(b"[hardwareside] ULTI -> LED efekt\r\n");
+                        let ack = WIRE_ACK_BASE | WIRE_BIT_R;
+                        let _ = tx.write(&[ack, b'\n']);
                         let _ = tx.flush_tx();
                     } else if t.starts_with(b"STAT:") {
                         let _ = tx.write(b"[LOL] ");
