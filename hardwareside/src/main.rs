@@ -121,14 +121,14 @@ fn main() -> ! {
   
    for _ in 0..1000 {
         led_visual_on(&mut led8);
-        delay_ms(100);
+        delay_ms(300);
         led_visual_off(&mut led8);
-        delay_ms(100);
+        delay_ms(300);
 
         led_visual_on(&mut led0);
-        delay_ms(100);
+        delay_ms(300);
         led_visual_off(&mut led0);
-        delay_ms(100);
+        delay_ms(300);
    }
 
 
