@@ -119,17 +119,17 @@ fn main() -> ! {
     let _ = serial.flush_tx();
 
   
-   for _ in 0..1000 {
-        led_visual_on(&mut led8);
-        delay_ms(1000);
-        led_visual_off(&mut led8);
-        delay_ms(1000);
+//    for _ in 0..1000 {
+//         led_visual_on(&mut led8);
+//         delay_ms(1000);
+//         led_visual_off(&mut led8);
+//         delay_ms(1000);
 
-        led_visual_on(&mut led0);
-        delay_ms(1000);
-        led_visual_off(&mut led0);
-        delay_ms(1000);
-   }
+//         led_visual_on(&mut led0);
+//         delay_ms(1000);
+//         led_visual_off(&mut led0);
+//         delay_ms(1000);
+//    }
 
 
     let (mut rx, mut tx) = serial.split();
