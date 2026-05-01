@@ -4,27 +4,41 @@ use std::error::Error;
 /// Hazır sayılma eşiği (saniye); `== 0.0` yerine API gürültüsü için.
 pub const ABILITY_CD_READY: f64 = 0.08;
 
-/// Kalan bekleme süresi (saniye). İstemci bazen `cooldown`, bazen `cooldownRawValue` (nadiren ms) döner.
+#[inline]
+fn nonneg_f64(v: Option<f64>) -> Option<f64> {
+    let x = v?;
+    if x.is_finite() && x >= 0.0 {
+        Some(x)
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn normalize_raw_cooldown(v: f64) -> f64 {
+    if v > 500.0 {
+        v / 1000.0
+    } else {
+        v
+    }
+}
+
+/// Kalan bekleme süresi (saniye).
+///
+/// İstemci farklı slotlarda `cooldown`, `cooldownRemaining`, `cooldownRawValue` birlikte dönebiliyor;
+/// biri sürekli 0 iken diğeri gerçek süreyi taşıyabiliyor (Miss Fortune vb.). Bu yüzden **tüm adayların
+/// maksimumu** alınır (kalan süre sinyali genelde en büyük tutarlı değerdir).
 pub fn ability_remaining_sec(ability: &Value) -> f64 {
-    if let Some(v) = ability.get("cooldown").and_then(|x| x.as_f64()) {
-        return v.max(0.0);
-    }
-    if let Some(v) = ability
-        .get("cooldownRemaining")
-        .and_then(|x| x.as_f64())
-    {
-        return v.max(0.0);
-    }
-    if let Some(v) = ability
-        .get("cooldownRawValue")
-        .and_then(|x| x.as_f64())
-    {
-        if v > 500.0 {
-            return (v / 1000.0).max(0.0);
+    let mut best = 0.0f64;
+    for key in ["cooldown", "cooldownRemaining", "cooldownRemainingTime"] {
+        if let Some(x) = nonneg_f64(ability.get(key).and_then(|j| j.as_f64())) {
+            best = best.max(x);
         }
-        return v.max(0.0);
     }
-    0.0
+    if let Some(v) = nonneg_f64(ability.get("cooldownRawValue").and_then(|j| j.as_f64())) {
+        best = best.max(normalize_raw_cooldown(v));
+    }
+    best
 }
 
 /// Önceki kare `prev_cd`, bu kare `cd`. `latch_ready`: hazırlandı mı (beklemede).

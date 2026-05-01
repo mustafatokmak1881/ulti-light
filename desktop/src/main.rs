@@ -105,14 +105,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     ulti_triggered = true;
                 }
 
+                // Yeni oyun olayları: sadece `.last()` güvenilir değil (sıra / birden fazla yeni id).
                 if let Some(events) = json["events"]["Events"].as_array() {
-                    if let Some(last_event) = events.last() {
-                        let current_event_id = last_event["EventID"].as_i64().unwrap_or(-1);
-                        if current_event_id > last_event_id {
+                    if let Some(max_id) = events
+                        .iter()
+                        .filter_map(|e| e.get("EventID").and_then(|v| v.as_i64()))
+                        .max()
+                    {
+                        if max_id > last_event_id {
                             if r_was_ready && r_cooldown > ABILITY_CD_READY {
                                 ulti_triggered = true;
                             }
-                            last_event_id = current_event_id;
+                            last_event_id = max_id;
                         }
                     }
                 }
