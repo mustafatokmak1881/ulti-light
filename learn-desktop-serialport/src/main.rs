@@ -3,9 +3,12 @@ use serialport;
 fn main() {
     match serialport::available_ports() {
         Ok(ports) => {
-            if ports.len() > 0 {
-                for port in ports {
-                    println!("Port: {}", port.port_name);
+            if ports.is_empty() {
+                println!("Serialport has not been in device");
+            } else {
+                for p in ports {
+                    println!("{}", &p.port_name);
+                    println!("{:?}", &p.port_type);
                 }
             }
         }
