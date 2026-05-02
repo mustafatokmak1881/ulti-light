@@ -41,7 +41,6 @@ pub fn spawn_lcu_event_feed() -> mpsc::Receiver<LcuEvent> {
             let creds = match authenticate(AUTH_POLL_MS, AUTH_TIMEOUT_SECS).await {
                 Ok(c) => c,
                 Err(_) => {
-                    eprintln!("[LCU] istemci yok veya zaman aşımı; {} sn sonra tekrar…", RECONNECT_AFTER_AUTH_FAIL.as_secs());
                     tokio::time::sleep(RECONNECT_AFTER_AUTH_FAIL).await;
                     continue;
                 }
@@ -49,17 +48,11 @@ pub fn spawn_lcu_event_feed() -> mpsc::Receiver<LcuEvent> {
 
             let mut stream = match ws_connect(&creds, EVENT_BUFFER).await {
                 Ok(s) => s,
-                Err(e) => {
-                    eprintln!("[LCU] WebSocket açılamadı: {e:?}");
+                Err(_) => {
                     tokio::time::sleep(RECONNECT_AFTER_WS).await;
                     continue;
                 }
             };
-
-            eprintln!(
-                "[LCU] tam OnJsonApiEvent akışı (port {})",
-                creds.port
-            );
 
             while let Some(ev) = stream.recv().await {
                 if tx.send(ev).await.is_err() {
@@ -67,7 +60,6 @@ pub fn spawn_lcu_event_feed() -> mpsc::Receiver<LcuEvent> {
                 }
             }
 
-            eprintln!("[LCU] akış kapandı; yeniden bağlanılıyor…");
             tokio::time::sleep(RECONNECT_AFTER_WS).await;
         }
     });

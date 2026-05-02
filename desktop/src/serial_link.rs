@@ -37,6 +37,7 @@ impl AutoSerialPort {
     }
 
     /// Bağlı değilse veya yazım hatasında `false`; port sıfırlanır ve yeniden bağlanma döngüsü devreye girer.
+    #[allow(dead_code)]
     pub fn send_line(&self, line: &str) -> bool {
         let mut guard = match self.inner.lock() {
             Ok(g) => g,
@@ -259,6 +260,7 @@ fn spawn_stdout_mirror(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>
     });
 }
 
+#[allow(dead_code)]
 pub fn ascii_snippet(s: &str, max_chars: usize) -> String {
     s.chars()
         .take(max_chars)

@@ -1,30 +1,53 @@
+mod led;
 mod serial_link;
 mod services;
 
-use serial_link::{ascii_snippet, AutoSerialPort};
+use led::{LedTracker, Milestone};
+use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
 use std::error::Error;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let esp = AutoSerialPort::start();
+    let _serial = serial_link::AutoSerialPort::start();
+    let mut tracker = LedTracker::new();
+    // LCU: WebSocket (tam OnJsonApiEvent). Maç verisi: HTTPS 2999 — ikisi paralel.
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
+    let mut game_rx = spawn_gameplay_event_feed();
 
-    while let Some(ev) = lcu_rx.recv().await {
-        let phase_snip = ev
-            .data
-            .get("phase")
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "-".into());
-        println!(
-            "[LCU] {:?} {} data.phase={}",
-            ev.event_type, ev.uri, phase_snip
-        );
-
-        if ev.uri == "/lol-gameflow/v1/session" {
-            if let Some(phase) = ev.data.get("phase").and_then(|p| p.as_str()) {
-                let p = ascii_snippet(phase, 24);
-                let line = format!("STAT:LCU:0:0:{p}");
-                let _ = esp.send_line(&line);
+    loop {
+        tokio::select! {
+            m = lcu_rx.recv() => {
+                let Some(ev) = m else { break };
+                for ms in tracker.on_lcu_event(&ev) {
+                    match ms {
+                        Milestone::LeagueClientReady => {
+                            println!("[LED] League istemcisi hazır (LCU bağlandı)");
+                        }
+                        Milestone::LobbyOrQueueWaiting { phase } => {
+                            println!("[LED] Lobide veya kuyrukta oyun bekleniyor (faz: {phase})");
+                        }
+                        Milestone::ChampionLocked { champion_id } => {
+                            println!("[LED] Karakteriniz seçildi (championId={champion_id})");
+                        }
+                    }
+                }
+            }
+            m = game_rx.recv() => {
+                let Some(ge) = m else { break };
+                match ge {
+                    GameplayEvent::AbilityCast { slot } => {
+                        let c = slot.as_char();
+                        if slot == AbilitySlot::R {
+                            println!("[GAME] Ulti (R) / yetenek kullanıldı");
+                        } else {
+                            println!("[GAME] Yetenek {c} kullanıldı");
+                        }
+                    }
+                    GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
+                    GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),
+                    GameplayEvent::ManaLow { pct } => println!("[GAME] Mana düşük (%{pct})"),
+                    GameplayEvent::ManaRecovered { pct } => println!("[GAME] Mana toparlandı (%{pct})"),
+                }
             }
         }
     }
