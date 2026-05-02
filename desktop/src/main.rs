@@ -59,6 +59,10 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
         }
+        GameplayEvent::BasicAttack => {
+            let _ = serial.send_line("A");
+            println!("[GAME] Oto atış (fiziksel hasar)");
+        }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
         GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),
         GameplayEvent::ManaLow { pct } => println!("[GAME] Mana düşük (%{pct})"),

@@ -1,11 +1,13 @@
-//! Maç içi olaylar: **Q/W/E/R** kullanımı (Live Client `allgamedata`), can / mana eşikleri.
+//! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`).
 //!
 //! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok).
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu. R için ayrıca olay listesi + mana ipucu.
+//! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
+//!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
@@ -29,6 +31,15 @@ const OTHER_SLOT_CD_STABLE_EPS: f64 = 0.04;
 const QWE_MANA_CD_NOW_MAX: f64 = 0.22;
 /// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı.
 const R_MANA_DROP_MIN: f64 = 90.0;
+
+const AA_DAMAGE_STAT_KEYS: [&str; 2] =
+    ["physicalDamageDealt", "physicalDamageDealtToChampions"];
+/// Tek poll’da “fiziksel hasar arttı” eşiği (gürültü / kayan nokta).
+const AA_DAMAGE_DELTA_MIN: f64 = 2.5;
+/// Aynı tick’te birleşen çok büyük sıçramaları atış sayma (yetenek burst vb.).
+const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
+/// Ardışık oto-atış LED’leri arası minimum süre.
+const AA_DEBOUNCE: Duration = Duration::from_millis(170);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -72,6 +83,8 @@ impl AbilitySlot {
 #[derive(Debug, Clone)]
 pub enum GameplayEvent {
     AbilityCast { slot: AbilitySlot },
+    /// Sağ tık / oto atış ipucu (fiziksel hasar sayacı); ESP’ye `A` satırı gider.
+    BasicAttack,
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
     ManaLow { pct: u8 },
@@ -87,6 +100,9 @@ struct GameMachine {
     first_sample: bool,
     hp_low: bool,
     mana_low: bool,
+    /// `physicalDamageDealt*` en yüksek değeri (yoksa `None` = oto atış devre dışı).
+    last_physical_damage: Option<f64>,
+    last_basic_attack_led: Option<Instant>,
 }
 
 impl GameMachine {
@@ -104,6 +120,12 @@ impl GameMachine {
             self.cd_warmed_up = true;
         } else if self.first_sample {
             self.detect_ability_casts(json, levels, cds, current_mp, &mut out);
+            let ability_fired = out
+                .iter()
+                .any(|e| matches!(e, GameplayEvent::AbilityCast { .. }));
+            if !ability_fired {
+                self.detect_basic_attack_damage(json, &mut out);
+            }
             self.last_cd = cds;
         }
 
@@ -168,6 +190,48 @@ impl GameMachine {
             }
         }
     }
+
+    /// `physicalDamageDealt*` artışı; API’de alan yoksa veya aynı tick’te yetenek varsa (çağıran dışarıda) çağrılmaz.
+    fn detect_basic_attack_damage(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
+        let stats = match json
+            .get("activePlayer")
+            .and_then(|p| p.get("championStats"))
+        {
+            Some(s) => s,
+            None => return,
+        };
+        let Some(cur) = max_physical_damage_stats(stats) else {
+            return;
+        };
+
+        let prev = match self.last_physical_damage {
+            None => {
+                self.last_physical_damage = Some(cur);
+                return;
+            }
+            Some(p) => p,
+        };
+
+        if cur < prev {
+            self.last_physical_damage = Some(cur);
+            return;
+        }
+
+        let delta = cur - prev;
+        self.last_physical_damage = Some(cur);
+
+        if delta < AA_DAMAGE_DELTA_MIN || delta > AA_DAMAGE_DELTA_MAX {
+            return;
+        }
+
+        if let Some(t) = self.last_basic_attack_led {
+            if t.elapsed() < AA_DEBOUNCE {
+                return;
+            }
+        }
+        self.last_basic_attack_led = Some(Instant::now());
+        out.push(GameplayEvent::BasicAttack);
+    }
 }
 
 /// Yeni `EventID` geldiğinde R CD’si “hazır → dolu” ise olası ulti tick’i.
@@ -212,6 +276,19 @@ fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -
 #[inline]
 fn slot_cd_not_spiking(i: usize, last_cd: &[f64; 4], cds: &[f64; 4], eps: f64) -> bool {
     cds[i] <= last_cd[i] + eps
+}
+
+/// Oto atış ipucu: Riot bazen yalnızca birini doldurur; varsa en büyük değeri kullan.
+fn max_physical_damage_stats(stats: &Value) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for k in AA_DAMAGE_STAT_KEYS {
+        if let Some(n) = stats.get(k).and_then(json_as_f64) {
+            if n.is_finite() && n >= 0.0 {
+                best = Some(best.map(|b| b.max(n)).unwrap_or(n));
+            }
+        }
+    }
+    best
 }
 
 fn read_hp_mp_pct(json: &Value) -> (u8, u8, f64) {

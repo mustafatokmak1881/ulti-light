@@ -1,7 +1,7 @@
 //! Masaüstünden gelen **satır tabanlı** komutlar (USB CDC, `\n` / `\r\n`).
 //!
-//! Yetenekler: tercihen tek ASCII `Q` `W` `E` `R` (bazı hostlarda `0x02` gibi baytlar kaybolabildiği için).
-//! İkili alternatif: yalnızca alt dörtlü (`0x01`…`0x0F`, bit7=0). Onay: `0x80 | wire_bit` + `\n`.
+//! - Yetenek: `Q` `W` `E` `R` (ASCII); ikili `0x01`…`0x0F` (bit7=0). Onay: `0x80 | wire_bit` + `\n`.
+//! - **Oto atış / ateş:** tek `A` → kısa tek nabız; onay `0x80 | WIRE_ACK_ATTACK` (bit6, ikili host satırında kullanılmaz).
 
 pub const LINE_CAP: usize = 192;
 
@@ -11,6 +11,8 @@ pub const WIRE_BIT_Q: u8 = 1 << 2;
 pub const WIRE_BIT_W: u8 = 1 << 3;
 
 pub const WIRE_ACK_BASE: u8 = 0x80;
+/// Onay bayrağı (yalnız TX); host `A` gönderir, `0x0A` (LF) ile karışmaz.
+pub const WIRE_ACK_ATTACK: u8 = 1 << 6;
 pub const WIRE_MASK_LOW_NIBBLE: u8 = 0x0F;
 
 #[inline]
@@ -39,6 +41,11 @@ fn ascii_upper_byte(b: u8) -> u8 {
     } else {
         b
     }
+}
+
+#[inline]
+pub fn is_attack_command_letter(b: u8) -> bool {
+    ascii_upper_byte(b) == b'A'
 }
 
 /// Tek ASCII yetenek harfi → kablo bayrağı (`R` = bit0 … `W` = bit3).

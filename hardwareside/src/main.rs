@@ -3,6 +3,7 @@
 //! Komut özeti (`host_protocol`):
 //! - `ULTI-LIGHT:PROBE` → `ULTI-LIGHT:OK`
 //! - `Q` / `W` / `E` / `R` veya ikili bayrak satırı → uzun yanıp sönme; onay `0x80|wire`
+//! - `A` → oto atış: LED **bir kez** kısa yanar; onay `0x80|WIRE_ACK_ATTACK`
 //! - `ULTI` → R ile aynı efekt (eski uyumluluk)
 //! - `STAT:…` → `[LOL] …` ile yanıt
 //!
@@ -24,7 +25,8 @@ use esp_hal::{
 };
 
 use host_protocol::{
-    trim_ascii_ws, wire_from_binary_line_byte, wire_from_skill_letter, WIRE_ACK_BASE, WIRE_BIT_R,
+    is_attack_command_letter, trim_ascii_ws, wire_from_binary_line_byte, wire_from_skill_letter,
+    WIRE_ACK_ATTACK, WIRE_ACK_BASE, WIRE_BIT_R,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -56,26 +58,36 @@ fn led_visual_on(led: &mut Output<'_>) {
 
 const SKILL_BLINK_TOTAL_MS: u64 = 3000;
 const SKILL_BLINK_TOGGLE_MS: u64 = 70;
+/// Oto atış (`A`): LED açık kalma süresi (tek “nabız”).
+const AUTO_ATTACK_ON_MS: u64 = 55;
 
 #[derive(Clone, Copy)]
 enum LedEffect {
-    Blinking {
+    SkillBlinkLong {
         end_at: Instant,
         last_toggle: Instant,
     },
+    /// Tek seferlik kısa yanma (yetenek uzun efektiyle karışmasın diye ayrı durum).
+    AutoAttackPulse { off_at: Instant },
 }
 
 fn start_skill_blink(now: Instant) -> LedEffect {
-    LedEffect::Blinking {
+    LedEffect::SkillBlinkLong {
         end_at: now + Duration::from_millis(SKILL_BLINK_TOTAL_MS),
         last_toggle: now,
+    }
+}
+
+fn start_auto_attack_pulse(now: Instant) -> LedEffect {
+    LedEffect::AutoAttackPulse {
+        off_at: now + Duration::from_millis(AUTO_ATTACK_ON_MS),
     }
 }
 
 fn tick_led_effect(led: &mut Output<'_>, fx: LedEffect) -> Option<LedEffect> {
     let now = Instant::now();
     match fx {
-        LedEffect::Blinking {
+        LedEffect::SkillBlinkLong {
             end_at,
             last_toggle,
         } => {
@@ -84,15 +96,23 @@ fn tick_led_effect(led: &mut Output<'_>, fx: LedEffect) -> Option<LedEffect> {
                 None
             } else if now - last_toggle >= Duration::from_millis(SKILL_BLINK_TOGGLE_MS) {
                 led.toggle();
-                Some(LedEffect::Blinking {
+                Some(LedEffect::SkillBlinkLong {
                     end_at,
                     last_toggle: now,
                 })
             } else {
-                Some(LedEffect::Blinking {
+                Some(LedEffect::SkillBlinkLong {
                     end_at,
                     last_toggle,
                 })
+            }
+        }
+        LedEffect::AutoAttackPulse { off_at } => {
+            if now >= off_at {
+                led_visual_off(led);
+                None
+            } else {
+                Some(LedEffect::AutoAttackPulse { off_at })
             }
         }
     }
@@ -115,10 +135,14 @@ fn trigger_skill_led(led: &mut Output<'_>, led_fx: &mut Option<LedEffect>, now: 
     *led_fx = Some(start_skill_blink(now));
 }
 
+fn trigger_auto_attack_led(led: &mut Output<'_>, led_fx: &mut Option<LedEffect>, now: Instant) {
+    led_visual_on(led);
+    *led_fx = Some(start_auto_attack_pulse(now));
+}
+
 /// Tam satır geldiğinde (`\n` sonrası, `trim_ascii_ws` ile).
 fn dispatch_host_line(
     trimmed: &[u8],
-    raw_one_byte: Option<u8>,
     led: &mut Output<'_>,
     led_fx: &mut Option<LedEffect>,
     tx: &mut UsbSerialJtagTx<'_, impl DriverMode>,
@@ -145,9 +169,16 @@ fn dispatch_host_line(
         return;
     }
 
-    let Some(b0) = raw_one_byte else {
+    if trimmed.len() != 1 {
         return;
-    };
+    }
+    let b0 = trimmed[0];
+
+    if is_attack_command_letter(b0) {
+        trigger_auto_attack_led(led, led_fx, now);
+        write_ack_byte(tx, WIRE_ACK_ATTACK);
+        return;
+    }
 
     if let Some(wire) = wire_from_skill_letter(b0) {
         trigger_skill_led(led, led_fx, now);
@@ -184,7 +215,7 @@ fn main() -> ! {
     );
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    let _ = serial.write(b"\r\n[hardwareside] ULTI-LIGHT | Q W E R | STAT:\r\n");
+    let _ = serial.write(b"\r\n[hardwareside] ULTI-LIGHT | Q W E R | A | STAT:\r\n");
     let _ = serial.flush_tx();
 
     for _ in 0..5 {
@@ -215,8 +246,7 @@ fn main() -> ! {
                 if line_len > 0 {
                     let raw = &line[..line_len];
                     let trimmed = trim_ascii_ws(raw);
-                    let single = if line_len == 1 { Some(raw[0]) } else { None };
-                    dispatch_host_line(trimmed, single, &mut led, &mut led_fx, &mut tx);
+                    dispatch_host_line(trimmed, &mut led, &mut led_fx, &mut tx);
                 }
                 line_len = 0;
                 continue;
