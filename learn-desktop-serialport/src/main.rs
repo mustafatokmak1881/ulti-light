@@ -1,4 +1,4 @@
-use serialport::{self, SerialPortInfo};
+use serialport::SerialPortInfo;
 
 fn is_esp32c3supermini(p: &SerialPortInfo) -> bool {
     if let serialport::SerialPortType::UsbPort(info) = &p.port_type {
@@ -16,7 +16,7 @@ fn main() {
             } else {
                 let founded_port = ports
                     .iter()
-                    .find(|p: && SerialPortInfo| is_esp32c3supermini(p));
+                    .find(|p: &&SerialPortInfo| is_esp32c3supermini(p));
                 println!("{:?}", founded_port);
             }
         }
