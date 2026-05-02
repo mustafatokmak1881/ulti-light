@@ -117,14 +117,14 @@ fn main() -> ! {
     let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
     let _ = serial.flush_tx();
 
-    led_visual_on(&mut led);
-    delay_ms(2000);
-    led_visual_off(&mut led);
-    delay_ms(2000);
-    led_visual_on(&mut led);
-    delay_ms(2000);
-
-
+    for _ in 0..10 {
+        led_visual_on(&mut led);
+        delay_ms(200);
+        led_visual_off(&mut led);
+        delay_ms(200);
+        led_visual_on(&mut led);
+        delay_ms(200);
+    }
 
     let (mut rx, mut tx) = serial.split();
 
@@ -136,7 +136,10 @@ fn main() -> ! {
         if let Some(fx) = led_fx.take() {
             let now = Instant::now();
             match fx {
-                LedFx::Ulti { end_at, last_toggle } => {
+                LedFx::Ulti {
+                    end_at,
+                    last_toggle,
+                } => {
                     if now >= end_at {
                         led_visual_off(&mut led);
                         led_fx = None;
@@ -147,41 +150,33 @@ fn main() -> ! {
                             last_toggle: now,
                         });
                     } else {
-                        led_fx = Some(LedFx::Ulti { end_at, last_toggle });
+                        led_fx = Some(LedFx::Ulti {
+                            end_at,
+                            last_toggle,
+                        });
                     }
                 }
-                LedFx::SkillPulse {
-                    phase,
-                    phase_start,
-                } => {
-                    match phase {
-                        SkillPulsePhase::HoldOn => {
-                            if now - phase_start >= Duration::from_millis(SKILL_HOLD_MS) {
-                                led_visual_off(&mut led);
-                                led_fx = Some(LedFx::SkillPulse {
-                                    phase: SkillPulsePhase::GapOff,
-                                    phase_start: now,
-                                });
-                            } else {
-                                led_fx = Some(LedFx::SkillPulse {
-                                    phase,
-                                    phase_start,
-                                });
-                            }
-                        }
-                        SkillPulsePhase::GapOff => {
-                            if now - phase_start >= Duration::from_millis(SKILL_GAP_MS) {
-                                led_visual_on(&mut led);
-                                led_fx = None;
-                            } else {
-                                led_fx = Some(LedFx::SkillPulse {
-                                    phase,
-                                    phase_start,
-                                });
-                            }
+                LedFx::SkillPulse { phase, phase_start } => match phase {
+                    SkillPulsePhase::HoldOn => {
+                        if now - phase_start >= Duration::from_millis(SKILL_HOLD_MS) {
+                            led_visual_off(&mut led);
+                            led_fx = Some(LedFx::SkillPulse {
+                                phase: SkillPulsePhase::GapOff,
+                                phase_start: now,
+                            });
+                        } else {
+                            led_fx = Some(LedFx::SkillPulse { phase, phase_start });
                         }
                     }
-                }
+                    SkillPulsePhase::GapOff => {
+                        if now - phase_start >= Duration::from_millis(SKILL_GAP_MS) {
+                            led_visual_on(&mut led);
+                            led_fx = None;
+                        } else {
+                            led_fx = Some(LedFx::SkillPulse { phase, phase_start });
+                        }
+                    }
+                },
             }
         }
 
