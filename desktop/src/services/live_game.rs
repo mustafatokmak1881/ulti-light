@@ -5,6 +5,8 @@
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu. R için ayrıca olay listesi + mana ipucu.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
+//! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
+//!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -143,6 +145,11 @@ impl GameMachine {
         current_mp: f64,
         out: &mut Vec<GameplayEvent>,
     ) {
+        let resource_type = json["activePlayer"]["championStats"]["resourceType"]
+            .as_str()
+            .unwrap_or("");
+        let use_mana_drop_hints = resource_type.eq_ignore_ascii_case("mana");
+
         let r_from_events = r_edge_hint_from_event_feed(json, self, &levels, &cds);
         let mana_lost = (self.last_mp - current_mp).max(0.0);
 
@@ -166,7 +173,7 @@ impl GameMachine {
 
             let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
 
-            if i <= 2 && levels[i] > 0 {
+            if i <= 2 && levels[i] > 0 && use_mana_drop_hints {
                 let qwe_mana_hint = prev <= CD_EPS * 1.5
                     && now <= QWE_MANA_CD_NOW_MAX
                     && mana_lost >= QWE_MANA_DROP_MIN
@@ -177,7 +184,10 @@ impl GameMachine {
 
             if i == 3 && levels[3] > 0 {
                 let pr = self.last_cd[3];
-                if pr <= CD_EPS && (self.last_mp - current_mp) > R_MANA_DROP_MIN {
+                if use_mana_drop_hints
+                    && pr <= CD_EPS
+                    && (self.last_mp - current_mp) > R_MANA_DROP_MIN
+                {
                     fire = true;
                 }
                 fire |= r_from_events;
