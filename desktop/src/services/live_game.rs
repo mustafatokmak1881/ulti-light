@@ -2,6 +2,9 @@
 //!
 //! - **HTTPS (2999)** — `allgamedata` kısa aralıklı poll; Riot burada WebSocket sunmuyor.
 //! - **LCU WebSocket** ayrı görevde (`main` içinde `select!`); maç yetenekleri yine bu JSON’dan türetilir.
+//!
+//! Yetenek tespiti: CD **~0 → anlamlı pozitif**, **sıçrama** kuralları, iç içe JSON’daki CD alanları,
+//! **E** için ek gevşek sıçrama + (MF gibi) **CD gecikmeli** görünürken **Q/W/R CD artmadan mana düşümü** ipucu.
 
 use serde_json::Value;
 use std::time::Duration;
@@ -9,6 +12,19 @@ use tokio::sync::mpsc;
 
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const ABILITY_KEYS: [&str; 4] = ["Q", "W", "E", "R"];
+/// “Hazır” kabulü (API float + bir tick gecikme).
+const CD_EPS: f64 = 0.08;
+/// Önceki CD küçükken, bir karede büyük artış = kullanım (0 okuması kaçtıysa).
+const CD_SPIKE_PREV_MAX: f64 = 0.35;
+const CD_SPIKE_DELTA_MIN: f64 = 0.55;
+const CD_SPIKE_NOW_MIN: f64 = 0.45;
+/// Bazı şampiyonlarda (ör. MF **E**) CD bir karede çok küçük artışla gelir — yalnız E için gevşek sıçrama.
+const E_SPIKE_PREV_MAX: f64 = 1.6;
+const E_SPIKE_DELTA_MIN: f64 = 0.18;
+const E_SPIKE_NOW_MIN: f64 = 0.28;
+/// E: API hâlâ CD=0 gösterirken mana düşümü (Q/W/R CD sıçramadan).
+const E_MANA_DROP_MIN: f64 = 38.0;
+const E_MANA_DROP_MAX: f64 = 118.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -41,7 +57,6 @@ impl AbilitySlot {
 
 #[derive(Debug, Clone)]
 pub enum GameplayEvent {
-    /// Yetenek CD 0 iken kullanım (CD > 0); R için ek olarak mana düşüşü / yeni oyun olayı ipucu.
     AbilityCast { slot: AbilitySlot },
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
@@ -51,8 +66,8 @@ pub enum GameplayEvent {
 
 #[derive(Default)]
 struct GameMachine {
-    /// `level > 0 && cooldown == 0` iken true; kullanım algılanınca false.
-    slot_was_ready: [bool; 4],
+    last_cd: [f64; 4],
+    cd_warmed_up: bool,
     last_mp: f64,
     last_event_id: i64,
     first_sample: bool,
@@ -85,53 +100,87 @@ impl GameMachine {
         let mut cds = [0.0f64; 4];
 
         for i in 0..4 {
-            let ab = &json["activePlayer"]["abilities"][ABILITY_KEYS[i]];
-            levels[i] = ab["abilityLevel"].as_u64().unwrap_or(0);
-            cds[i] = ab["cooldownRawValue"].as_f64().unwrap_or(0.0);
-
-            if levels[i] == 0 {
-                self.slot_was_ready[i] = false;
-            } else if cds[i] == 0.0 {
-                self.slot_was_ready[i] = true;
+            if let Some(ab) = ability_ref(json, ABILITY_KEYS[i]) {
+                levels[i] = ability_level(ab);
+                cds[i] = ability_cooldown(ab);
+            } else {
+                levels[i] = 0;
+                cds[i] = 0.0;
             }
         }
 
-        if self.first_sample {
-            for i in 0..3 {
-                if self.slot_was_ready[i] && cds[i] > 0.0 {
-                    out.push(GameplayEvent::AbilityCast {
-                        slot: AbilitySlot::from_index(i).unwrap(),
-                    });
-                    self.slot_was_ready[i] = false;
-                }
-            }
-
-            let mut r_cast = false;
-            if self.slot_was_ready[3] && cds[3] > 0.0 {
-                r_cast = true;
-            }
-            if self.slot_was_ready[3] && (self.last_mp - current_mp) > 90.0 {
-                r_cast = true;
-            }
-
+        if !self.cd_warmed_up {
+            self.last_cd = cds;
+            self.cd_warmed_up = true;
+        } else if self.first_sample {
+            let mut event_r_hint = false;
             if let Some(events) = json["events"]["Events"].as_array() {
                 if let Some(last_event) = events.last() {
                     let current_event_id = last_event["EventID"].as_i64().unwrap_or(-1);
                     if current_event_id > self.last_event_id {
-                        if self.slot_was_ready[3] && cds[3] > 0.0 {
-                            r_cast = true;
+                        let pr = self.last_cd[3];
+                        let nr = cds[3];
+                        if levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS {
+                            event_r_hint = true;
                         }
                         self.last_event_id = current_event_id;
                     }
                 }
             }
 
-            if r_cast {
-                out.push(GameplayEvent::AbilityCast {
-                    slot: AbilitySlot::R,
-                });
-                self.slot_was_ready[3] = false;
+            let dmp = (self.last_mp - current_mp).max(0.0);
+
+            for i in 0..4 {
+                if levels[i] == 0 {
+                    self.last_cd[i] = cds[i];
+                    continue;
+                }
+
+                let prev = self.last_cd[i];
+                let now = cds[i];
+
+                let edge = prev <= CD_EPS && now > CD_EPS;
+                let spike = prev <= CD_SPIKE_PREV_MAX
+                    && (now - prev) >= CD_SPIKE_DELTA_MIN
+                    && now >= CD_SPIKE_NOW_MIN;
+
+                let spike_e = i == 2
+                    && prev <= E_SPIKE_PREV_MAX
+                    && (now - prev) >= E_SPIKE_DELTA_MIN
+                    && now >= E_SPIKE_NOW_MIN;
+
+                let mut fire = edge || spike || spike_e;
+
+                if i == 2 && levels[2] > 0 {
+                    let q_ok = cds[0] <= self.last_cd[0] + 0.04;
+                    let w_ok = cds[1] <= self.last_cd[1] + 0.04;
+                    let r_ok = cds[3] <= self.last_cd[3] + 0.04;
+                    let e_mana = prev <= CD_EPS * 1.5
+                        && now <= 0.22
+                        && dmp >= E_MANA_DROP_MIN
+                        && dmp <= E_MANA_DROP_MAX
+                        && q_ok
+                        && w_ok
+                        && r_ok;
+                    fire |= e_mana;
+                }
+
+                if i == 3 && levels[3] > 0 {
+                    let pr = self.last_cd[3];
+                    if pr <= CD_EPS && (self.last_mp - current_mp) > 90.0 {
+                        fire = true;
+                    }
+                    fire |= event_r_hint;
+                }
+
+                if fire {
+                    out.push(GameplayEvent::AbilityCast {
+                        slot: AbilitySlot::from_index(i).unwrap(),
+                    });
+                }
             }
+
+            self.last_cd = cds;
         }
 
         self.last_mp = current_mp;
@@ -162,6 +211,82 @@ impl GameMachine {
     }
 }
 
+fn json_as_f64(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_i64().map(|i| i as f64))
+        .or_else(|| v.as_u64().map(|u| u as f64))
+}
+
+fn ability_ref<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
+    let m = json
+        .get("activePlayer")?
+        .get("abilities")?
+        .as_object()?;
+    m.get(slot)
+        .or_else(|| m.get(&slot.to_ascii_lowercase()))
+}
+
+fn ability_level(ab: &Value) -> u64 {
+    if let Some(u) = ab.get("abilityLevel").and_then(|v| v.as_u64()) {
+        return u;
+    }
+    ab.get("abilityLevel")
+        .and_then(json_as_f64)
+        .map(|x| x.round().clamp(0.0, 6.0) as u64)
+        .unwrap_or(0)
+}
+
+/// Tüm olası CD alanlarından **kalan süre** için en güvenilir büyük değer.
+fn ability_cooldown(ab: &Value) -> f64 {
+    let mut best = 0.0f64;
+    let explicit = [
+        "cooldownRawValue",
+        "cooldown",
+        "cooldownRemaining",
+        "remainingCooldown",
+        "timeRemaining",
+    ];
+    for k in explicit {
+        if let Some(n) = ab.get(k).and_then(json_as_f64) {
+            if n.is_finite() && n > best {
+                best = n;
+            }
+        }
+    }
+    if let Some(obj) = ab.as_object() {
+        for (k, v) in obj {
+            let kl = k.to_ascii_lowercase();
+            if kl.contains("cooldown") || kl == "timeremaining" {
+                if let Some(n) = json_as_f64(v) {
+                    if n.is_finite() && n < 900.0 && n > best {
+                        best = n;
+                    }
+                }
+            }
+            if let Some(inner) = v.as_object() {
+                for (k2, v2) in inner {
+                    let k2l = k2.to_ascii_lowercase();
+                    if k2l.contains("cool")
+                        || k2l.contains("remain")
+                        || k2l.contains("timer")
+                    {
+                        if let Some(n) = json_as_f64(v2) {
+                            if n.is_finite() && n < 900.0 && n > best {
+                                best = n;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if best.is_finite() {
+        best.max(0.0).min(900.0)
+    } else {
+        0.0
+    }
+}
+
 fn low_hp_pct() -> u8 {
     std::env::var("ULTI_LIGHT_LOW_HP_PCT")
         .ok()
@@ -183,7 +308,7 @@ fn poll_ms() -> u64 {
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|&n| (8..=200).contains(&n))
-        .unwrap_or(32)
+        .unwrap_or(12)
 }
 
 fn http_client() -> Result<reqwest::Client, reqwest::Error> {
@@ -193,7 +318,6 @@ fn http_client() -> Result<reqwest::Client, reqwest::Error> {
         .build()
 }
 
-/// Maç verisi yokken sessiz; maçtayken `GameplayEvent` üretir.
 pub fn spawn_gameplay_event_feed() -> mpsc::Receiver<GameplayEvent> {
     let (tx, rx) = mpsc::channel(256);
     tokio::spawn(async move {
