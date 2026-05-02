@@ -4,7 +4,7 @@
 //! - **LCU WebSocket** ayrı görevde (`main` içinde `select!`); maç yetenekleri yine bu JSON’dan türetilir.
 //!
 //! Yetenek tespiti: CD **~0 → anlamlı pozitif**, **sıçrama** kuralları, iç içe JSON’daki CD alanları,
-//! **E** için ek gevşek sıçrama + (MF gibi) **CD gecikmeli** görünürken **Q/W/R CD artmadan mana düşümü** ipucu.
+//! **Q / W / E** için gevşek sıçrama + **CD ~0 iken** diğer slotların CD’si artmadan **mana düşümü** ipucu (R hariç; R ayrı ult ipuçları).
 
 use serde_json::Value;
 use std::time::Duration;
@@ -18,13 +18,13 @@ const CD_EPS: f64 = 0.08;
 const CD_SPIKE_PREV_MAX: f64 = 0.35;
 const CD_SPIKE_DELTA_MIN: f64 = 0.55;
 const CD_SPIKE_NOW_MIN: f64 = 0.45;
-/// Bazı şampiyonlarda (ör. MF **E**) CD bir karede çok küçük artışla gelir — yalnız E için gevşek sıçrama.
-const E_SPIKE_PREV_MAX: f64 = 1.6;
-const E_SPIKE_DELTA_MIN: f64 = 0.18;
-const E_SPIKE_NOW_MIN: f64 = 0.28;
-/// E: API hâlâ CD=0 gösterirken mana düşümü (Q/W/R CD sıçramadan).
-const E_MANA_DROP_MIN: f64 = 38.0;
-const E_MANA_DROP_MAX: f64 = 118.0;
+/// Q/W/E: CD bir karede küçük artışla gelir (API gecikmesi); R’de genel `CD_SPIKE_*` + ult kuralları.
+const QWE_SPIKE_PREV_MAX: f64 = 1.6;
+const QWE_SPIKE_DELTA_MIN: f64 = 0.18;
+const QWE_SPIKE_NOW_MIN: f64 = 0.28;
+/// Q/W/E: API CD ~0 iken mana düşümü (diğer slotların CD’si bu tick’te sıçramadan).
+const QWE_MANA_DROP_MIN: f64 = 38.0;
+const QWE_MANA_DROP_MAX: f64 = 118.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -144,25 +144,38 @@ impl GameMachine {
                     && (now - prev) >= CD_SPIKE_DELTA_MIN
                     && now >= CD_SPIKE_NOW_MIN;
 
-                let spike_e = i == 2
-                    && prev <= E_SPIKE_PREV_MAX
-                    && (now - prev) >= E_SPIKE_DELTA_MIN
-                    && now >= E_SPIKE_NOW_MIN;
+                let spike_qwe = i <= 2
+                    && prev <= QWE_SPIKE_PREV_MAX
+                    && (now - prev) >= QWE_SPIKE_DELTA_MIN
+                    && now >= QWE_SPIKE_NOW_MIN;
 
-                let mut fire = edge || spike || spike_e;
+                let mut fire = edge || spike || spike_qwe;
 
-                if i == 2 && levels[2] > 0 {
-                    let q_ok = cds[0] <= self.last_cd[0] + 0.04;
-                    let w_ok = cds[1] <= self.last_cd[1] + 0.04;
-                    let r_ok = cds[3] <= self.last_cd[3] + 0.04;
-                    let e_mana = prev <= CD_EPS * 1.5
+                if i <= 2 && levels[i] > 0 {
+                    let stable = match i {
+                        0 => {
+                            cds[1] <= self.last_cd[1] + 0.04
+                                && cds[2] <= self.last_cd[2] + 0.04
+                                && cds[3] <= self.last_cd[3] + 0.04
+                        }
+                        1 => {
+                            cds[0] <= self.last_cd[0] + 0.04
+                                && cds[2] <= self.last_cd[2] + 0.04
+                                && cds[3] <= self.last_cd[3] + 0.04
+                        }
+                        2 => {
+                            cds[0] <= self.last_cd[0] + 0.04
+                                && cds[1] <= self.last_cd[1] + 0.04
+                                && cds[3] <= self.last_cd[3] + 0.04
+                        }
+                        _ => false,
+                    };
+                    let qwe_mana = prev <= CD_EPS * 1.5
                         && now <= 0.22
-                        && dmp >= E_MANA_DROP_MIN
-                        && dmp <= E_MANA_DROP_MAX
-                        && q_ok
-                        && w_ok
-                        && r_ok;
-                    fire |= e_mana;
+                        && dmp >= QWE_MANA_DROP_MIN
+                        && dmp <= QWE_MANA_DROP_MAX
+                        && stable;
+                    fire |= qwe_mana;
                 }
 
                 if i == 3 && levels[3] > 0 {
