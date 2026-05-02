@@ -1,10 +1,8 @@
-//! Maç içi **oyun durumu** olayları: **Q / W / E / R** kullanım kenarı, can / mana eşikleri.
+//! Maç içi olaylar: **Q/W/E/R** kullanımı (Live Client `allgamedata`), can / mana eşikleri.
 //!
-//! - **HTTPS (2999)** — `allgamedata` kısa aralıklı poll; Riot burada WebSocket sunmuyor.
-//! - **LCU WebSocket** ayrı görevde (`main` içinde `select!`); maç yetenekleri yine bu JSON’dan türetilir.
-//!
-//! Yetenek tespiti: CD **~0 → anlamlı pozitif**, **sıçrama** kuralları, iç içe JSON’daki CD alanları,
-//! **Q / W / E** için gevşek sıçrama + **CD ~0 iken** diğer slotların CD’si artmadan **mana düşümü** ipucu (R hariç; R ayrı ult ipuçları).
+//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok).
+//! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
+//!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu. R için ayrıca olay listesi + mana ipucu.
 
 use serde_json::Value;
 use std::time::Duration;
@@ -25,6 +23,12 @@ const QWE_SPIKE_NOW_MIN: f64 = 0.28;
 /// Q/W/E: API CD ~0 iken mana düşümü (diğer slotların CD’si bu tick’te sıçramadan).
 const QWE_MANA_DROP_MIN: f64 = 38.0;
 const QWE_MANA_DROP_MAX: f64 = 118.0;
+/// Q/W/E mana ipucunda “diğer slot CD’si bu tick’te sıçramadı” toleransı (saniye).
+const OTHER_SLOT_CD_STABLE_EPS: f64 = 0.04;
+/// Q/W/E mana ipucu: API’de CD hâlâ çok küçük kabulü.
+const QWE_MANA_CD_NOW_MAX: f64 = 0.22;
+/// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı.
+const R_MANA_DROP_MIN: f64 = 90.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -51,6 +55,16 @@ impl AbilitySlot {
             Self::W => 'W',
             Self::E => 'E',
             Self::R => 'R',
+        }
+    }
+
+    /// ESP’ye `send_line` ile gidecek yetenek satırı (USB’de ham `0x02` vb. kaçınmak için ASCII).
+    pub fn esp_serial_line(self) -> &'static str {
+        match self {
+            Self::Q => "Q",
+            Self::W => "W",
+            Self::E => "E",
+            Self::R => "R",
         }
     }
 }
@@ -82,145 +96,178 @@ impl GameMachine {
 
     fn update(&mut self, json: &Value) -> Vec<GameplayEvent> {
         let mut out = Vec::new();
-
-        let stats = &json["activePlayer"]["championStats"];
-        let current_hp = stats["currentHealth"].as_f64().unwrap_or(0.0);
-        let max_hp = stats["maxHealth"].as_f64().unwrap_or(1.0);
-        let hp_pct = ((current_hp / max_hp) * 100.0).clamp(0.0, 100.0) as u8;
-
-        let current_mp = stats["resourceValue"].as_f64().unwrap_or(0.0);
-        let max_mp = stats["resourceMax"].as_f64().unwrap_or(1.0);
-        let mp_pct = if max_mp > 0.0 {
-            ((current_mp / max_mp) * 100.0).clamp(0.0, 100.0) as u8
-        } else {
-            100
-        };
-
-        let mut levels = [0u64; 4];
-        let mut cds = [0.0f64; 4];
-
-        for i in 0..4 {
-            if let Some(ab) = ability_ref(json, ABILITY_KEYS[i]) {
-                levels[i] = ability_level(ab);
-                cds[i] = ability_cooldown(ab);
-            } else {
-                levels[i] = 0;
-                cds[i] = 0.0;
-            }
-        }
+        let (hp_pct, mp_pct, current_mp) = read_hp_mp_pct(json);
+        let (levels, cds) = read_ability_levels_cds(json);
 
         if !self.cd_warmed_up {
             self.last_cd = cds;
             self.cd_warmed_up = true;
         } else if self.first_sample {
-            let mut event_r_hint = false;
-            if let Some(events) = json["events"]["Events"].as_array() {
-                if let Some(last_event) = events.last() {
-                    let current_event_id = last_event["EventID"].as_i64().unwrap_or(-1);
-                    if current_event_id > self.last_event_id {
-                        let pr = self.last_cd[3];
-                        let nr = cds[3];
-                        if levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS {
-                            event_r_hint = true;
-                        }
-                        self.last_event_id = current_event_id;
-                    }
-                }
-            }
-
-            let dmp = (self.last_mp - current_mp).max(0.0);
-
-            for i in 0..4 {
-                if levels[i] == 0 {
-                    self.last_cd[i] = cds[i];
-                    continue;
-                }
-
-                let prev = self.last_cd[i];
-                let now = cds[i];
-
-                let edge = prev <= CD_EPS && now > CD_EPS;
-                let spike = prev <= CD_SPIKE_PREV_MAX
-                    && (now - prev) >= CD_SPIKE_DELTA_MIN
-                    && now >= CD_SPIKE_NOW_MIN;
-
-                let spike_qwe = i <= 2
-                    && prev <= QWE_SPIKE_PREV_MAX
-                    && (now - prev) >= QWE_SPIKE_DELTA_MIN
-                    && now >= QWE_SPIKE_NOW_MIN;
-
-                let mut fire = edge || spike || spike_qwe;
-
-                if i <= 2 && levels[i] > 0 {
-                    let stable = match i {
-                        0 => {
-                            cds[1] <= self.last_cd[1] + 0.04
-                                && cds[2] <= self.last_cd[2] + 0.04
-                                && cds[3] <= self.last_cd[3] + 0.04
-                        }
-                        1 => {
-                            cds[0] <= self.last_cd[0] + 0.04
-                                && cds[2] <= self.last_cd[2] + 0.04
-                                && cds[3] <= self.last_cd[3] + 0.04
-                        }
-                        2 => {
-                            cds[0] <= self.last_cd[0] + 0.04
-                                && cds[1] <= self.last_cd[1] + 0.04
-                                && cds[3] <= self.last_cd[3] + 0.04
-                        }
-                        _ => false,
-                    };
-                    let qwe_mana = prev <= CD_EPS * 1.5
-                        && now <= 0.22
-                        && dmp >= QWE_MANA_DROP_MIN
-                        && dmp <= QWE_MANA_DROP_MAX
-                        && stable;
-                    fire |= qwe_mana;
-                }
-
-                if i == 3 && levels[3] > 0 {
-                    let pr = self.last_cd[3];
-                    if pr <= CD_EPS && (self.last_mp - current_mp) > 90.0 {
-                        fire = true;
-                    }
-                    fire |= event_r_hint;
-                }
-
-                if fire {
-                    out.push(GameplayEvent::AbilityCast {
-                        slot: AbilitySlot::from_index(i).unwrap(),
-                    });
-                }
-            }
-
+            self.detect_ability_casts(json, levels, cds, current_mp, &mut out);
             self.last_cd = cds;
         }
 
         self.last_mp = current_mp;
         self.first_sample = true;
-
-        let low_hp = low_hp_pct();
-        let low_mana = low_mana_pct();
-        let hp_recover = low_hp.saturating_add(5);
-        let mana_recover = low_mana.saturating_add(5);
-
-        if hp_pct <= low_hp && !self.hp_low {
-            self.hp_low = true;
-            out.push(GameplayEvent::HpLow { pct: hp_pct });
-        } else if hp_pct > hp_recover && self.hp_low {
-            self.hp_low = false;
-            out.push(GameplayEvent::HpRecovered { pct: hp_pct });
-        }
-
-        if mp_pct <= low_mana && !self.mana_low {
-            self.mana_low = true;
-            out.push(GameplayEvent::ManaLow { pct: mp_pct });
-        } else if mp_pct > mana_recover && self.mana_low {
-            self.mana_low = false;
-            out.push(GameplayEvent::ManaRecovered { pct: mp_pct });
-        }
-
+        push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
         out
+    }
+
+    fn detect_ability_casts(
+        &mut self,
+        json: &Value,
+        levels: [u64; 4],
+        cds: [f64; 4],
+        current_mp: f64,
+        out: &mut Vec<GameplayEvent>,
+    ) {
+        let r_from_events = r_edge_hint_from_event_feed(json, self, &levels, &cds);
+        let mana_lost = (self.last_mp - current_mp).max(0.0);
+
+        for i in 0..4 {
+            if levels[i] == 0 {
+                self.last_cd[i] = cds[i];
+                continue;
+            }
+
+            let prev = self.last_cd[i];
+            let now = cds[i];
+
+            let edge_ready_to_cd = prev <= CD_EPS && now > CD_EPS;
+            let spike_generic = prev <= CD_SPIKE_PREV_MAX
+                && (now - prev) >= CD_SPIKE_DELTA_MIN
+                && now >= CD_SPIKE_NOW_MIN;
+            let spike_qwe = i <= 2
+                && prev <= QWE_SPIKE_PREV_MAX
+                && (now - prev) >= QWE_SPIKE_DELTA_MIN
+                && now >= QWE_SPIKE_NOW_MIN;
+
+            let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
+
+            if i <= 2 && levels[i] > 0 {
+                let qwe_mana_hint = prev <= CD_EPS * 1.5
+                    && now <= QWE_MANA_CD_NOW_MAX
+                    && mana_lost >= QWE_MANA_DROP_MIN
+                    && mana_lost <= QWE_MANA_DROP_MAX
+                    && other_slots_stable_for_qwe(i, &self.last_cd, &cds);
+                fire |= qwe_mana_hint;
+            }
+
+            if i == 3 && levels[3] > 0 {
+                let pr = self.last_cd[3];
+                if pr <= CD_EPS && (self.last_mp - current_mp) > R_MANA_DROP_MIN {
+                    fire = true;
+                }
+                fire |= r_from_events;
+            }
+
+            if fire {
+                out.push(GameplayEvent::AbilityCast {
+                    slot: AbilitySlot::from_index(i).unwrap(),
+                });
+            }
+        }
+    }
+}
+
+/// Yeni `EventID` geldiğinde R CD’si “hazır → dolu” ise olası ulti tick’i.
+fn r_edge_hint_from_event_feed(
+    json: &Value,
+    machine: &mut GameMachine,
+    levels: &[u64; 4],
+    cds: &[f64; 4],
+) -> bool {
+    let Some(events) = json["events"]["Events"].as_array() else {
+        return false;
+    };
+    let Some(last_event) = events.last() else {
+        return false;
+    };
+    let id = last_event["EventID"].as_i64().unwrap_or(-1);
+    if id <= machine.last_event_id {
+        return false;
+    }
+    machine.last_event_id = id;
+    let pr = machine.last_cd[3];
+    let nr = cds[3];
+    levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS
+}
+
+fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
+    let eps = OTHER_SLOT_CD_STABLE_EPS;
+    match slot {
+        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
+            && slot_cd_not_spiking(2, last_cd, cds, eps)
+            && slot_cd_not_spiking(3, last_cd, cds, eps),
+        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
+            && slot_cd_not_spiking(2, last_cd, cds, eps)
+            && slot_cd_not_spiking(3, last_cd, cds, eps),
+        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
+            && slot_cd_not_spiking(1, last_cd, cds, eps)
+            && slot_cd_not_spiking(3, last_cd, cds, eps),
+        _ => false,
+    }
+}
+
+#[inline]
+fn slot_cd_not_spiking(i: usize, last_cd: &[f64; 4], cds: &[f64; 4], eps: f64) -> bool {
+    cds[i] <= last_cd[i] + eps
+}
+
+fn read_hp_mp_pct(json: &Value) -> (u8, u8, f64) {
+    let stats = &json["activePlayer"]["championStats"];
+    let current_hp = stats["currentHealth"].as_f64().unwrap_or(0.0);
+    let max_hp = stats["maxHealth"].as_f64().unwrap_or(1.0);
+    let hp_pct = ((current_hp / max_hp) * 100.0).clamp(0.0, 100.0) as u8;
+
+    let current_mp = stats["resourceValue"].as_f64().unwrap_or(0.0);
+    let max_mp = stats["resourceMax"].as_f64().unwrap_or(1.0);
+    let mp_pct = if max_mp > 0.0 {
+        ((current_mp / max_mp) * 100.0).clamp(0.0, 100.0) as u8
+    } else {
+        100
+    };
+
+    (hp_pct, mp_pct, current_mp)
+}
+
+fn read_ability_levels_cds(json: &Value) -> ([u64; 4], [f64; 4]) {
+    let mut levels = [0u64; 4];
+    let mut cds = [0.0f64; 4];
+    for i in 0..4 {
+        if let Some(ab) = ability_ref(json, ABILITY_KEYS[i]) {
+            levels[i] = ability_level(ab);
+            cds[i] = ability_cooldown(ab);
+        }
+    }
+    (levels, cds)
+}
+
+fn push_hp_mana_threshold_events(
+    machine: &mut GameMachine,
+    hp_pct: u8,
+    mp_pct: u8,
+    out: &mut Vec<GameplayEvent>,
+) {
+    let low_hp = low_hp_pct();
+    let low_mana = low_mana_pct();
+    let hp_recover = low_hp.saturating_add(5);
+    let mana_recover = low_mana.saturating_add(5);
+
+    if hp_pct <= low_hp && !machine.hp_low {
+        machine.hp_low = true;
+        out.push(GameplayEvent::HpLow { pct: hp_pct });
+    } else if hp_pct > hp_recover && machine.hp_low {
+        machine.hp_low = false;
+        out.push(GameplayEvent::HpRecovered { pct: hp_pct });
+    }
+
+    if mp_pct <= low_mana && !machine.mana_low {
+        machine.mana_low = true;
+        out.push(GameplayEvent::ManaLow { pct: mp_pct });
+    } else if mp_pct > mana_recover && machine.mana_low {
+        machine.mana_low = false;
+        out.push(GameplayEvent::ManaRecovered { pct: mp_pct });
     }
 }
 

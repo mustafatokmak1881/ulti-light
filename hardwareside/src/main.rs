@@ -1,16 +1,17 @@
-//! LoL masaüstü uygulamasından USB-serial ile komut alır:
-//! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
-//! - **Yetenek (tercihen):** tek ASCII harf satırı `Q` / `W` / `E` / `R` (+ LF) — uzun yanıp sönme; onay **`0x80|wire_bit`** + LF.
-//! - **İkili (0x01–0x0F):** bit0=R, bit1=E, bit2=Q, bit3=W — aynı efekt; **0x02** bazı host sürücülerinde sorun çıkarabildiği için masaüstü ASCII gönderir.
-//! - Eski metin **`ULTI`** → R biti gibi davranır.
-//! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
+//! LoL masaüstü uygulamasından USB-serial ile komut alır; dahili LED (varsayılan **GPIO8**) efektleri.
 //!
-//! LED çoğu C3 kartında **aktif-düşük**; `LED_ACTIVE_LOW` ile hizala.
+//! Komut özeti (`host_protocol`):
+//! - `ULTI-LIGHT:PROBE` → `ULTI-LIGHT:OK`
+//! - `Q` / `W` / `E` / `R` veya ikili bayrak satırı → uzun yanıp sönme; onay `0x80|wire`
+//! - `ULTI` → R ile aynı efekt (eski uyumluluk)
+//! - `STAT:…` → `[LOL] …` ile yanıt
 //!
-//! Satır sonu: `\n` veya `\r\n`
+//! LED çoğu C3 kartında **aktif-düşük** — `LED_ACTIVE_LOW` ile hizala.
 
 #![no_std]
 #![no_main]
+
+mod host_protocol;
 
 use esp_backtrace as _;
 use esp_hal::{
@@ -18,78 +19,19 @@ use esp_hal::{
     gpio::{Level, Output, OutputConfig},
     main,
     time::{Duration, Instant},
-    usb_serial_jtag::UsbSerialJtag,
+    usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagTx},
+    DriverMode,
+};
+
+use host_protocol::{
+    trim_ascii_ws, wire_from_binary_line_byte, wire_from_skill_letter, WIRE_ACK_BASE, WIRE_BIT_R,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
-    while let Some((&first, rest)) = s.split_first() {
-        if first == b' ' || first == b'\t' {
-            s = rest;
-        } else {
-            break;
-        }
-    }
-    while let Some((&last, rest)) = s.split_last() {
-        if last == b' ' || last == b'\t' {
-            s = rest;
-        } else {
-            break;
-        }
-    }
-    s
-}
-
-const LINE_CAP: usize = 192;
-
-const WIRE_BIT_R: u8 = 1 << 0;
-const WIRE_ACK_BASE: u8 = 0x80;
-
-/// Yetenek (Q/W/E/R) efektinin toplam süresi.
-const ULTI_EFFECT_MS: u64 = 3000;
-/// Yanıp sönme periyodu (her kenarda toggle).
-const ULTI_BLINK_MS: u64 = 70;
-
-const WIRE_MASK_ABILITIES: u8 = 0x0F;
-
-#[inline]
-fn ascii_upper_byte(b: u8) -> u8 {
-    if b >= b'a' && b <= b'z' {
-        b - (b'a' - b'A')
-    } else {
-        b
-    }
-}
-
-/// `Q`/`W`/`E`/`R` → kablo bayrağı (bit0=R … bit3=W).
-fn wire_flag_from_skill_letter(b: u8) -> Option<u8> {
-    match ascii_upper_byte(b) {
-        b'R' => Some(WIRE_BIT_R),
-        b'E' => Some(1 << 1),
-        b'Q' => Some(1 << 2),
-        b'W' => Some(1 << 3),
-        _ => None,
-    }
-}
-
-fn start_skill_led_fx(now: Instant) -> LedFx {
-    LedFx::Ulti {
-        end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
-        last_toggle: now,
-    }
-}
-
-#[derive(Clone, Copy)]
-enum LedFx {
-    Ulti {
-        end_at: Instant,
-        last_toggle: Instant,
-    },
-}
+// --- LED (görsel “açık/kapalı”, kart polaritesine göre); kart: dahili LED = GPIO8 ---
 
 /// Çoğu ESP32-C3 kartında dahili LED **aktif-düşük** (GPIO LOW = yanar).
-/// Açılışta LED yanıyorsa `false`, ulti hiç görünmüyorsa `true` yapıp dene.
 const LED_ACTIVE_LOW: bool = true;
 
 #[inline]
@@ -110,10 +52,119 @@ fn led_visual_on(led: &mut Output<'_>) {
     }
 }
 
+// --- Yetenek LED efekti (tüm slotlar aynı zamanlama) ---
+
+const SKILL_BLINK_TOTAL_MS: u64 = 3000;
+const SKILL_BLINK_TOGGLE_MS: u64 = 70;
+
+#[derive(Clone, Copy)]
+enum LedEffect {
+    Blinking {
+        end_at: Instant,
+        last_toggle: Instant,
+    },
+}
+
+fn start_skill_blink(now: Instant) -> LedEffect {
+    LedEffect::Blinking {
+        end_at: now + Duration::from_millis(SKILL_BLINK_TOTAL_MS),
+        last_toggle: now,
+    }
+}
+
+fn tick_led_effect(led: &mut Output<'_>, fx: LedEffect) -> Option<LedEffect> {
+    let now = Instant::now();
+    match fx {
+        LedEffect::Blinking {
+            end_at,
+            last_toggle,
+        } => {
+            if now >= end_at {
+                led_visual_off(led);
+                None
+            } else if now - last_toggle >= Duration::from_millis(SKILL_BLINK_TOGGLE_MS) {
+                led.toggle();
+                Some(LedEffect::Blinking {
+                    end_at,
+                    last_toggle: now,
+                })
+            } else {
+                Some(LedEffect::Blinking {
+                    end_at,
+                    last_toggle,
+                })
+            }
+        }
+    }
+}
+
 #[inline]
-fn delay_ms(ms: u64) {
+fn delay_busy_ms(ms: u64) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(ms) {}
+}
+
+fn write_ack_byte<'d, Dm: DriverMode>(tx: &mut UsbSerialJtagTx<'d, Dm>, wire: u8) {
+    let ack = WIRE_ACK_BASE | wire;
+    let _ = tx.write(&[ack, b'\n']);
+    let _ = tx.flush_tx();
+}
+
+fn trigger_skill_led(led: &mut Output<'_>, led_fx: &mut Option<LedEffect>, now: Instant) {
+    led_visual_on(led);
+    *led_fx = Some(start_skill_blink(now));
+}
+
+/// Tam satır geldiğinde (`\n` sonrası, `trim_ascii_ws` ile).
+fn dispatch_host_line(
+    trimmed: &[u8],
+    raw_one_byte: Option<u8>,
+    led: &mut Output<'_>,
+    led_fx: &mut Option<LedEffect>,
+    tx: &mut UsbSerialJtagTx<'_, impl DriverMode>,
+) {
+    let now = Instant::now();
+
+    if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
+        let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
+        let _ = tx.flush_tx();
+        return;
+    }
+
+    if trimmed.eq_ignore_ascii_case(b"ULTI") {
+        trigger_skill_led(led, led_fx, now);
+        write_ack_byte(tx, WIRE_BIT_R);
+        return;
+    }
+
+    if trimmed.starts_with(b"STAT:") {
+        let _ = tx.write(b"[LOL] ");
+        let _ = tx.write(&trimmed[b"STAT:".len()..]);
+        let _ = tx.write(b"\r\n");
+        let _ = tx.flush_tx();
+        return;
+    }
+
+    let Some(b0) = raw_one_byte else {
+        return;
+    };
+
+    if let Some(wire) = wire_from_skill_letter(b0) {
+        trigger_skill_led(led, led_fx, now);
+        write_ack_byte(tx, wire);
+        return;
+    }
+
+    if let Some(compact) = wire_from_binary_line_byte(b0) {
+        let flags = compact & host_protocol::WIRE_MASK_LOW_NIBBLE;
+        if flags != 0 {
+            trigger_skill_led(led, led_fx, now);
+        } else {
+            led_visual_off(led);
+            *led_fx = None;
+        }
+        write_ack_byte(tx, compact);
+    }
 }
 
 #[main]
@@ -121,119 +172,64 @@ fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    let led_idle_level = if LED_ACTIVE_LOW {
+    let led_idle = if LED_ACTIVE_LOW {
         Level::High
     } else {
         Level::Low
     };
-    let mut led = Output::new(peripherals.GPIO8, led_idle_level, OutputConfig::default());
+    let mut led = Output::new(
+        peripherals.GPIO8,
+        led_idle,
+        OutputConfig::default(),
+    );
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
+    let _ = serial.write(b"\r\n[hardwareside] ULTI-LIGHT | Q W E R | STAT:\r\n");
     let _ = serial.flush_tx();
 
-    for _ in 0..10 {
+    for _ in 0..5 {
         led_visual_on(&mut led);
-        delay_ms(200);
+        delay_busy_ms(120);
         led_visual_off(&mut led);
-        delay_ms(200);
-
+        delay_busy_ms(120);
     }
 
     let (mut rx, mut tx) = serial.split();
 
-    let mut line = [0u8; LINE_CAP];
+    let mut line = [0u8; host_protocol::LINE_CAP];
     let mut line_len: usize = 0;
-    let mut led_fx: Option<LedFx> = None;
+    let mut led_fx: Option<LedEffect> = None;
 
     loop {
         if let Some(fx) = led_fx.take() {
-            let now = Instant::now();
-            match fx {
-                LedFx::Ulti {
-                    end_at,
-                    last_toggle,
-                } => {
-                    if now >= end_at {
-                        led_visual_off(&mut led);
-                        led_fx = None;
-                    } else if now - last_toggle >= Duration::from_millis(ULTI_BLINK_MS) {
-                        led.toggle();
-                        led_fx = Some(LedFx::Ulti {
-                            end_at,
-                            last_toggle: now,
-                        });
-                    } else {
-                        led_fx = Some(LedFx::Ulti {
-                            end_at,
-                            last_toggle,
-                        });
-                    }
-                }
-            }
+            led_fx = tick_led_effect(&mut led, fx);
         }
 
         let mut chunk = [0u8; 64];
         let n = rx.drain_rx_fifo(&mut chunk);
-        for &b in chunk.iter().take(n) {
-            if b == b'\r' {
+        for &byte in chunk.iter().take(n) {
+            if byte == b'\r' {
                 continue;
             }
-            if b == b'\n' {
+            if byte == b'\n' {
                 if line_len > 0 {
-                    let l = &line[..line_len];
-                    let t = trim_ascii_ws(l);
-                    if t.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
-                        let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
-                        let _ = tx.flush_tx();
-                    } else if line_len == 1 {
-                        let b = l[0];
-                        let now = Instant::now();
-                        if let Some(wf) = wire_flag_from_skill_letter(b) {
-                            led_visual_on(&mut led);
-                            led_fx = Some(start_skill_led_fx(now));
-                            let ack = WIRE_ACK_BASE | wf;
-                            let _ = tx.write(&[ack, b'\n']);
-                            let _ = tx.flush_tx();
-                        } else if b != 0 && (b & 0x80) == 0 && (b & 0xF0) == 0 {
-                            let flags = b & WIRE_MASK_ABILITIES;
-                            if flags != 0 {
-                                led_visual_on(&mut led);
-                                led_fx = Some(start_skill_led_fx(now));
-                            } else {
-                                led_visual_off(&mut led);
-                                led_fx = None;
-                            }
-                            let ack = WIRE_ACK_BASE | b;
-                            let _ = tx.write(&[ack, b'\n']);
-                            let _ = tx.flush_tx();
-                        }
-                    } else if t.eq_ignore_ascii_case(b"ULTI") {
-                        let now = Instant::now();
-                        led_visual_on(&mut led);
-                        led_fx = Some(start_skill_led_fx(now));
-                        let ack = WIRE_ACK_BASE | WIRE_BIT_R;
-                        let _ = tx.write(&[ack, b'\n']);
-                        let _ = tx.flush_tx();
-                    } else if t.starts_with(b"STAT:") {
-                        let _ = tx.write(b"[LOL] ");
-                        let _ = tx.write(&t[b"STAT:".len()..]);
-                        let _ = tx.write(b"\r\n");
-                        let _ = tx.flush_tx();
-                    }
+                    let raw = &line[..line_len];
+                    let trimmed = trim_ascii_ws(raw);
+                    let single = if line_len == 1 { Some(raw[0]) } else { None };
+                    dispatch_host_line(trimmed, single, &mut led, &mut led_fx, &mut tx);
                 }
                 line_len = 0;
                 continue;
             }
-            if line_len < LINE_CAP {
-                line[line_len] = b;
+            if line_len < host_protocol::LINE_CAP {
+                line[line_len] = byte;
                 line_len += 1;
             } else {
                 line_len = 0;
             }
         }
 
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_millis(10) {}
+        let spin = Instant::now();
+        while spin.elapsed() < Duration::from_millis(10) {}
     }
 }
