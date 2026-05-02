@@ -122,8 +122,7 @@ fn main() -> ! {
         delay_ms(200);
         led_visual_off(&mut led);
         delay_ms(200);
-        led_visual_on(&mut led);
-        delay_ms(200);
+
     }
 
     let (mut rx, mut tx) = serial.split();
