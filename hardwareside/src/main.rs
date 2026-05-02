@@ -117,7 +117,7 @@ fn main() -> ! {
     let _ = serial.write(b"\r\n[hardwareside] PROBE | flags<0x80 | STAT\r\n");
     let _ = serial.flush_tx();
 
-    for _ in 0..10 {
+    for _ in 0..1000 {
         led_visual_on(&mut led);
         delay_ms(200);
         led_visual_off(&mut led);
