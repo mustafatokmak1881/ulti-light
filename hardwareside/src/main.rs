@@ -1,7 +1,7 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
 //! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
-//! - Tek bayt **yetenek bayrakları** (bit7=0): bit0=R, bit1=E, bit2=Q, bit3=W — onay **`0x80|flags`** + LF.
-//!   **Q/W/E/R bayraklarından herhangi biri** uzun yanıp sönme (ulti ile aynı efekt).
+//! - **Yetenek (tercihen):** tek ASCII harf satırı `Q` / `W` / `E` / `R` (+ LF) — uzun yanıp sönme; onay **`0x80|wire_bit`** + LF.
+//! - **İkili (0x01–0x0F):** bit0=R, bit1=E, bit2=Q, bit3=W — aynı efekt; **0x02** bazı host sürücülerinde sorun çıkarabildiği için masaüstü ASCII gönderir.
 //! - Eski metin **`ULTI`** → R biti gibi davranır.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
@@ -52,6 +52,33 @@ const ULTI_EFFECT_MS: u64 = 3000;
 const ULTI_BLINK_MS: u64 = 70;
 
 const WIRE_MASK_ABILITIES: u8 = 0x0F;
+
+#[inline]
+fn ascii_upper_byte(b: u8) -> u8 {
+    if b >= b'a' && b <= b'z' {
+        b - (b'a' - b'A')
+    } else {
+        b
+    }
+}
+
+/// `Q`/`W`/`E`/`R` → kablo bayrağı (bit0=R … bit3=W).
+fn wire_flag_from_skill_letter(b: u8) -> Option<u8> {
+    match ascii_upper_byte(b) {
+        b'R' => Some(WIRE_BIT_R),
+        b'E' => Some(1 << 1),
+        b'Q' => Some(1 << 2),
+        b'W' => Some(1 << 3),
+        _ => None,
+    }
+}
+
+fn start_skill_led_fx(now: Instant) -> LedFx {
+    LedFx::Ulti {
+        end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
+        last_toggle: now,
+    }
+}
 
 #[derive(Clone, Copy)]
 enum LedFx {
@@ -161,15 +188,18 @@ fn main() -> ! {
                         let _ = tx.flush_tx();
                     } else if line_len == 1 {
                         let b = l[0];
-                        if b != 0 && (b & 0x80) == 0 {
-                            let now = Instant::now();
+                        let now = Instant::now();
+                        if let Some(wf) = wire_flag_from_skill_letter(b) {
+                            led_visual_on(&mut led);
+                            led_fx = Some(start_skill_led_fx(now));
+                            let ack = WIRE_ACK_BASE | wf;
+                            let _ = tx.write(&[ack, b'\n']);
+                            let _ = tx.flush_tx();
+                        } else if b != 0 && (b & 0x80) == 0 && (b & 0xF0) == 0 {
                             let flags = b & WIRE_MASK_ABILITIES;
                             if flags != 0 {
                                 led_visual_on(&mut led);
-                                led_fx = Some(LedFx::Ulti {
-                                    end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
-                                    last_toggle: now,
-                                });
+                                led_fx = Some(start_skill_led_fx(now));
                             } else {
                                 led_visual_off(&mut led);
                                 led_fx = None;
@@ -181,10 +211,7 @@ fn main() -> ! {
                     } else if t.eq_ignore_ascii_case(b"ULTI") {
                         let now = Instant::now();
                         led_visual_on(&mut led);
-                        led_fx = Some(LedFx::Ulti {
-                            end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
-                            last_toggle: now,
-                        });
+                        led_fx = Some(start_skill_led_fx(now));
                         let ack = WIRE_ACK_BASE | WIRE_BIT_R;
                         let _ = tx.write(&[ack, b'\n']);
                         let _ = tx.flush_tx();

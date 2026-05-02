@@ -37,8 +37,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 match ge {
                     GameplayEvent::AbilityCast { slot } => {
                         let c = slot.as_char();
-                        let flag = slot.wire_flag();
-                        let _ = serial.send_bytes(&[flag, b'\n']);
+                        // ASCII satır: bazı sürücülerde 0x02 (E bayrağı) STX gibi kaybolabiliyor; Q/W/E/R metin güvenli.
+                        let line = match slot {
+                            AbilitySlot::Q => "Q",
+                            AbilitySlot::W => "W",
+                            AbilitySlot::E => "E",
+                            AbilitySlot::R => "R",
+                        };
+                        let _ = serial.send_line(line);
                         if slot == AbilitySlot::R {
                             println!("[GAME] Ulti (R) kullanıldı");
                         } else {

@@ -17,7 +17,7 @@ const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 
-/// Tek bayt kablo yükü: alt 7 bit (bit7=0). Masaüstü yalnızca ulti için **`0x01`** gönderir; ESP LED + `0x81`+LF onaylar.
+/// Yetenek: masaüstü **`Q`/`W`/`E`/`R`** satırı (`send_line`) gönderir; ESP ikili `0x01`–`0x0F` da kabul eder. Onay `0x80|flags`+LF.
 #[allow(dead_code)]
 pub const WIRE_BIT_R: u8 = 1 << 0;
 
