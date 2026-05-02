@@ -1,109 +1,33 @@
 mod serial_link;
 mod services;
 
-use serial_link::{ascii_snippet, AutoSerialPort, WIRE_BIT_R};
+use serial_link::{ascii_snippet, AutoSerialPort};
 use std::error::Error;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let mut last_event_id: i64 = -1;
-    let mut r_was_ready = false;
-    let mut last_mp = 0.0;
-
     let esp = AutoSerialPort::start();
-    let lcu_phase = services::lcu::spawn_gameflow_feed();
-    let mut game_rx = services::lol::spawn_live_snapshot_feed(lcu_phase);
+    let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
 
-    // --- TEST kolaylığı (ESP LED): Sadece ulti değil, her can yüzdesi değişiminde de efekt görmek için
-    // şu satırın ve döngü içindeki `TEST: HP değişimi` bloğunun yorumunu birlikte kaldırın.
-    // let mut last_hp_pct_for_test: Option<u8> = None;
+    while let Some(ev) = lcu_rx.recv().await {
+        let phase_snip = ev
+            .data
+            .get("phase")
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into());
+        println!(
+            "[LCU] {:?} {} data.phase={}",
+            ev.event_type, ev.uri, phase_snip
+        );
 
-    loop {
-        game_rx.changed().await?;
-        let json = match game_rx.borrow().json.clone() {
-            Some(j) => j,
-            None => {
-                r_was_ready = false;
-                continue;
-            }
-        };
-
-        let my_riot_id = json["activePlayer"]["riotId"].as_str().unwrap_or("");
-        let mut my_champion = "Bilinmiyor";
-        if let Some(players) = json["allPlayers"].as_array() {
-            for player in players {
-                if player["riotId"] == my_riot_id {
-                    my_champion = player["championName"].as_str().unwrap_or("Bilinmiyor");
-                    break;
-                }
+        if ev.uri == "/lol-gameflow/v1/session" {
+            if let Some(phase) = ev.data.get("phase").and_then(|p| p.as_str()) {
+                let p = ascii_snippet(phase, 24);
+                let line = format!("STAT:LCU:0:0:{p}");
+                let _ = esp.send_line(&line);
             }
         }
-
-        let stats = &json["activePlayer"]["championStats"];
-        let current_hp = stats["currentHealth"].as_f64().unwrap_or(0.0);
-        let max_hp = stats["maxHealth"].as_f64().unwrap_or(1.0);
-        let hp_pct = ((current_hp / max_hp) * 100.0) as u8;
-
-        let current_mp = stats["resourceValue"].as_f64().unwrap_or(0.0);
-        let max_mp = stats["resourceMax"].as_f64().unwrap_or(1.0);
-        let mp_pct = ((current_mp / max_mp) * 100.0) as u8;
-
-        let r_ability = &json["activePlayer"]["abilities"]["R"];
-        let r_cooldown = r_ability["cooldownRawValue"].as_f64().unwrap_or(0.0);
-        let r_level = r_ability["abilityLevel"].as_u64().unwrap_or(0);
-
-        let mut ulti_triggered = false;
-
-        if r_level > 0 && r_cooldown == 0.0 {
-            r_was_ready = true;
-        }
-
-        if r_was_ready && r_cooldown > 0.0 {
-            ulti_triggered = true;
-        }
-
-        if r_was_ready && (last_mp - current_mp) > 90.0 {
-            ulti_triggered = true;
-        }
-
-        if let Some(events) = json["events"]["Events"].as_array() {
-            if let Some(last_event) = events.last() {
-                let current_event_id = last_event["EventID"].as_i64().unwrap_or(-1);
-                if current_event_id > last_event_id {
-                    if r_was_ready && r_cooldown > 0.0 {
-                        ulti_triggered = true;
-                    }
-                    last_event_id = current_event_id;
-                }
-            }
-        }
-
-        let r_token = if ulti_triggered {
-            "CAST"
-        } else if r_level == 0 {
-            "LOCK"
-        } else if r_cooldown > 0.0 {
-            "CD"
-        } else {
-            "READY"
-        };
-
-        let champ_s = ascii_snippet(my_champion, 24);
-        let stat_line = format!("STAT:{champ_s}:{hp_pct}:{mp_pct}:{r_token}");
-        let _ = esp.send_line(&stat_line);
-
-        // TEST: HP değişimi → ESP'ye bayrak (ör. sadece R biti). Üstteki `last_hp_pct_for_test` ile açın.
-        // if last_hp_pct_for_test != Some(hp_pct) {
-        //     last_hp_pct_for_test = Some(hp_pct);
-        //     let _ = esp.send_bytes(&[WIRE_BIT_R, b'\n']);
-        // }
-
-        if ulti_triggered {
-            let _ = esp.send_bytes(&[WIRE_BIT_R, b'\n']);
-            println!("Ulti atıldı.");
-            r_was_ready = false;
-        }
-
-        last_mp = current_mp;
     }
+
+    Ok(())
 }

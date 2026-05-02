@@ -18,6 +18,7 @@ const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 
 /// Tek bayt kablo yükü: alt 7 bit (bit7=0). Masaüstü yalnızca ulti için **`0x01`** gönderir; ESP LED + `0x81`+LF onaylar.
+#[allow(dead_code)]
 pub const WIRE_BIT_R: u8 = 1 << 0;
 
 pub struct AutoSerialPort {
@@ -54,6 +55,7 @@ impl AutoSerialPort {
     }
 
     /// Metin satırı değil; `\r\n` eklenmez (ham bayt, örn. ulti `0x01\n`).
+    #[allow(dead_code)]
     pub fn send_bytes(&self, data: &[u8]) -> bool {
         let mut guard = match self.inner.lock() {
             Ok(g) => g,
