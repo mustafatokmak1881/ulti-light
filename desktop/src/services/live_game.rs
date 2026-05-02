@@ -53,6 +53,16 @@ impl AbilitySlot {
             Self::R => 'R',
         }
     }
+
+    /// ESP kablo protokolü: bit0=R, bit1=E, bit2=Q, bit3=W (`hardwareside` ile aynı).
+    pub fn wire_flag(self) -> u8 {
+        match self {
+            Self::R => 1 << 0,
+            Self::E => 1 << 1,
+            Self::Q => 1 << 2,
+            Self::W => 1 << 3,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

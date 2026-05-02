@@ -8,7 +8,7 @@ use std::error::Error;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let _serial = serial_link::AutoSerialPort::start();
+    let serial = serial_link::AutoSerialPort::start();
     let mut tracker = LedTracker::new();
     // LCU: WebSocket (tam OnJsonApiEvent). Maç verisi: HTTPS 2999 — ikisi paralel.
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
@@ -37,8 +37,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 match ge {
                     GameplayEvent::AbilityCast { slot } => {
                         let c = slot.as_char();
+                        let flag = slot.wire_flag();
+                        let _ = serial.send_bytes(&[flag, b'\n']);
                         if slot == AbilitySlot::R {
-                            println!("[GAME] Ulti (R) / yetenek kullanıldı");
+                            println!("[GAME] Ulti (R) kullanıldı");
                         } else {
                             println!("[GAME] Yetenek {c} kullanıldı");
                         }

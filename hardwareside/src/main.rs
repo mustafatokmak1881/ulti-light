@@ -1,7 +1,7 @@
 //! LoL masaüstü uygulamasından USB-serial ile komut alır:
 //! - `ULTI-LIGHT:PROBE` → masaüstü doğrulaması için `ULTI-LIGHT:OK` döner.
 //! - Tek bayt **yetenek bayrakları** (bit7=0): bit0=R, bit1=E, bit2=Q, bit3=W — onay **`0x80|flags`** + LF.
-//!   **R varsa** uzun yanıp sönme; **sadece E/Q (R yok)** kısa tek nabız sonra LED sürekli açık kalır.
+//!   **Q/W/E/R bayraklarından herhangi biri** uzun yanıp sönme (ulti ile aynı efekt).
 //! - Eski metin **`ULTI`** → R biti gibi davranır.
 //! - `STAT:…` → özet satır USB TX ile `[LOL] …` olarak yazılır.
 //!
@@ -46,14 +46,12 @@ const LINE_CAP: usize = 192;
 const WIRE_BIT_R: u8 = 1 << 0;
 const WIRE_ACK_BASE: u8 = 0x80;
 
-/// Ulti (R biti) efektinin toplam süresi.
+/// Yetenek (Q/W/E/R) efektinin toplam süresi.
 const ULTI_EFFECT_MS: u64 = 3000;
-/// Ulti yanıp sönme periyodu (her kenarda toggle).
+/// Yanıp sönme periyodu (her kenarda toggle).
 const ULTI_BLINK_MS: u64 = 70;
 
-/// E/Q: önce bu kadar ms açık, kısa kapalı, sonra sürekli açık.
-const SKILL_HOLD_MS: u64 = 90;
-const SKILL_GAP_MS: u64 = 55;
+const WIRE_MASK_ABILITIES: u8 = 0x0F;
 
 #[derive(Clone, Copy)]
 enum LedFx {
@@ -61,16 +59,6 @@ enum LedFx {
         end_at: Instant,
         last_toggle: Instant,
     },
-    SkillPulse {
-        phase: SkillPulsePhase,
-        phase_start: Instant,
-    },
-}
-
-#[derive(Clone, Copy)]
-enum SkillPulsePhase {
-    HoldOn,
-    GapOff,
 }
 
 /// Çoğu ESP32-C3 kartında dahili LED **aktif-düşük** (GPIO LOW = yanar).
@@ -155,27 +143,6 @@ fn main() -> ! {
                         });
                     }
                 }
-                LedFx::SkillPulse { phase, phase_start } => match phase {
-                    SkillPulsePhase::HoldOn => {
-                        if now - phase_start >= Duration::from_millis(SKILL_HOLD_MS) {
-                            led_visual_off(&mut led);
-                            led_fx = Some(LedFx::SkillPulse {
-                                phase: SkillPulsePhase::GapOff,
-                                phase_start: now,
-                            });
-                        } else {
-                            led_fx = Some(LedFx::SkillPulse { phase, phase_start });
-                        }
-                    }
-                    SkillPulsePhase::GapOff => {
-                        if now - phase_start >= Duration::from_millis(SKILL_GAP_MS) {
-                            led_visual_on(&mut led);
-                            led_fx = None;
-                        } else {
-                            led_fx = Some(LedFx::SkillPulse { phase, phase_start });
-                        }
-                    }
-                },
             }
         }
 
@@ -196,18 +163,16 @@ fn main() -> ! {
                         let b = l[0];
                         if b != 0 && (b & 0x80) == 0 {
                             let now = Instant::now();
-                            let has_r = (b & WIRE_BIT_R) != 0;
-                            led_visual_on(&mut led);
-                            if has_r {
+                            let flags = b & WIRE_MASK_ABILITIES;
+                            if flags != 0 {
+                                led_visual_on(&mut led);
                                 led_fx = Some(LedFx::Ulti {
                                     end_at: now + Duration::from_millis(ULTI_EFFECT_MS),
                                     last_toggle: now,
                                 });
                             } else {
-                                led_fx = Some(LedFx::SkillPulse {
-                                    phase: SkillPulsePhase::HoldOn,
-                                    phase_start: now,
-                                });
+                                led_visual_off(&mut led);
+                                led_fx = None;
                             }
                             let ack = WIRE_ACK_BASE | b;
                             let _ = tx.write(&[ack, b'\n']);
