@@ -29,6 +29,8 @@ fn main() -> ! {
     loop {
         led.set_low();
         delay.delay_millis(1000);
+        led.set_high();
+        delay.delay_millis(1000);
         // İşlemcinin boşta kalıp reset atmaması için çok kısa bir delay iyi olur
         // Ama şimdilik sadece boş döngüde kalsın.
     }
