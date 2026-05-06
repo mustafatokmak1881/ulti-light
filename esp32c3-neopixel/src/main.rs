@@ -15,6 +15,7 @@ use esp_hal::{
     usb_serial_jtag::UsbSerialJtag,
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
+use smart_leds::{RGB8, SmartLedsWrite};
 use host_protocol::{is_attack_command_letter, trim_ascii_ws, wire_from_skill_letter, LINE_CAP};
 use miss_fortune_moves::{death_fade, e_make_it_rain, q_double_up, r_bullet_time, w_strut};
 
@@ -32,6 +33,8 @@ fn main() -> ! {
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(LED_COUNT);
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
+    let off = [RGB8::new(0, 0, 0); LED_COUNT];
+    let _ = led.write(off.iter().cloned());
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
