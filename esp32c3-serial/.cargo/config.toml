@@ -1,0 +1,6 @@
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --chip esp32c3 --monitor"
+rustflags = ["-C", "force-frame-pointers"]
+
+[build]
+target = "riscv32imc-unknown-none-elf"

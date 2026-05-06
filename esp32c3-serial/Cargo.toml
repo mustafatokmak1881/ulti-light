@@ -1,0 +1,17 @@
+[package]
+name = "esp32c3-serial"
+version = "0.1.0"
+edition = "2021"
+
+[profile.dev]
+opt-level = "s"
+
+[dependencies]
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3"] }
+esp-hal = { version = "1.1.0", features = ["esp32c3", "unstable"] }
+esp-backtrace = { version = "0.19.0", features = [
+    "esp32c3",
+    "panic-handler",
+    "println",
+] }
+esp-println = { version = "0.17.0", features = ["esp32c3"] }
