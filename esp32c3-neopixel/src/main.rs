@@ -14,7 +14,7 @@ use esp_hal::{
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
-use host_protocol::{is_attack_command_letter, trim_ascii_ws, wire_from_skill_letter, LINE_CAP};
+use host_protocol::{trim_ascii_ws, LINE_CAP};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 const LED_COUNT: usize = 12;
@@ -210,24 +210,6 @@ fn main() -> ! {
                     if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
                         let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
                         let _ = tx.flush_tx();
-                    } else if trimmed.eq_ignore_ascii_case(b"DEATH") {
-                        // Backward compatibility: old DEATH command.
-                        run_flash(&mut led, &delay, 120, 40, 60, 220, 140, 140, 4);
-                        clear_leds(&mut led);
-                    } else if trimmed.len() == 1 {
-                        let b = trimmed[0];
-                        if let Some(skill) = wire_from_skill_letter(b) {
-                            // Backward compatibility: old Q/W/E/R single-letter commands.
-                            match skill {
-                                b'Q' => run_chase(&mut led, &delay, 80, 200, 255, 230, 20, 2),
-                                b'W' => run_flash(&mut led, &delay, 60, 180, 255, 200, 120, 90, 4),
-                                b'E' => run_chase(&mut led, &delay, 255, 210, 120, 230, 10, 2),
-                                b'R' => run_flash(&mut led, &delay, 255, 255, 255, 255, 40, 40, 6),
-                                _ => {}
-                            }
-                        } else if is_attack_command_letter(b) {
-                            // A (basic attack) su an icin islenmiyor.
-                        }
                     } else if let Ok(line) = core::str::from_utf8(trimmed) {
                         let _ = handle_npx_command(line, &mut led, &delay);
                     }

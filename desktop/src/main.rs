@@ -60,13 +60,11 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             }
         }
         GameplayEvent::BasicAttack => {
-            let _ = serial.send_line("A");
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
         GameplayEvent::Died => {
             let _ = serial.send_line("NPX:FLASH:120,40,60,220,140,140,4");
             let _ = serial.send_line("NPX:CLEAR");
-            let _ = serial.send_line("DEATH");
             println!("[GAME] Karakter öldü");
         }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
@@ -77,27 +75,23 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
 }
 
 fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
-    // Desktop controls visuals; ESP only renders NPX commands.
+    // Tüm görsel komutlar desktop’tan NPX satırları ile gider; ESP sadece uygular.
     match slot {
         AbilitySlot::Q => {
             let _ = serial.send_line("NPX:CHASE:80,200,255,230,20,2");
             let _ = serial.send_line("NPX:CLEAR");
-            let _ = serial.send_line("Q");
         }
         AbilitySlot::W => {
             let _ = serial.send_line("NPX:FLASH:60,180,255,200,120,90,4");
             let _ = serial.send_line("NPX:CLEAR");
-            let _ = serial.send_line("W");
         }
         AbilitySlot::E => {
             let _ = serial.send_line("NPX:CHASE:255,210,120,230,10,2");
             let _ = serial.send_line("NPX:CLEAR");
-            let _ = serial.send_line("E");
         }
         AbilitySlot::R => {
             let _ = serial.send_line("NPX:FLASH:255,255,255,255,40,40,6");
             let _ = serial.send_line("NPX:CLEAR");
-            let _ = serial.send_line("R");
         }
     }
 }
