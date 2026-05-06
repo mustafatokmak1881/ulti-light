@@ -51,7 +51,7 @@ fn log_milestone(ms: &Milestone) {
 fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     match ge {
         GameplayEvent::AbilityCast { slot } => {
-            let _ = serial.send_line(slot.esp_serial_line());
+            send_ability_effect(serial, slot);
             let c = slot.as_char();
             if slot == AbilitySlot::R {
                 println!("[GAME] Ulti (R) kullanıldı");
@@ -64,6 +64,8 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
         GameplayEvent::Died => {
+            let _ = serial.send_line("NPX:FLASH:120,40,60,220,140,140,4");
+            let _ = serial.send_line("NPX:CLEAR");
             let _ = serial.send_line("DEATH");
             println!("[GAME] Karakter öldü");
         }
@@ -71,5 +73,31 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),
         GameplayEvent::ManaLow { pct } => println!("[GAME] Mana düşük (%{pct})"),
         GameplayEvent::ManaRecovered { pct } => println!("[GAME] Mana toparlandı (%{pct})"),
+    }
+}
+
+fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
+    // Desktop controls visuals; ESP only renders NPX commands.
+    match slot {
+        AbilitySlot::Q => {
+            let _ = serial.send_line("NPX:CHASE:80,200,255,230,20,2");
+            let _ = serial.send_line("NPX:CLEAR");
+            let _ = serial.send_line("Q");
+        }
+        AbilitySlot::W => {
+            let _ = serial.send_line("NPX:FLASH:60,180,255,200,120,90,4");
+            let _ = serial.send_line("NPX:CLEAR");
+            let _ = serial.send_line("W");
+        }
+        AbilitySlot::E => {
+            let _ = serial.send_line("NPX:CHASE:255,210,120,230,10,2");
+            let _ = serial.send_line("NPX:CLEAR");
+            let _ = serial.send_line("E");
+        }
+        AbilitySlot::R => {
+            let _ = serial.send_line("NPX:FLASH:255,255,255,255,40,40,6");
+            let _ = serial.send_line("NPX:CLEAR");
+            let _ = serial.send_line("R");
+        }
     }
 }

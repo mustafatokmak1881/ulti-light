@@ -73,15 +73,6 @@ impl AbilitySlot {
         }
     }
 
-    /// ESP’ye `send_line` ile gidecek yetenek satırı (USB’de ham `0x02` vb. kaçınmak için ASCII).
-    pub fn esp_serial_line(self) -> &'static str {
-        match self {
-            Self::Q => "Q",
-            Self::W => "W",
-            Self::E => "E",
-            Self::R => "R",
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
