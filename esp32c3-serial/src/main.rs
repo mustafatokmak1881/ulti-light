@@ -16,13 +16,13 @@ esp_bootloader_esp_idf::esp_app_desc!();
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
     let delay = Delay::new();
-    let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
+    let mut led = Output::new(peripherals.GPIO8, Level::Low, OutputConfig::default());
 
     loop {
-        println!("LED: {}", "LOW");
+        println!("LED: {}", "HIGH");
         led.set_low();
         delay.delay_millis(1000);
-        println!("LED: {}", "HIGH");
+        println!("LED: {}", "LOW");
         led.set_high();
         delay.delay_millis(1000);
     }
