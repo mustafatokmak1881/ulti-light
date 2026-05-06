@@ -11,11 +11,14 @@ use esp_hal::{
 };
 
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
+use smart_leds::RGB8;
 
+mod idle_ambience;
 mod yasuo_moves;
 mod master_yi_moves;
 mod miss_fortune_moves;
 
+use idle_ambience::idle_breeze;
 use master_yi_moves::{
     e_wuju_style, q_alpha_strike, r_highlander, w_meditate, E_DURATION_MS as YI_E_DURATION_MS,
     Q_DURATION_MS as YI_Q_DURATION_MS, R_DURATION_MS as YI_R_DURATION_MS,
@@ -48,50 +51,50 @@ fn main() -> ! {
     loop {
         println!("Q - Steel Tempest");
         q_steel_tempest(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(Q_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(Q_DURATION_MS), RGB8::new(8, 28, 42), RGB8::new(60, 180, 255));
 
         println!("W - Wind Wall");
         w_wind_wall(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(W_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(W_DURATION_MS), RGB8::new(8, 28, 42), RGB8::new(60, 180, 255));
 
         println!("E - Sweeping Blade");
         e_sweeping_blade(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(E_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(E_DURATION_MS), RGB8::new(8, 28, 42), RGB8::new(60, 180, 255));
 
         println!("R - Last Breath");
         r_last_breath(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(R_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(R_DURATION_MS), RGB8::new(8, 28, 42), RGB8::new(60, 180, 255));
 
         println!("Master Yi Q - Alpha Strike");
         q_alpha_strike(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_Q_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(YI_Q_DURATION_MS), RGB8::new(14, 30, 8), RGB8::new(140, 255, 120));
 
         println!("Master Yi W - Meditate");
         w_meditate(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_W_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(YI_W_DURATION_MS), RGB8::new(14, 30, 8), RGB8::new(140, 255, 120));
 
         println!("Master Yi E - Wuju Style");
         e_wuju_style(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_E_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(YI_E_DURATION_MS), RGB8::new(14, 30, 8), RGB8::new(140, 255, 120));
 
         println!("Master Yi R - Highlander");
         r_highlander(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_R_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(YI_R_DURATION_MS), RGB8::new(14, 30, 8), RGB8::new(140, 255, 120));
 
         println!("Miss Fortune Q - Double Up");
         q_double_up(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_Q_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(MF_Q_DURATION_MS), RGB8::new(36, 8, 18), RGB8::new(255, 100, 150));
 
         println!("Miss Fortune W - Strut");
         w_strut(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_W_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(MF_W_DURATION_MS), RGB8::new(36, 8, 18), RGB8::new(255, 100, 150));
 
         println!("Miss Fortune E - Make It Rain");
         e_make_it_rain(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_E_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(MF_E_DURATION_MS), RGB8::new(36, 8, 18), RGB8::new(255, 100, 150));
 
         println!("Miss Fortune R - Bullet Time");
         r_bullet_time(&mut led, &delay);
-        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_R_DURATION_MS));
+        idle_breeze(&mut led, &delay, SKILL_CADENCE_MS.saturating_sub(MF_R_DURATION_MS), RGB8::new(36, 8, 18), RGB8::new(255, 100, 150));
     }
 }
