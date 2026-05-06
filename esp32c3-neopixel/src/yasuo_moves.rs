@@ -2,7 +2,8 @@ use esp_hal::delay::Delay;
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
 pub const LED_COUNT: usize = 12;
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 32;
+// Karanlik oda sunumu icin yuksek ama halen USB dostu global tavan.
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 96;
 // Oyun hissine yakin hedef sureler (ms)
 pub const Q_DURATION_MS: u32 = 420;
 pub const W_DURATION_MS: u32 = 4000;
@@ -44,9 +45,9 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let steel = RGB8::new(210, 240, 255);
-    let wind = RGB8::new(30, 180, 255);
-    let violet = RGB8::new(120, 40, 255);
+    let steel = RGB8::new(230, 245, 255);
+    let wind = RGB8::new(40, 200, 255);
+    let violet = RGB8::new(95, 70, 210);
     let mut frame = [off; LED_COUNT];
 
     for _ in 0..2 {
@@ -82,9 +83,9 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let wall = RGB8::new(40, 220, 255);
-    let edge = RGB8::new(10, 80, 120);
-    let violet = RGB8::new(100, 30, 210);
+    let wall = RGB8::new(70, 220, 255);
+    let edge = RGB8::new(30, 130, 200);
+    let violet = RGB8::new(80, 95, 200);
     let mut frame = [off; LED_COUNT];
     let mid = LED_COUNT / 2;
 
@@ -134,10 +135,10 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let dash = RGB8::new(255, 220, 130);
-    let trail1 = RGB8::new(120, 80, 20);
-    let trail2 = RGB8::new(60, 30, 10);
-    let spark = RGB8::new(40, 220, 255);
+    let dash = RGB8::new(235, 245, 255);
+    let trail1 = RGB8::new(70, 170, 255);
+    let trail2 = RGB8::new(30, 80, 180);
+    let spark = RGB8::new(180, 230, 255);
     let mut frame = [off; LED_COUNT];
 
     for _ in 0..3 {
@@ -171,10 +172,10 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let wind = RGB8::new(0, 255, 210);
+    let wind = RGB8::new(20, 235, 255);
     let flash = RGB8::new(255, 255, 255);
-    let violet = RGB8::new(140, 30, 255);
-    let gold = RGB8::new(255, 180, 60);
+    let violet = RGB8::new(95, 90, 230);
+    let gold = RGB8::new(210, 230, 255);
     let mut frame = [off; LED_COUNT];
 
     // Hazirlik girdabi

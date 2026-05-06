@@ -3,7 +3,8 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
 use crate::yasuo_moves::LED_COUNT;
 
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 32;
+// Miss Fortune temasi icin vitrin parlakligi.
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 96;
 
 pub const Q_DURATION_MS: u32 = 250;
 pub const W_DURATION_MS: u32 = 3000;
@@ -45,8 +46,8 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let shot = RGB8::new(255, 190, 80);
-    let ricochet = RGB8::new(255, 80, 120);
+    let shot = RGB8::new(255, 190, 95);
+    let ricochet = RGB8::new(255, 75, 120);
     let mut frame = [off; LED_COUNT];
 
     for head in [0, 4, 8] {
@@ -65,8 +66,8 @@ where
     W::Color: From<RGB8>,
     W::Error: core::fmt::Debug,
 {
-    let speed = RGB8::new(255, 110, 170);
-    let gold = RGB8::new(255, 200, 90);
+    let speed = RGB8::new(255, 95, 150);
+    let gold = RGB8::new(255, 210, 90);
     let off = RGB8::new(0, 0, 0);
     let mut frame = [off; LED_COUNT];
 
@@ -90,8 +91,8 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let rain = RGB8::new(120, 160, 255);
-    let danger = RGB8::new(255, 90, 140);
+    let rain = RGB8::new(110, 155, 255);
+    let danger = RGB8::new(255, 70, 120);
     let mut frame = [off; LED_COUNT];
 
     for t in 0..20 {
@@ -116,9 +117,9 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let bullet = RGB8::new(255, 220, 130);
-    let muzzle = RGB8::new(255, 120, 70);
-    let pink = RGB8::new(255, 80, 150);
+    let bullet = RGB8::new(255, 220, 120);
+    let muzzle = RGB8::new(255, 110, 55);
+    let pink = RGB8::new(255, 65, 130);
     let mut frame = [off; LED_COUNT];
 
     for _ in 0..15 {

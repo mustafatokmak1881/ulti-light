@@ -3,7 +3,8 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
 use crate::yasuo_moves::LED_COUNT;
 
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 32;
+// Karanlik odada "Highlander" parlakligini vermek icin yuksek tavan.
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 96;
 
 pub const Q_DURATION_MS: u32 = 800;
 pub const W_DURATION_MS: u32 = 4000;
@@ -45,8 +46,8 @@ where
     W::Error: core::fmt::Debug,
 {
     let off = RGB8::new(0, 0, 0);
-    let gold = RGB8::new(255, 210, 80);
-    let cyan = RGB8::new(60, 220, 255);
+    let gold = RGB8::new(255, 220, 95);
+    let cyan = RGB8::new(80, 255, 160);
     let mut frame = [off; LED_COUNT];
 
     for _ in 0..2 {
@@ -68,8 +69,8 @@ where
     W::Color: From<RGB8>,
     W::Error: core::fmt::Debug,
 {
-    let calm = RGB8::new(40, 150, 255);
-    let aura = RGB8::new(255, 220, 120);
+    let calm = RGB8::new(30, 200, 120);
+    let aura = RGB8::new(255, 225, 130);
     let mut frame = [calm; LED_COUNT];
 
     for pulse in [120_u8, 170, 220, 170] {
@@ -96,8 +97,8 @@ where
     W::Color: From<RGB8>,
     W::Error: core::fmt::Debug,
 {
-    let blade = RGB8::new(255, 245, 180);
-    let spark = RGB8::new(90, 240, 255);
+    let blade = RGB8::new(255, 245, 170);
+    let spark = RGB8::new(70, 255, 150);
     let mut frame = [blade; LED_COUNT];
 
     for _ in 0..3 {
@@ -120,7 +121,7 @@ where
 {
     let off = RGB8::new(0, 0, 0);
     let rush = RGB8::new(255, 235, 120);
-    let trail = RGB8::new(80, 220, 255);
+    let trail = RGB8::new(70, 255, 150);
     let mut frame = [off; LED_COUNT];
 
     for _ in 0..2 {
