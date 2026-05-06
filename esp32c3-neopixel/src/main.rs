@@ -39,15 +39,15 @@ fn main() -> ! {
 
     loop {
         println!("Renk: Kirmizi");
-        led.write(brightness([RGB8::new(255, 0, 0)].iter().cloned(), 30)).unwrap();
+        led.write(brightness([RGB8::new(255, 0, 0)].iter().cloned(), 25)).unwrap();
         delay.delay_millis(1000);
 
         println!("Renk: Yesil");
-        led.write(brightness([RGB8::new(0, 255, 0)].iter().cloned(), 30)).unwrap();
+        led.write(brightness([RGB8::new(0, 255, 0)].iter().cloned(), 25)).unwrap();
         delay.delay_millis(1000);
 
         println!("Renk: Mavi");
-        led.write(brightness([RGB8::new(0, 0, 255)].iter().cloned(), 30)).unwrap();
+        led.write(brightness([RGB8::new(0, 0, 255)].iter().cloned(), 25)).unwrap();
         delay.delay_millis(1000);
     }
 }
