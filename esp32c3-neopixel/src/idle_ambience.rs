@@ -4,7 +4,7 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 use crate::yasuo_moves::LED_COUNT;
 
 // Idle modunda daha dusuk akim icin ekstra limit.
-const IDLE_MAX_BRIGHTNESS: u8 = 8;
+const IDLE_MAX_BRIGHTNESS: u8 = 6;
 
 #[inline]
 fn idle_safe(level: u8) -> u8 {
@@ -33,29 +33,31 @@ where
     }
 
     let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
-    let step_ms = 40u32;
+    let step_ms = 80u32;
     let steps = core::cmp::max(1, duration_ms / step_ms);
 
     for t in 0..steps {
-        let head = (t as usize) % LED_COUNT;
+        // Donen nokta yerine cok hafif "nefes" efekti.
+        let phase = (t % 20) as u8;
+        let breath = if phase < 10 {
+            phase * 2
+        } else {
+            (19 - phase) * 2
+        };
+
+        let mix = breath as u16; // 0..18 civari
+        let inv = 20u16.saturating_sub(mix);
+        let blended = RGB8::new(
+            ((base.r as u16 * inv + accent.r as u16 * mix) / 20) as u8,
+            ((base.g as u16 * inv + accent.g as u16 * mix) / 20) as u8,
+            ((base.b as u16 * inv + accent.b as u16 * mix) / 20) as u8,
+        );
 
         for px in &mut frame {
-            *px = base;
+            *px = blended;
         }
 
-        frame[head] = accent;
-        frame[(head + LED_COUNT - 1) % LED_COUNT] = RGB8::new(
-            ((accent.r as u16 * 2 + base.r as u16) / 3) as u8,
-            ((accent.g as u16 * 2 + base.g as u16) / 3) as u8,
-            ((accent.b as u16 * 2 + base.b as u16) / 3) as u8,
-        );
-        frame[(head + LED_COUNT - 2) % LED_COUNT] = RGB8::new(
-            ((accent.r as u16 + base.r as u16 * 2) / 3) as u8,
-            ((accent.g as u16 + base.g as u16 * 2) / 3) as u8,
-            ((accent.b as u16 + base.b as u16 * 2) / 3) as u8,
-        );
-
-        write_idle_frame(led, &frame, 255);
+        write_idle_frame(led, &frame, 150 + breath);
         delay.delay_millis(step_ms);
     }
 }
