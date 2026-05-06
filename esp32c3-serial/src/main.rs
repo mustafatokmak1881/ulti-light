@@ -19,9 +19,10 @@ fn main() -> ! {
     let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
 
     loop {
-        println!("{}", "Mesaj");
+        println!("LED: {}", "LOW");
         led.set_low();
         delay.delay_millis(1000);
+        println!("LED: {}", "HIGH");
         led.set_high();
         delay.delay_millis(1000);
     }
