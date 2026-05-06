@@ -42,6 +42,8 @@ const AA_DAMAGE_DELTA_MIN: f64 = 2.5;
 const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
 /// Ardışık oto-atış LED’leri arası minimum süre.
 const AA_DEBOUNCE: Duration = Duration::from_millis(170);
+/// Aynı skill için tekrar LED tetiklerini filtrele.
+const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -107,6 +109,7 @@ struct GameMachine {
     /// `physicalDamageDealt*` en yüksek değeri (yoksa `None` = oto atış devre dışı).
     last_physical_damage: Option<f64>,
     last_basic_attack_led: Option<Instant>,
+    last_ability_led: [Option<Instant>; 4],
 }
 
 impl GameMachine {
@@ -196,9 +199,16 @@ impl GameMachine {
             }
 
             if fire {
-                out.push(GameplayEvent::AbilityCast {
-                    slot: AbilitySlot::from_index(i).unwrap(),
-                });
+                let now_t = Instant::now();
+                let can_emit = self.last_ability_led[i]
+                    .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+                    .unwrap_or(true);
+                if can_emit {
+                    self.last_ability_led[i] = Some(now_t);
+                    out.push(GameplayEvent::AbilityCast {
+                        slot: AbilitySlot::from_index(i).unwrap(),
+                    });
+                }
             }
         }
     }

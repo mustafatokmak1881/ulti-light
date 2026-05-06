@@ -2,7 +2,7 @@
 #![no_main]
 
 mod host_protocol;
-mod yasuo_moves;
+mod master_yi_moves;
 
 use esp_backtrace as _;
 use esp_println::println;
@@ -17,7 +17,7 @@ use esp_hal::{
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use smart_leds::{RGB8, SmartLedsWrite};
 use host_protocol::{is_attack_command_letter, trim_ascii_ws, wire_from_skill_letter, LINE_CAP};
-use yasuo_moves::{death_fade, e_sweeping_blade, q_steel_tempest, r_last_breath, w_wind_wall};
+use master_yi_moves::{death_fade, e_wuju_style, q_alpha_strike, r_highlander, w_meditate};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 const LED_COUNT: usize = 12;
@@ -28,7 +28,7 @@ fn main() -> ! {
     let peripherals = esp_hal::init(config);
     let delay = Delay::new();
 
-    println!("[neopixel] ULTI-LIGHT | Yasuo Q/W/E/R");
+    println!("[neopixel] ULTI-LIGHT | Master Yi Q/W/E/R");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(LED_COUNT);
@@ -63,10 +63,10 @@ fn main() -> ! {
                         let b = trimmed[0];
                         if let Some(skill) = wire_from_skill_letter(b) {
                             match skill {
-                                b'Q' => q_steel_tempest(&mut led, &delay),
-                                b'W' => w_wind_wall(&mut led, &delay),
-                                b'E' => e_sweeping_blade(&mut led, &delay),
-                                b'R' => r_last_breath(&mut led, &delay),
+                                b'Q' => q_alpha_strike(&mut led, &delay),
+                                b'W' => w_meditate(&mut led, &delay),
+                                b'E' => e_wuju_style(&mut led, &delay),
+                                b'R' => r_highlander(&mut led, &delay),
                                 _ => {}
                             }
                         } else if is_attack_command_letter(b) {
