@@ -22,15 +22,14 @@ fn main() -> ! {
     // 2. Terminale bilgi yaz (bağlantıyı görmek için)
     println!("Sistem baslatildi. GPIO8 yakiliyor...");
 
-    // 3. GPIO8'i doğrudan peripherals üzerinden alıyoruz (v1.1.0 yöntemi)
-    // "mut" uyarısı almamak için şimdilik mut eklemiyoruz çünkü sadece yakıp bırakacağız.
-    let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
+    // 3. GPIO8'i doğrudan peripherals üzerinden alıyoruz (v1.1.0 yöntemi).
+    let mut led = Output::new(peripherals.GPIO8, Level::Low, OutputConfig::default());
 
     loop {
         led.set_low();
-        delay.delay_millis(100);
-        led.set_high();
         delay.delay_millis(900);
+        led.set_high();
+        delay.delay_millis(100);
         // İşlemcinin boşta kalıp reset atmaması için çok kısa bir delay iyi olur
         // Ama şimdilik sadece boş döngüde kalsın.
     }
