@@ -8,7 +8,8 @@ edition = "2021"
 esp-hal = { version = "1.0.0", features = ["esp32c3", "unstable"] }
 esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3"] }
 esp-backtrace = { version = "0.15.0", features = ["esp32c3", "panic-handler", "println"] }
-esp-println = { version = "0.13.0", features = ["esp32c3"] }
+# jtag-serial kullanmak istiyorsan:
+esp-println = { version = "0.13.0", features = ["esp32c3", "jtag-serial"], default-features = false }
 
 smart-leds = "0.4.0"
 esp-hal-smartled = { version = "0.17.0", features = ["esp32c3"] }

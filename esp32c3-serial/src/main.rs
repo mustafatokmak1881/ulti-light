@@ -11,6 +11,10 @@ use esp_hal::{
     time::Rate,
 };
 
+// BU SATIRI EKLE (Hatanın çözümü burada):
+esp_bootloader_esp_idf::esp_app_desc!();
+
+
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
