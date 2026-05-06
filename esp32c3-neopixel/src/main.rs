@@ -13,6 +13,19 @@ use esp_hal::{
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 
 mod yasuo_moves;
+mod master_yi_moves;
+mod miss_fortune_moves;
+
+use master_yi_moves::{
+    e_wuju_style, q_alpha_strike, r_highlander, w_meditate, E_DURATION_MS as YI_E_DURATION_MS,
+    Q_DURATION_MS as YI_Q_DURATION_MS, R_DURATION_MS as YI_R_DURATION_MS,
+    W_DURATION_MS as YI_W_DURATION_MS,
+};
+use miss_fortune_moves::{
+    e_make_it_rain, q_double_up, r_bullet_time, w_strut, E_DURATION_MS as MF_E_DURATION_MS,
+    Q_DURATION_MS as MF_Q_DURATION_MS, R_DURATION_MS as MF_R_DURATION_MS,
+    W_DURATION_MS as MF_W_DURATION_MS,
+};
 use yasuo_moves::{
     e_sweeping_blade, q_steel_tempest, r_last_breath, w_wind_wall, E_DURATION_MS, LED_COUNT,
     Q_DURATION_MS, R_DURATION_MS, W_DURATION_MS,
@@ -48,5 +61,37 @@ fn main() -> ! {
         println!("R - Last Breath");
         r_last_breath(&mut led, &delay);
         delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(R_DURATION_MS));
+
+        println!("Master Yi Q - Alpha Strike");
+        q_alpha_strike(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_Q_DURATION_MS));
+
+        println!("Master Yi W - Meditate");
+        w_meditate(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_W_DURATION_MS));
+
+        println!("Master Yi E - Wuju Style");
+        e_wuju_style(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_E_DURATION_MS));
+
+        println!("Master Yi R - Highlander");
+        r_highlander(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(YI_R_DURATION_MS));
+
+        println!("Miss Fortune Q - Double Up");
+        q_double_up(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_Q_DURATION_MS));
+
+        println!("Miss Fortune W - Strut");
+        w_strut(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_W_DURATION_MS));
+
+        println!("Miss Fortune E - Make It Rain");
+        e_make_it_rain(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_E_DURATION_MS));
+
+        println!("Miss Fortune R - Bullet Time");
+        r_bullet_time(&mut led, &delay);
+        delay.delay_millis(SKILL_CADENCE_MS.saturating_sub(MF_R_DURATION_MS));
     }
 }
