@@ -3,6 +3,11 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
 pub const LED_COUNT: usize = 12;
 const USB_SAFE_MAX_BRIGHTNESS: u8 = 32;
+// Oyun hissine yakin hedef sureler (ms)
+pub const Q_DURATION_MS: u32 = 420;
+pub const W_DURATION_MS: u32 = 4000;
+pub const E_DURATION_MS: u32 = 240;
+pub const R_DURATION_MS: u32 = 1200;
 
 #[inline]
 fn usb_safe(level: u8) -> u8 {
@@ -51,7 +56,7 @@ where
             frame[(head + LED_COUNT - 1) % LED_COUNT] = wind;
             frame[(head + LED_COUNT - 2) % LED_COUNT] = violet;
             write_frame(led, &frame, 235);
-            delay.delay_millis(20);
+            delay.delay_millis(12);
         }
     }
 
@@ -61,10 +66,10 @@ where
             *px = if idx % 2 == 0 { steel } else { violet };
         }
         write_frame(led, &frame, 255);
-        delay.delay_millis(35);
+        delay.delay_millis(16);
         frame.fill(off);
         write_frame(led, &frame, 120);
-        delay.delay_millis(25);
+        delay.delay_millis(16);
     }
 
     clear(led);
@@ -110,6 +115,15 @@ where
         delay.delay_millis(70);
     }
 
+    // Gercekte W duvari bir sure sahada kalir.
+    for _ in 0..17 {
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 3 == 0 { violet } else { wall };
+        }
+        write_frame(led, &frame, 170);
+        delay.delay_millis(190);
+    }
+
     clear(led);
 }
 
@@ -134,7 +148,7 @@ where
             frame[(head + LED_COUNT - 2) % LED_COUNT] = trail2;
             frame[(head + 2) % LED_COUNT] = spark;
             write_frame(led, &frame, 240);
-            delay.delay_millis(16);
+            delay.delay_millis(4);
         }
     }
 
@@ -144,7 +158,7 @@ where
             *px = if idx % 2 == 0 { dash } else { spark };
         }
         write_frame(led, &frame, 250);
-        delay.delay_millis(28);
+        delay.delay_millis(20);
     }
 
     clear(led);
@@ -171,7 +185,7 @@ where
             frame[(head + LED_COUNT - 1) % LED_COUNT] = RGB8::new(0, 120, 90);
             frame[(head + LED_COUNT - 2) % LED_COUNT] = violet;
             write_frame(led, &frame, 220);
-            delay.delay_millis(22);
+            delay.delay_millis(14);
         }
     }
 
@@ -179,32 +193,32 @@ where
     for _ in 0..5 {
         frame.fill(flash);
         write_frame(led, &frame, 255);
-        delay.delay_millis(35);
+        delay.delay_millis(20);
 
         for (idx, px) in frame.iter_mut().enumerate() {
             *px = if idx % 2 == 0 { violet } else { wind };
         }
         write_frame(led, &frame, 210);
-        delay.delay_millis(35);
+        delay.delay_millis(20);
 
         for (idx, px) in frame.iter_mut().enumerate() {
             *px = if idx % 3 == 0 { gold } else { wind };
         }
         write_frame(led, &frame, 220);
-        delay.delay_millis(35);
+        delay.delay_millis(20);
     }
 
     // Final patlama ve sonus
     frame.fill(flash);
     write_frame(led, &frame, 255);
-    delay.delay_millis(60);
+    delay.delay_millis(30);
 
     for b in (0..=200).rev().step_by(10) {
         for (idx, px) in frame.iter_mut().enumerate() {
             *px = if idx % 2 == 0 { wind } else { violet };
         }
         write_frame(led, &frame, b as u8);
-        delay.delay_millis(18);
+        delay.delay_millis(9);
     }
 
     clear(led);
