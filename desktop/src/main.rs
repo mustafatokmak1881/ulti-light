@@ -1,4 +1,4 @@
-//! LoL → konsol + ESP32-C3: LCU (WebSocket) kilometre taşları; maç içi (2999) yetenek / can / mana.
+//! LoL → konsol + ESP32-C3 NeoPixel: LCU (WebSocket) kilometre taşları; maç içi (2999) yetenek / can / mana.
 
 mod led;
 mod serial_link;
@@ -37,13 +37,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 fn log_milestone(ms: &Milestone) {
     match ms {
         Milestone::LeagueClientReady => {
-            println!("[LED] League istemcisi hazır (LCU bağlandı)");
+            println!("[NEOPIXEL] League istemcisi hazır (LCU bağlandı)");
         }
         Milestone::LobbyOrQueueWaiting { phase } => {
-            println!("[LED] Lobide veya kuyrukta oyun bekleniyor (faz: {phase})");
+            println!("[NEOPIXEL] Lobide veya kuyrukta oyun bekleniyor (faz: {phase})");
         }
         Milestone::ChampionLocked { champion_id } => {
-            println!("[LED] Karakteriniz seçildi (championId={champion_id})");
+            println!("[NEOPIXEL] Karakteriniz seçildi (championId={champion_id})");
         }
     }
 }
@@ -62,6 +62,10 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         GameplayEvent::BasicAttack => {
             let _ = serial.send_line("A");
             println!("[GAME] Oto atış (fiziksel hasar)");
+        }
+        GameplayEvent::Died => {
+            let _ = serial.send_line("DEATH");
+            println!("[GAME] Karakter öldü");
         }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
         GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),

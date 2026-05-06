@@ -87,6 +87,7 @@ pub enum GameplayEvent {
     AbilityCast { slot: AbilitySlot },
     /// Sağ tık / oto atış ipucu (fiziksel hasar sayacı); ESP’ye `A` satırı gider.
     BasicAttack,
+    Died,
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
     ManaLow { pct: u8 },
@@ -101,6 +102,7 @@ struct GameMachine {
     last_event_id: i64,
     first_sample: bool,
     hp_low: bool,
+    dead: bool,
     mana_low: bool,
     /// `physicalDamageDealt*` en yüksek değeri (yoksa `None` = oto atış devre dışı).
     last_physical_damage: Option<f64>,
@@ -340,6 +342,13 @@ fn push_hp_mana_threshold_events(
     let low_mana = low_mana_pct();
     let hp_recover = low_hp.saturating_add(5);
     let mana_recover = low_mana.saturating_add(5);
+
+    if hp_pct == 0 && !machine.dead {
+        machine.dead = true;
+        out.push(GameplayEvent::Died);
+    } else if hp_pct > 0 && machine.dead {
+        machine.dead = false;
+    }
 
     if hp_pct <= low_hp && !machine.hp_low {
         machine.hp_low = true;

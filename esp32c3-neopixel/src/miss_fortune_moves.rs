@@ -6,11 +6,6 @@ const LED_COUNT: usize = 12;
 // Miss Fortune temasi icin vitrin parlakligi.
 const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
 
-pub const Q_DURATION_MS: u32 = 250;
-pub const W_DURATION_MS: u32 = 3000;
-pub const E_DURATION_MS: u32 = 2000;
-pub const R_DURATION_MS: u32 = 3000;
-
 #[inline]
 fn usb_safe(level: u8) -> u8 {
     ((level as u16 * USB_SAFE_MAX_BRIGHTNESS as u16) / 255) as u8
@@ -133,4 +128,26 @@ where
         }
     }
     clear(led);
+}
+
+pub fn death_fade<W>(led: &mut W, delay: &Delay)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    W::Error: core::fmt::Debug,
+{
+    let death = RGB8::new(120, 20, 40);
+    let mut frame = [death; LED_COUNT];
+    write_frame(led, &frame, 180);
+    delay.delay_millis(180);
+    write_frame(led, &frame, 100);
+    delay.delay_millis(180);
+
+    for b in (0..=100).rev().step_by(5) {
+        write_frame(led, &frame, b as u8);
+        delay.delay_millis(80);
+    }
+
+    frame.fill(RGB8::new(0, 0, 0));
+    write_frame(led, &frame, 255);
 }

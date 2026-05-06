@@ -16,7 +16,7 @@ use esp_hal::{
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use host_protocol::{is_attack_command_letter, trim_ascii_ws, wire_from_skill_letter, LINE_CAP};
-use miss_fortune_moves::{e_make_it_rain, q_double_up, r_bullet_time, w_strut};
+use miss_fortune_moves::{death_fade, e_make_it_rain, q_double_up, r_bullet_time, w_strut};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 const LED_COUNT: usize = 12;
@@ -54,6 +54,8 @@ fn main() -> ! {
                     if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
                         let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
                         let _ = tx.flush_tx();
+                    } else if trimmed.eq_ignore_ascii_case(b"DEATH") {
+                        death_fade(&mut led, &delay);
                     } else if trimmed.len() == 1 {
                         let b = trimmed[0];
                         if let Some(skill) = wire_from_skill_letter(b) {
