@@ -4,7 +4,7 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 use crate::yasuo_moves::LED_COUNT;
 
 // Idle modunda daha dusuk akim icin ekstra limit.
-const IDLE_MAX_BRIGHTNESS: u8 = 20;
+const IDLE_MAX_BRIGHTNESS: u8 = 8;
 
 #[inline]
 fn idle_safe(level: u8) -> u8 {
