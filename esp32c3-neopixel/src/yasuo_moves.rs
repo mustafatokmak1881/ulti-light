@@ -41,15 +41,29 @@ where
     let off = RGB8::new(0, 0, 0);
     let steel = RGB8::new(210, 240, 255);
     let wind = RGB8::new(30, 180, 255);
+    let violet = RGB8::new(120, 40, 255);
     let mut frame = [off; LED_COUNT];
 
-    for head in 0..LED_COUNT {
-        frame.fill(off);
-        frame[head] = steel;
-        if head > 0 {
-            frame[head - 1] = wind;
+    for _ in 0..2 {
+        for head in 0..LED_COUNT {
+            frame.fill(off);
+            frame[head] = steel;
+            frame[(head + LED_COUNT - 1) % LED_COUNT] = wind;
+            frame[(head + LED_COUNT - 2) % LED_COUNT] = violet;
+            write_frame(led, &frame, 235);
+            delay.delay_millis(20);
         }
-        write_frame(led, &frame, 220);
+    }
+
+    // Q ucunda kisa bir "cizgi patlamasi"
+    for _ in 0..2 {
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 2 == 0 { steel } else { violet };
+        }
+        write_frame(led, &frame, 255);
+        delay.delay_millis(35);
+        frame.fill(off);
+        write_frame(led, &frame, 120);
         delay.delay_millis(25);
     }
 
@@ -65,6 +79,7 @@ where
     let off = RGB8::new(0, 0, 0);
     let wall = RGB8::new(40, 220, 255);
     let edge = RGB8::new(10, 80, 120);
+    let violet = RGB8::new(100, 30, 210);
     let mut frame = [off; LED_COUNT];
     let mid = LED_COUNT / 2;
 
@@ -77,17 +92,22 @@ where
         if radius > 0 {
             frame[(left + 1) % LED_COUNT] = edge;
             frame[(right + LED_COUNT - 1) % LED_COUNT] = edge;
+            if radius > 1 {
+                frame[(left + 2) % LED_COUNT] = violet;
+                frame[(right + LED_COUNT - 2) % LED_COUNT] = violet;
+            }
         }
-        write_frame(led, &frame, 200);
-        delay.delay_millis(45);
+        write_frame(led, &frame, 230);
+        delay.delay_millis(35);
     }
 
-    for pulse in [170_u8, 220_u8, 170_u8] {
-        for px in &mut frame {
-            *px = wall;
+    // Duvar aktifken enerji darbeleri
+    for pulse in [180_u8, 255_u8, 190_u8, 240_u8] {
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 3 == 0 { violet } else { wall };
         }
         write_frame(led, &frame, pulse);
-        delay.delay_millis(90);
+        delay.delay_millis(70);
     }
 
     clear(led);
@@ -103,17 +123,28 @@ where
     let dash = RGB8::new(255, 220, 130);
     let trail1 = RGB8::new(120, 80, 20);
     let trail2 = RGB8::new(60, 30, 10);
+    let spark = RGB8::new(40, 220, 255);
     let mut frame = [off; LED_COUNT];
 
-    for _ in 0..2 {
+    for _ in 0..3 {
         for head in 0..LED_COUNT {
             frame.fill(off);
             frame[head] = dash;
             frame[(head + LED_COUNT - 1) % LED_COUNT] = trail1;
             frame[(head + LED_COUNT - 2) % LED_COUNT] = trail2;
-            write_frame(led, &frame, 210);
-            delay.delay_millis(22);
+            frame[(head + 2) % LED_COUNT] = spark;
+            write_frame(led, &frame, 240);
+            delay.delay_millis(16);
         }
+    }
+
+    // Dash sonundaki mini impact
+    for _ in 0..2 {
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 2 == 0 { dash } else { spark };
+        }
+        write_frame(led, &frame, 250);
+        delay.delay_millis(28);
     }
 
     clear(led);
@@ -128,6 +159,8 @@ where
     let off = RGB8::new(0, 0, 0);
     let wind = RGB8::new(0, 255, 210);
     let flash = RGB8::new(255, 255, 255);
+    let violet = RGB8::new(140, 30, 255);
+    let gold = RGB8::new(255, 180, 60);
     let mut frame = [off; LED_COUNT];
 
     // Hazirlik girdabi
@@ -136,27 +169,42 @@ where
             frame.fill(off);
             frame[head] = wind;
             frame[(head + LED_COUNT - 1) % LED_COUNT] = RGB8::new(0, 120, 90);
-            frame[(head + LED_COUNT - 2) % LED_COUNT] = RGB8::new(0, 60, 45);
-            write_frame(led, &frame, 190);
-            delay.delay_millis(28);
+            frame[(head + LED_COUNT - 2) % LED_COUNT] = violet;
+            write_frame(led, &frame, 220);
+            delay.delay_millis(22);
         }
     }
 
-    // Havada seri vurus parlamasi
-    for _ in 0..4 {
+    // Havada seri vuruslar: beyaz + mor + altin
+    for _ in 0..5 {
         frame.fill(flash);
         write_frame(led, &frame, 255);
-        delay.delay_millis(45);
-        frame.fill(wind);
-        write_frame(led, &frame, 150);
-        delay.delay_millis(45);
+        delay.delay_millis(35);
+
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 2 == 0 { violet } else { wind };
+        }
+        write_frame(led, &frame, 210);
+        delay.delay_millis(35);
+
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 3 == 0 { gold } else { wind };
+        }
+        write_frame(led, &frame, 220);
+        delay.delay_millis(35);
     }
 
-    // Sonraki yavas sonus
-    frame.fill(wind);
-    for b in (0..=180).rev().step_by(12) {
+    // Final patlama ve sonus
+    frame.fill(flash);
+    write_frame(led, &frame, 255);
+    delay.delay_millis(60);
+
+    for b in (0..=200).rev().step_by(10) {
+        for (idx, px) in frame.iter_mut().enumerate() {
+            *px = if idx % 2 == 0 { wind } else { violet };
+        }
         write_frame(led, &frame, b as u8);
-        delay.delay_millis(20);
+        delay.delay_millis(18);
     }
 
     clear(led);
