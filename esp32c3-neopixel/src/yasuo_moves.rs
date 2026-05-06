@@ -4,11 +4,6 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 pub const LED_COUNT: usize = 12;
 // Karanlik oda sunumu icin yuksek ama halen USB dostu global tavan.
 const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
-// Oyun hissine yakin hedef sureler (ms)
-pub const Q_DURATION_MS: u32 = 420;
-pub const W_DURATION_MS: u32 = 4000;
-pub const E_DURATION_MS: u32 = 240;
-pub const R_DURATION_MS: u32 = 1200;
 
 #[inline]
 fn usb_safe(level: u8) -> u8 {
@@ -222,5 +217,25 @@ where
         delay.delay_millis(9);
     }
 
+    clear(led);
+}
+
+pub fn death_fade<W>(led: &mut W, delay: &Delay)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    W::Error: core::fmt::Debug,
+{
+    let death = RGB8::new(40, 70, 120);
+    let frame = [death; LED_COUNT];
+    write_frame(led, &frame, 180);
+    delay.delay_millis(170);
+    write_frame(led, &frame, 110);
+    delay.delay_millis(170);
+
+    for b in (0..=110).rev().step_by(5) {
+        write_frame(led, &frame, b as u8);
+        delay.delay_millis(75);
+    }
     clear(led);
 }
