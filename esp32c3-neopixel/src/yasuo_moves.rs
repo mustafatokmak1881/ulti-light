@@ -3,7 +3,7 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
 pub const LED_COUNT: usize = 12;
 // Karanlik oda sunumu icin yuksek ama halen USB dostu global tavan.
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 96;
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
 // Oyun hissine yakin hedef sureler (ms)
 pub const Q_DURATION_MS: u32 = 420;
 pub const W_DURATION_MS: u32 = 4000;

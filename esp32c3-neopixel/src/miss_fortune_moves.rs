@@ -4,7 +4,7 @@ use smart_leds::{brightness, RGB8, SmartLedsWrite};
 use crate::yasuo_moves::LED_COUNT;
 
 // Miss Fortune temasi icin vitrin parlakligi.
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 96;
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
 
 pub const Q_DURATION_MS: u32 = 250;
 pub const W_DURATION_MS: u32 = 3000;
