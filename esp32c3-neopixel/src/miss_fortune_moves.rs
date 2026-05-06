@@ -1,7 +1,7 @@
 use esp_hal::delay::Delay;
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
-use crate::yasuo_moves::LED_COUNT;
+const LED_COUNT: usize = 12;
 
 // Miss Fortune temasi icin vitrin parlakligi.
 const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
