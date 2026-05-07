@@ -13,6 +13,8 @@ pub enum Milestone {
     ChampSelectEntered,
     /// Şampiyon seçiminde yerel hücrede şampiyon kilitlendi.
     ChampionLocked { champion_id: u64 },
+    /// Maç / oyun içi fazdan istemci lobisine veya boş faza dönüş (bye / çıkış).
+    ExitedMatchToClient { from_phase: String },
 }
 
 pub struct LedTracker {
@@ -20,6 +22,8 @@ pub struct LedTracker {
     in_lobby_wait_group: bool,
     in_champ_select: bool,
     last_local_champion_id: u64,
+    /// Son bilinen `gameflow.phase` (çıkış tespiti için).
+    last_gameflow_phase: String,
 }
 
 impl LedTracker {
@@ -29,6 +33,7 @@ impl LedTracker {
             in_lobby_wait_group: false,
             in_champ_select: false,
             last_local_champion_id: 0,
+            last_gameflow_phase: String::new(),
         }
     }
 
@@ -56,6 +61,18 @@ impl LedTracker {
             .and_then(|p| p.as_str())
             .unwrap_or("");
 
+        let prev = self.last_gameflow_phase.clone();
+        let prev_in_match = matches!(
+            prev.as_str(),
+            "GameStart" | "InProgress" | "EndOfGame" | "PreEndOfGame" | "WaitingForStats"
+        );
+        let now_client_nav = matches!(phase, "Lobby" | "None") || phase.is_empty();
+        if prev_in_match && now_client_nav && !prev.is_empty() {
+            out.push(Milestone::ExitedMatchToClient {
+                from_phase: prev,
+            });
+        }
+
         let now_wait = matches!(
             phase,
             "Lobby" | "Matchmaking" | "WaitingInQueue" | "CheckedIntoTournament"
@@ -81,6 +98,8 @@ impl LedTracker {
         if phase != "ChampSelect" {
             self.last_local_champion_id = 0;
         }
+
+        self.last_gameflow_phase = phase.to_string();
 
         out
     }

@@ -61,5 +61,12 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             ));
             let _ = serial.send_line("NPX:CLEAR");
         }
+        Milestone::ExitedMatchToClient { .. } => {
+            // Maçtan çıkıp istemci / lobi: sakin teal–beyaz “eve dönüş”
+            let _ = serial.send_line("NPX:CHASE:50,190,215,215,32,4");
+            let _ = serial.send_line("NPX:FLASH:210,235,255,195,45,50,2");
+            let _ = serial.send_line("NPX:SOLID:30,120,150,120,180");
+            let _ = serial.send_line("NPX:CLEAR");
+        }
     }
 }

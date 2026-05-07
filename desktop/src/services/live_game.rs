@@ -6,6 +6,8 @@
 //!   Master Yi **E (Wuju)** için ek CD sıçrama + mana bandı (Live Client CD kenarını kaçırma). R için ayrıca olay listesi + mana ipucu.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
+//! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
+//! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 
@@ -47,6 +49,14 @@ const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
 const AA_DEBOUNCE: Duration = Duration::from_millis(170);
 /// Aynı skill için tekrar LED tetiklerini filtrele.
 const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
+/// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
+const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
+/// Şampiyona hasar sayaç artışı (minion hariç); DoT gürültüsünü kesmek için alt sınır.
+const STRIKE_DELTA_MIN: f64 = 2.0;
+const STRIKE_DELTA_MAX: f64 = 4000.0;
+const STRIKE_DEBOUNCE: Duration = Duration::from_millis(95);
+/// `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` iken fizik+büyü+gerçek toplam hasar (minyon dahil) eşiği.
+const STRIKE_TOTAL_DEALT_DELTA_MIN: f64 = 45.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -81,8 +91,10 @@ impl AbilitySlot {
 #[derive(Debug, Clone)]
 pub enum GameplayEvent {
     AbilityCast { slot: AbilitySlot },
-    /// Sağ tık / oto atış ipucu (fiziksel hasar sayacı); ESP’ye `A` satırı gider.
+    /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
     BasicAttack,
+    /// Şampiyonlara verilen toplam hasar arttı (minyona değil).
+    ChampionStrike,
     Died,
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
@@ -104,6 +116,13 @@ struct GameMachine {
     last_physical_damage: Option<f64>,
     last_basic_attack_led: Option<Instant>,
     last_ability_led: [Option<Instant>; 4],
+    last_damage_to_champions: Option<f64>,
+    last_champion_strike_led: Option<Instant>,
+    /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT` yedeği: tüm hedeflere toplam hasar.
+    last_total_damage_dealt: Option<f64>,
+    /// Swiftplay: mana maliyeti birden fazla örneklemde bölünür → Yi için kısa süreli toplam.
+    yi_mana_acc: f64,
+    yi_mana_acc_since: Option<Instant>,
 }
 
 impl GameMachine {
@@ -127,6 +146,7 @@ impl GameMachine {
             if !ability_fired {
                 self.detect_basic_attack_damage(json, &mut out);
             }
+            self.detect_champion_strike(json, &mut out);
             self.last_cd = cds;
         }
 
@@ -151,6 +171,36 @@ impl GameMachine {
 
         let r_from_events = r_edge_hint_from_event_feed(json, self, &levels, &cds);
         let mana_lost = (self.last_mp - current_mp).max(0.0);
+        let cds_flaky = abilities_cds_unreliable(&levels, &cds);
+        // Bazı istemcilerde CD alanı yok sayılırken `ability_cooldown` yine de küçük çöp >0 okuyabiliyor →
+        // WujuStyle varken mana yolunu her zaman kullan (Swiftplay / Yi E).
+        let yi_mana_path = use_mana_drop_hints
+            && is_master_yi_for_mana_infer(json)
+            && (cds_flaky || has_wuju_style_e(json));
+        let yi_mana_for_infer = if yi_mana_path {
+            let now_t = Instant::now();
+            let reset_window = self
+                .yi_mana_acc_since
+                .map(|t| now_t.duration_since(t) > YI_MANA_ACC_WINDOW)
+                .unwrap_or(true);
+            if reset_window {
+                self.yi_mana_acc_since = Some(now_t);
+                self.yi_mana_acc = mana_lost;
+            } else {
+                self.yi_mana_acc += mana_lost;
+            }
+            self.yi_mana_acc
+        } else {
+            self.yi_mana_acc = 0.0;
+            self.yi_mana_acc_since = None;
+            mana_lost
+        };
+        let yi_mana_pick = if yi_mana_path {
+            yi_infer_mana_spell_slot(yi_mana_for_infer, &levels)
+                .or_else(|| yi_wuju_e_mana_fallback(yi_mana_for_infer, &levels))
+        } else {
+            None
+        };
 
         for i in 0..4 {
             if levels[i] == 0 {
@@ -172,7 +222,7 @@ impl GameMachine {
 
             let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
 
-            if i <= 2 && levels[i] > 0 && use_mana_drop_hints {
+            if i <= 2 && levels[i] > 0 && use_mana_drop_hints && !yi_mana_path {
                 let mana_min = if i == 2 {
                     QWE_MANA_DROP_MIN_E_SLOT
                 } else {
@@ -186,17 +236,6 @@ impl GameMachine {
                 fire |= qwe_mana_hint;
             }
 
-            // Master Yi E (Wuju): API bazen CD’yi 0’da tutup bir sonraki karede yükseltir; kenarı kaçırınca LED gitmez.
-            if i == 2 && is_master_yi(json) && levels[2] > 0 && use_mana_drop_hints {
-                let yi_e_hint = mana_lost >= 18.0
-                    && mana_lost <= 80.0
-                    && prev <= 4.5
-                    && now > prev + 0.18
-                    && now >= 0.15
-                    && other_slots_stable_for_qwe(2, &self.last_cd, &cds);
-                fire |= yi_e_hint;
-            }
-
             if i == 3 && levels[3] > 0 {
                 let pr = self.last_cd[3];
                 if use_mana_drop_hints
@@ -206,6 +245,10 @@ impl GameMachine {
                     fire = true;
                 }
                 fire |= r_from_events;
+            }
+
+            if let Some(only) = yi_mana_pick {
+                fire = only == i && yi_mana_for_infer >= 4.0;
             }
 
             if fire {
@@ -218,6 +261,10 @@ impl GameMachine {
                     out.push(GameplayEvent::AbilityCast {
                         slot: AbilitySlot::from_index(i).unwrap(),
                     });
+                    if yi_mana_pick == Some(i) {
+                        self.yi_mana_acc = 0.0;
+                        self.yi_mana_acc_since = None;
+                    }
                 }
             }
         }
@@ -264,6 +311,74 @@ impl GameMachine {
         self.last_basic_attack_led = Some(Instant::now());
         out.push(GameplayEvent::BasicAttack);
     }
+
+    /// Şampiyona toplam hasar (fizik+büyü+gerçek) arttı → kılıç efekti.
+    fn detect_champion_strike(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
+        let stats = match json
+            .get("activePlayer")
+            .and_then(|p| p.get("championStats"))
+        {
+            Some(s) => s,
+            None => return,
+        };
+
+        if let Some(cur) = total_damage_to_champions(stats) {
+            let prev = match self.last_damage_to_champions {
+                None => {
+                    self.last_damage_to_champions = Some(cur);
+                    return;
+                }
+                Some(p) => p,
+            };
+            if cur < prev {
+                self.last_damage_to_champions = Some(cur);
+                return;
+            }
+            let delta = cur - prev;
+            self.last_damage_to_champions = Some(cur);
+            if delta < STRIKE_DELTA_MIN || delta > STRIKE_DELTA_MAX {
+                return;
+            }
+            if let Some(t) = self.last_champion_strike_led {
+                if t.elapsed() < STRIKE_DEBOUNCE {
+                    return;
+                }
+            }
+            self.last_champion_strike_led = Some(Instant::now());
+            out.push(GameplayEvent::ChampionStrike);
+            return;
+        }
+
+        if !strike_total_dealt_env() {
+            return;
+        }
+        let Some(cur) = total_all_damage_dealt(stats) else {
+            return;
+        };
+        let prev = match self.last_total_damage_dealt {
+            None => {
+                self.last_total_damage_dealt = Some(cur);
+                return;
+            }
+            Some(p) => p,
+        };
+        if cur < prev {
+            self.last_total_damage_dealt = Some(cur);
+            return;
+        }
+        let delta = cur - prev;
+        self.last_total_damage_dealt = Some(cur);
+        if delta < STRIKE_TOTAL_DEALT_DELTA_MIN || delta > STRIKE_DELTA_MAX {
+            return;
+        }
+        if let Some(t) = self.last_champion_strike_led {
+            if t.elapsed() < STRIKE_DEBOUNCE {
+                return;
+            }
+        }
+        self.last_champion_strike_led = Some(Instant::now());
+        out.push(GameplayEvent::ChampionStrike);
+    }
 }
 
 /// Yeni `EventID` geldiğinde R CD’si “hazır → dolu” ise olası ulti tick’i.
@@ -289,16 +404,179 @@ fn r_edge_hint_from_event_feed(
     levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS
 }
 
+fn live_player_row_matches_active(pl: &Value, ap: &Value) -> bool {
+    let me_keys = [
+        ap.get("riotIdGameName").and_then(|v| v.as_str()),
+        ap.get("summonerName").and_then(|v| v.as_str()),
+        ap.get("riotId").and_then(|v| v.as_str()),
+    ];
+    let pl_keys = [
+        pl.get("riotIdGameName").and_then(|v| v.as_str()),
+        pl.get("summonerName").and_then(|v| v.as_str()),
+        pl.get("riotId").and_then(|v| v.as_str()),
+    ];
+    for mk in me_keys.iter().flatten() {
+        for pk in pl_keys.iter().flatten() {
+            if mk == pk {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn active_player_champion_name<'a>(json: &'a Value) -> Option<&'a str> {
+    let ap = json.get("activePlayer")?;
+    if let Some(n) = ap.get("championName").and_then(|v| v.as_str()) {
+        if !n.trim().is_empty() {
+            return Some(n);
+        }
+    }
+    let arr = json.get("allPlayers")?.as_array()?;
+    for pl in arr {
+        if live_player_row_matches_active(pl, ap) {
+            return pl.get("championName").and_then(|c| c.as_str());
+        }
+    }
+    None
+}
+
 fn is_master_yi(json: &Value) -> bool {
-    let Some(name) = json
-        .get("activePlayer")
-        .and_then(|p| p.get("championName"))
-        .and_then(|v| v.as_str())
-    else {
+    let Some(name) = active_player_champion_name(json) else {
         return false;
     };
     let t = name.trim();
     t.eq_ignore_ascii_case("Master Yi") || t.eq_ignore_ascii_case("MasterYi")
+}
+
+fn has_wuju_style_e(json: &Value) -> bool {
+    json.get("activePlayer")
+        .and_then(|p| p.get("abilities"))
+        .and_then(|a| a.get("E"))
+        .and_then(|e| e.get("id"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|id| id.eq_ignore_ascii_case("WujuStyle"))
+}
+
+/// Swiftplay’de `championName` boş olabiliyor; E `id` ile Yi doğrulanır.
+fn is_master_yi_for_mana_infer(json: &Value) -> bool {
+    is_master_yi(json) || has_wuju_style_e(json)
+}
+
+/// `abilities` içinde CD alanı yoksa tüm okunan CD’ler 0 kalır (Swiftplay vb.).
+fn abilities_cds_unreliable(levels: &[u64; 4], cds: &[f64; 4]) -> bool {
+    let mut any_leveled = false;
+    for i in 0..4 {
+        if levels[i] == 0 {
+            continue;
+        }
+        any_leveled = true;
+        if cds[i] > 0.02 {
+            return false;
+        }
+    }
+    any_leveled
+}
+
+fn yi_q_mana_cost(level: u64) -> Option<f64> {
+    if level == 0 {
+        return None;
+    }
+    let idx = (level as usize).saturating_sub(1).min(4);
+    Some([50_f64, 55., 60., 65., 70.][idx])
+}
+
+/// Küçük öncelik = daha önce seçilir (50 mana: E > W; Q1 seviyesinde Q > E > W).
+fn yi_slot_tie_priority(slot: usize, levels: &[u64; 4], mana_lost: f64) -> i32 {
+    let near50 = (mana_lost - 50.0).abs() <= 14.0;
+    if levels[0] == 1 && near50 {
+        return match slot {
+            0 => 0,
+            2 => 1,
+            1 => 2,
+            _ => 9,
+        };
+    }
+    if near50 {
+        return match slot {
+            2 => 0,
+            1 => 1,
+            0 => 2,
+            3 => 3,
+            _ => 9,
+        };
+    }
+    match slot {
+        0 => 0,
+        2 => 1,
+        1 => 2,
+        3 => 3,
+        _ => 9,
+    }
+}
+
+/// CD okunamadığında Master Yi için tek yetenek: mana düşümü + bilinen maliyetler.
+fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usize> {
+    if mana_lost < 4.0 {
+        return None;
+    }
+    #[derive(Clone, Copy)]
+    struct Hit {
+        slot: usize,
+        cost: f64,
+    }
+    let mut hits: Vec<Hit> = Vec::new();
+    if levels[3] > 0 {
+        let c = 100.0;
+        if (mana_lost - c).abs() <= 12.0 {
+            hits.push(Hit { slot: 3, cost: c });
+        }
+    }
+    if let Some(c) = yi_q_mana_cost(levels[0]) {
+        let tol = if levels[0] == 1 { 7.0 } else { 4.0 };
+        if (mana_lost - c).abs() <= tol {
+            hits.push(Hit { slot: 0, cost: c });
+        }
+    }
+    if levels[1] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
+        hits.push(Hit { slot: 1, cost: 50.0 });
+    }
+    if levels[2] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
+        hits.push(Hit { slot: 2, cost: 50.0 });
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    hits.sort_by(|a, b| {
+        let da = (mana_lost - a.cost).abs();
+        let db = (mana_lost - b.cost).abs();
+        da.partial_cmp(&db)
+            .unwrap()
+            .then_with(|| {
+                yi_slot_tie_priority(a.slot, levels, mana_lost)
+                    .cmp(&yi_slot_tie_priority(b.slot, levels, mana_lost))
+            })
+    });
+    Some(hits[0].slot)
+}
+
+/// `yi_infer` boş dönerse: ~50 mana kümeleri (W/E); R ve yüksek seviye Q ile çakışmayı elem.
+fn yi_wuju_e_mana_fallback(mana: f64, levels: &[u64; 4]) -> Option<usize> {
+    if levels[2] == 0 {
+        return None;
+    }
+    if mana < 24.0 || mana > 72.0 {
+        return None;
+    }
+    if levels[3] > 0 && (mana - 100.0).abs() <= 22.0 {
+        return None;
+    }
+    if let Some(qc) = yi_q_mana_cost(levels[0]) {
+        if levels[0] >= 2 && (mana - qc).abs() <= 8.0 {
+            return None;
+        }
+    }
+    Some(2)
 }
 
 fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
@@ -333,6 +611,78 @@ fn max_physical_damage_stats(stats: &Value) -> Option<f64> {
         }
     }
     best
+}
+
+const CHAMPION_STRIKE_STAT_KEYS: [&str; 3] = [
+    "physicalDamageDealtToChampions",
+    "magicDamageDealtToChampions",
+    "trueDamageDealtToChampions",
+];
+
+fn total_damage_to_champions(stats: &Value) -> Option<f64> {
+    if let Some(n) = stats
+        .get("totalDamageDealtToChampions")
+        .and_then(json_as_f64)
+    {
+        if n.is_finite() && n >= 0.0 {
+            return Some(n);
+        }
+    }
+    let mut sum = 0.0f64;
+    let mut any = false;
+    for k in CHAMPION_STRIKE_STAT_KEYS {
+        if let Some(n) = stats.get(k).and_then(json_as_f64) {
+            if n.is_finite() && n >= 0.0 {
+                sum += n;
+                any = true;
+            }
+        }
+    }
+    if any {
+        return Some(sum);
+    }
+    scan_dealt_to_champions_sum(stats)
+}
+
+fn scan_dealt_to_champions_sum(stats: &Value) -> Option<f64> {
+    let obj = stats.as_object()?;
+    let mut sum = 0.0f64;
+    let mut any = false;
+    for (k, v) in obj {
+        let kl = k.to_ascii_lowercase();
+        if !kl.contains("champion") || !kl.contains("damage") || !kl.contains("dealt") {
+            continue;
+        }
+        if let Some(n) = json_as_f64(v) {
+            if n.is_finite() && n >= 0.0 {
+                sum += n;
+                any = true;
+            }
+        }
+    }
+    any.then_some(sum)
+}
+
+const ALL_DEALT_KEYS: [&str; 3] = ["physicalDamageDealt", "magicDamageDealt", "trueDamageDealt"];
+
+fn total_all_damage_dealt(stats: &Value) -> Option<f64> {
+    let mut sum = 0.0f64;
+    let mut any = false;
+    for k in ALL_DEALT_KEYS {
+        if let Some(n) = stats.get(k).and_then(json_as_f64) {
+            if n.is_finite() && n >= 0.0 {
+                sum += n;
+                any = true;
+            }
+        }
+    }
+    any.then_some(sum)
+}
+
+fn strike_total_dealt_env() -> bool {
+    std::env::var("ULTI_LIGHT_STRIKE_TOTAL_DEALT")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 fn read_hp_mp_pct(json: &Value) -> (u8, u8, f64) {

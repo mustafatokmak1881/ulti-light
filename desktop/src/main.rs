@@ -51,6 +51,9 @@ fn log_milestone(ms: &Milestone) {
         Milestone::ChampionLocked { champion_id } => {
             println!("[NEOPIXEL] Karakteriniz seçildi (championId={champion_id})");
         }
+        Milestone::ExitedMatchToClient { from_phase } => {
+            println!("[NEOPIXEL] Maçtan çıkıldı (önceki faz: {from_phase})");
+        }
     }
 }
 
@@ -68,9 +71,15 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         GameplayEvent::BasicAttack => {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
-        GameplayEvent::Died => {
-            let _ = serial.send_line("NPX:FLASH:120,40,60,220,140,140,4");
+        GameplayEvent::ChampionStrike => {
+            // Gümüşi-beyaz kısa “kılıç” vuruşu (şampiyona hasar sayaçları).
+            let _ = serial.send_line("NPX:FLASH:230,240,255,250,22,18,2");
+            let _ = serial.send_line("NPX:CHASE:200,210,230,220,8,1");
             let _ = serial.send_line("NPX:CLEAR");
+            println!("[GAME] Şampiyona isabet");
+        }
+        GameplayEvent::Died => {
+            send_death_heartbeat_led(serial);
             println!("[GAME] Karakter öldü");
         }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
@@ -78,6 +87,24 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         GameplayEvent::ManaLow { pct } => println!("[GAME] Mana düşük (%{pct})"),
         GameplayEvent::ManaRecovered { pct } => println!("[GAME] Mana toparlandı (%{pct})"),
     }
+}
+
+/// Ölüm: kırmızı tonlarda kalp atışı; parlaklık ve renk giderek azalır, sonra söner.
+fn send_death_heartbeat_led(serial: &AutoSerialPort) {
+    let beats: [(u8, u8, u8, u8, u16, u16, u8); 6] = [
+        (230, 25, 45, 245, 52, 58, 1),
+        (200, 18, 38, 210, 68, 72, 1),
+        (165, 14, 32, 175, 82, 88, 1),
+        (120, 10, 24, 130, 95, 100, 1),
+        (75, 6, 16, 85, 110, 115, 1),
+        (35, 3, 8, 45, 130, 140, 1),
+    ];
+    for (r, g, b, br, on_ms, off_ms, n) in beats {
+        let _ = serial.send_line(&format!(
+            "NPX:FLASH:{r},{g},{b},{br},{on_ms},{off_ms},{n}"
+        ));
+    }
+    let _ = serial.send_line("NPX:CLEAR");
 }
 
 fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
