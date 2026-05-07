@@ -89,8 +89,8 @@ fn highlander_theater_trim_ms() -> u64 {
     std::env::var("ULTI_LIGHT_YI_HIGHLANDER_THEATER_TRIM_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (400..=2_600).contains(&n))
-        .unwrap_or(1250)
+        .filter(|&n| (400..=3_200).contains(&n))
+        .unwrap_or(1_900)
 }
 
 /// Büyük yanlış okumaları (tam R CD vb.) reddet — kil uzatması için üst band ~21sn.

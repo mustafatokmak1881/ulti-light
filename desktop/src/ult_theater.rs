@@ -1,4 +1,4 @@
-//! Ulti (R) için uzun süreli NPX “şov” — varsayılan süre `ULTI_LIGHT_ULT_THEATER_MS`.
+//! Ulti (R) için uzun süreli NPX “şov” — varsayılan süre `ULTI_LIGHT_ULT_THEATER_MS` (~5,2 sn).
 //! `run_dramatic_show` Master Yi Highlander gibi ölçülü süreler için de kullanılır.
 
 use std::time::Instant;
@@ -12,8 +12,8 @@ fn ult_theater_duration_ms() -> u64 {
     std::env::var("ULTI_LIGHT_ULT_THEATER_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (2_000..=60_000).contains(&n))
-        .unwrap_or(10_000)
+        .filter(|&n| (1_500..=60_000).contains(&n))
+        .unwrap_or(5_200)
 }
 
 /// Yeni şov: `led_preempt` ile önceki uzun görevler iptal + strip temizlenir.
@@ -41,7 +41,7 @@ where
         let _ = serial.send_line("NPX:CHASE:255,220,90,250,12,10");
         let _ = serial.send_line("NPX:FLASH:255,200,40,240,38,32,3");
     }
-    sleep(Duration::from_millis(420)).await;
+    sleep(Duration::from_millis(260)).await;
 
     let mut wave: u32 = 0;
     while Instant::now() < deadline {
@@ -76,15 +76,15 @@ where
             }
         }
 
-        let base = 320_u64.saturating_sub((wave.min(28) as u64) * 6);
-        sleep(Duration::from_millis(base.max(165))).await;
+        let base = 280_u64.saturating_sub((wave.min(24) as u64) * 7);
+        sleep(Duration::from_millis(base.max(110))).await;
         wave = wave.wrapping_add(1);
     }
 
     if is_current() {
-        let _ = serial.send_line("NPX:CHASE:255,255,240,248,42,8");
-        let _ = serial.send_line("NPX:FLASH:255,255,255,255,90,110,3");
-        let _ = serial.send_line("NPX:SOLID:40,35,55,140,520");
+        let _ = serial.send_line("NPX:CHASE:255,255,240,248,38,6");
+        let _ = serial.send_line("NPX:FLASH:255,255,255,255,70,85,2");
+        let _ = serial.send_line("NPX:SOLID:40,35,55,140,200");
         let _ = serial.send_line("NPX:CLEAR");
     }
 }
