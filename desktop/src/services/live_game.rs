@@ -1,6 +1,6 @@
 //! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`).
 //!
-//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok).
+//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları).
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E (Wuju)** için ek CD sıçrama + mana bandı (Live Client CD kenarını kaçırma). R için ayrıca olay listesi + mana ipucu.
@@ -10,7 +10,8 @@
 //! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
-//! - **Recall:** `events.Events` içinde recall içeren **yeni** kayıtlar + yerel oyuncu ile eşleşme; ayrıca JSON’da `recall*` / kanallama benzeri alanların **yükselen kenarı**.
+//! - **Recall:** `events.Events` (EventName + gövde substring) + `activePlayer`/`allPlayers` kesitinde `"isRecalling":true` vb.;
+//! `championName` varsa özellikle kendi şampyonunla özdeş kayıtlar.
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -110,6 +111,173 @@ pub enum GameplayEvent {
     ManaRecovered { pct: u8 },
 }
 
+#[derive(Clone, Copy)]
+struct GameDiffSnapshot {
+    cds: [f64; 4],
+    levels: [u64; 4],
+    mp: f64,
+    hp_pct: u8,
+    mp_pct: u8,
+    recall_shallow: bool,
+    recall_blob: bool,
+    events_max_id: i64,
+    abilities_fp: u64,
+    focal_lc_len: usize,
+}
+
+impl GameDiffSnapshot {
+    fn capture(json: &Value) -> Self {
+        let (hp_pct, mp_pct, current_mp) = read_hp_mp_pct(json);
+        let (levels, cds) = read_ability_levels_cds(json);
+        let focal_lc = focal_player_recall_snapshot_lc(json);
+        let focal_lc_len = focal_lc.len();
+        let recall_blob = snapshot_hints_recalling_active(&focal_lc);
+        Self {
+            cds,
+            levels,
+            mp: current_mp,
+            hp_pct,
+            mp_pct,
+            recall_shallow: shallow_recalling_active(json),
+            recall_blob,
+            events_max_id: json_events_max_id(json),
+            abilities_fp: json_subtree_fp(json, &["activePlayer", "abilities"]),
+            focal_lc_len,
+        }
+    }
+}
+
+fn game_diff_log_enabled() -> bool {
+    std::env::var("ULTI_LIGHT_GAME_DIFF_LOG").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+}
+
+fn hash_json_str(s: &str) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+fn json_subtree_fp(json: &Value, path: &[&str]) -> u64 {
+    let mut cur = json;
+    for seg in path {
+        let Some(next) = cur.get(*seg) else {
+            return 0;
+        };
+        cur = next;
+    }
+    serde_json::to_string(cur)
+        .map(|s| hash_json_str(&s))
+        .unwrap_or(0)
+}
+
+fn json_events_max_id(json: &Value) -> i64 {
+    json.get("events")
+        .and_then(|e| e.get("Events"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|ev| ev.get("EventID").and_then(|x| x.as_i64()))
+                .max()
+                .unwrap_or(-1)
+        })
+        .unwrap_or(-1)
+}
+
+fn diff_game_snapshots(prev: &GameDiffSnapshot, cur: &GameDiffSnapshot) -> Vec<String> {
+    let mut lines = Vec::new();
+    const CD_EPS_DIFF: f64 = 0.03;
+
+    if prev.recall_shallow != cur.recall_shallow {
+        lines.push(format!(
+            "recall_shallow: {} → {}",
+            prev.recall_shallow, cur.recall_shallow
+        ));
+    }
+    if prev.recall_blob != cur.recall_blob {
+        lines.push(format!(
+            "recall_blob_hint: {} → {}",
+            prev.recall_blob, cur.recall_blob
+        ));
+    }
+
+    if cur.events_max_id != prev.events_max_id {
+        lines.push(format!(
+            "events_max_id: {} → {}",
+            prev.events_max_id, cur.events_max_id
+        ));
+    }
+
+    if prev.abilities_fp != cur.abilities_fp {
+        lines.push(format!(
+            "abilities_fp: {:016x} → {:016x}",
+            prev.abilities_fp, cur.abilities_fp
+        ));
+    }
+
+    if prev.focal_lc_len != cur.focal_lc_len {
+        lines.push(format!(
+            "focal_recall_snippet_chars: {} → {}",
+            prev.focal_lc_len, cur.focal_lc_len
+        ));
+    }
+
+    let slots = ['Q', 'W', 'E', 'R'];
+    for i in 0..4 {
+        if prev.levels[i] != cur.levels[i] {
+            lines.push(format!(
+                "{} level: {} → {}",
+                slots[i], prev.levels[i], cur.levels[i]
+            ));
+        }
+        if (prev.cds[i] - cur.cds[i]).abs() > CD_EPS_DIFF {
+            lines.push(format!(
+                "{} cd_s: {:.3} → {:.3} (Δ{:+.3})",
+                slots[i],
+                prev.cds[i],
+                cur.cds[i],
+                cur.cds[i] - prev.cds[i]
+            ));
+        }
+    }
+
+    const MP_EPS: f64 = 0.5;
+    if (prev.mp - cur.mp).abs() > MP_EPS {
+        lines.push(format!(
+            "resource_value: {:.1} → {:.1} (Δ{:+.1})",
+            prev.mp,
+            cur.mp,
+            cur.mp - prev.mp
+        ));
+    }
+
+    let hp_delta = hp_pct_delta_signed(prev.hp_pct, cur.hp_pct);
+    if hp_delta.unsigned_abs() >= 4 {
+        lines.push(format!(
+            "hp_pct: {} → {} (Δ{hp_delta:+})",
+            prev.hp_pct, cur.hp_pct
+        ));
+    }
+
+    let mp_delta = mp_pct_delta_signed(prev.mp_pct, cur.mp_pct);
+    if mp_delta.unsigned_abs() >= 5 {
+        lines.push(format!(
+            "mp_pct: {} → {} (Δ{mp_delta:+})",
+            prev.mp_pct, cur.mp_pct
+        ));
+    }
+
+    lines
+}
+
+fn hp_pct_delta_signed(a: u8, b: u8) -> i32 {
+    i32::from(a) - i32::from(b)
+}
+
+fn mp_pct_delta_signed(a: u8, b: u8) -> i32 {
+    i32::from(a) - i32::from(b)
+}
 #[derive(Default)]
 struct GameMachine {
     last_cd: [f64; 4],
@@ -136,6 +304,8 @@ struct GameMachine {
     last_recall_led: Option<Instant>,
     /// İlk başarılı `events.Events` görülünce max EventID yazılır — geçmiş olaylar recall olarak tekrar oynanmaz.
     events_bootstrapped: bool,
+    /// Ardışık poll karşılaştırması (`ULTI_LIGHT_GAME_DIFF_LOG`).
+    diff_prev: Option<GameDiffSnapshot>,
 }
 
 impl GameMachine {
@@ -158,6 +328,19 @@ impl GameMachine {
 
     fn update(&mut self, json: &Value) -> Vec<GameplayEvent> {
         let mut out = Vec::new();
+
+        if game_diff_log_enabled() {
+            let snap = GameDiffSnapshot::capture(json);
+            if let Some(ref prev) = self.diff_prev {
+                for line in diff_game_snapshots(prev, &snap) {
+                    println!("[GAME-DIFF] {line}");
+                }
+            }
+            self.diff_prev = Some(snap);
+        } else {
+            self.diff_prev = None;
+        }
+
         let (hp_pct, mp_pct, current_mp) = read_hp_mp_pct(json);
         let (levels, cds) = read_ability_levels_cds(json);
 
@@ -295,7 +478,11 @@ impl GameMachine {
                     .unwrap_or(true);
                 if can_emit {
                     self.last_ability_led[i] = Some(now_t);
-                    let master_yi_timed = is_master_yi_for_mana_infer(json) && (i == 1 || i == 3);
+                    let master_yi_timed = match i {
+                        1 => is_master_yi_for_mana_infer(json) || yi_w_spell_suggests_meditate(json),
+                        3 => is_master_yi_for_mana_infer(json) || yi_r_spell_suggests_highlander(json),
+                        _ => false,
+                    };
                     out.push(GameplayEvent::AbilityCast {
                         slot: AbilitySlot::from_index(i).unwrap(),
                         master_yi_timed,
@@ -482,10 +669,100 @@ fn event_name_hints_recall_start(ev: &Value) -> bool {
         return false;
     };
     let l = n.to_ascii_lowercase();
-    if l.contains("cancel") {
+    if l.contains("cancel") || l.contains("interrupt") || l.contains("stopped") {
         return false;
     }
-    l.contains("recall") || l.contains("teleporthome") || l.contains("return_to_base")
+    l.contains("recall")
+        || l.contains("teleporthome")
+        || l.contains("teleport_home")
+        || l.contains("return_to_base")
+        || l.contains("backing")
+}
+
+/// Bazı patch’lerde recall sadece `EventName` dışında (örn. hamename / spell kimliği) görünür.
+fn event_feed_object_hints_recall(ev: &Value) -> bool {
+    if ev
+        .get("EventName")
+        .and_then(|v| v.as_str())
+        .is_some_and(|n| {
+            let l = n.to_ascii_lowercase();
+            l.contains("cancel") || l.contains("interrupt")
+        })
+    {
+        return false;
+    }
+    if event_name_hints_recall_start(ev) {
+        return true;
+    }
+    let Ok(s) = serde_json::to_string(ev) else {
+        return false;
+    };
+    let l = s.to_ascii_lowercase();
+    if l.contains("recallcancel") || l.contains("cancel_recall") {
+        return false;
+    }
+    l.contains("\"recall\"")
+        || l.contains("summonertimebacktobase")
+        || l.contains("timebacktobase")
+        || (l.contains("teleporthome") && !l.contains("gate"))
+}
+
+fn lowercase_json_truthy_kv(hay: &str, key_lower: &str) -> bool {
+    // `hay` küçük harf; camelCase anahtarlar da küçük harfe düşürülmüş kesitte aranır.
+    if !hay.contains(key_lower) {
+        return false;
+    }
+    hay.contains(&format!("\"{key_lower}\":true"))
+        || hay.contains(&format!("\"{key_lower}\": true"))
+}
+
+/// `activePlayer` + eşleşen `allPlayers` satırı — yanlışlıkla takım arkadaşının recall’ını yakalamayı azaltır.
+fn focal_player_recall_snapshot_lc(json: &Value) -> String {
+    let mut parts: Vec<u8> = Vec::with_capacity(24_576);
+    if let Some(ap) = json.get("activePlayer") {
+        if let Ok(mut s) = serde_json::to_string(ap) {
+            s.make_ascii_lowercase();
+            parts.extend_from_slice(s.as_bytes());
+        }
+    }
+    if let (Some(rows), Some(ap)) = (
+        json.get("allPlayers").and_then(|p| p.as_array()),
+        json.get("activePlayer"),
+    ) {
+        for row in rows {
+            if live_player_row_matches_active(row, ap) {
+                if let Ok(mut s) = serde_json::to_string(row) {
+                    s.make_ascii_lowercase();
+                    parts.extend_from_slice(s.as_bytes());
+                }
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&parts).into_owned()
+}
+
+fn snapshot_hints_recalling_active(lc: &str) -> bool {
+    lowercase_json_truthy_kv(lc, "isrecalling")
+        || lowercase_json_truthy_kv(lc, "recalling")
+}
+
+fn event_actor_champion_name(ev: &Value) -> Option<String> {
+    for k in [
+        "ChampionName",
+        "championName",
+        "CasterName",
+        "ActorName",
+        "SourceName",
+    ] {
+        if let Some(s) = ev.get(k).and_then(|v| v.as_str()) {
+            let t = s.trim();
+            if !t.is_empty() && t.ne("-") {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn serialized_event_maybe_has_active_aliases(ev: &Value, aliases: &[String]) -> bool {
@@ -526,23 +803,29 @@ fn active_aliases_for_match(json: &Value) -> Vec<String> {
 }
 
 fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
-    if !event_name_hints_recall_start(ev) {
+    if !event_feed_object_hints_recall(ev) {
         return false;
     }
+    if let (Some(actor), Some(me)) = (event_actor_champion_name(ev), active_player_champion_name(json)) {
+        return actor.trim().eq_ignore_ascii_case(me.trim());
+    }
     let aliases = active_aliases_for_match(json);
-    if aliases.is_empty() {
-        let small = ev.as_object().map(|m| m.len()).unwrap_or(99) <= 6;
-        return small;
+    if !aliases.is_empty() {
+        if serialized_event_maybe_has_active_aliases(ev, &aliases) {
+            return true;
+        }
+        return ev.as_object().map(|m| m.len()).unwrap_or(99) <= 5;
     }
-    if serialized_event_maybe_has_active_aliases(ev, &aliases) {
-        return true;
-    }
-    ev.as_object().map(|m| m.len()).unwrap_or(99) <= 5
+    ev.as_object().map(|m| m.len()).unwrap_or(99) <= 8
 }
 
 fn shallow_recalling_active(json: &Value) -> bool {
+    let snap_lc = focal_player_recall_snapshot_lc(json);
+    if snapshot_hints_recalling_active(&snap_lc) {
+        return true;
+    }
     if let Some(ap) = json.get("activePlayer") {
-        if subtree_has_truthy_recall_flag(ap, 0, 12) {
+        if subtree_has_truthy_recall_flag(ap, 0, 14) {
             return true;
         }
     }
@@ -553,7 +836,7 @@ fn shallow_recalling_active(json: &Value) -> bool {
         return false;
     };
     for row in pl {
-        if live_player_row_matches_active(row, ap) && subtree_has_truthy_recall_flag(row, 0, 12) {
+        if live_player_row_matches_active(row, ap) && subtree_has_truthy_recall_flag(row, 0, 14) {
             return true;
         }
     }
@@ -570,7 +853,11 @@ fn subtree_has_truthy_recall_flag(v: &Value, depth: u8, max_depth: u8) -> bool {
                 let kl = k.to_ascii_lowercase();
                 if kl.contains("recall")
                     || kl.contains("teleporthome")
-                    || kl.contains("ischanneling")
+                    || kl.contains("backing")
+                    || kl.contains("backtobase")
+                    || kl.contains("timebacktobase")
+                    || kl.contains("isbacking")
+                    || kl.contains("isrecalling")
                 {
                     if recall_signal_truthy(child) {
                         return true;
@@ -648,12 +935,63 @@ fn active_player_champion_name<'a>(json: &'a Value) -> Option<&'a str> {
     None
 }
 
+fn ability_block<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
+    let m = json.get("activePlayer")?.get("abilities")?.as_object()?;
+    m.get(slot).or_else(|| m.get(&slot.to_ascii_lowercase()))
+}
+
+fn abilities_subtree_contains_token(v: &Value, needle: &str, max_depth: u8) -> bool {
+    if max_depth == 0 {
+        return false;
+    }
+    let needle_l = needle.to_ascii_lowercase();
+    match v {
+        Value::String(s) => s.to_ascii_lowercase().contains(&needle_l),
+        Value::Object(m) => {
+            m.values()
+                .any(|ch| abilities_subtree_contains_token(ch, needle, max_depth.saturating_sub(1)))
+        }
+        Value::Array(a) => a
+            .iter()
+            .any(|ch| abilities_subtree_contains_token(ch, needle, max_depth.saturating_sub(1))),
+        Value::Bool(_) | Value::Number(_) | Value::Null => false,
+    }
+}
+
+fn yi_w_spell_suggests_meditate(json: &Value) -> bool {
+    let Some(w) = ability_block(json, "W") else {
+        return false;
+    };
+    abilities_subtree_contains_token(w, "meditate", 8)
+        || abilities_subtree_contains_token(w, "masteryiw", 8)
+}
+
+fn yi_r_spell_suggests_highlander(json: &Value) -> bool {
+    let Some(r) = ability_block(json, "R") else {
+        return false;
+    };
+    abilities_subtree_contains_token(r, "highlander", 8)
+        || abilities_subtree_contains_token(r, "masteryir", 8)
+}
+
+fn has_alpha_strike_q(json: &Value) -> bool {
+    ability_block(json, "Q")
+        .and_then(|q| q.get("id"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|id| id.eq_ignore_ascii_case("AlphaStrike"))
+}
+
 fn is_master_yi(json: &Value) -> bool {
     let Some(name) = active_player_champion_name(json) else {
         return false;
     };
-    let t = name.trim();
-    t.eq_ignore_ascii_case("Master Yi") || t.eq_ignore_ascii_case("MasterYi")
+    let t = name.trim().to_ascii_lowercase();
+    t == "master yi"
+        || t == "masteryi"
+        || t.contains("master yi")
+        // Locale (örn. Türkçe "Usta Yi", İspanyolca "Maestro Yi")
+        || t.contains("usta yi")
+        || t.contains("maestro yi")
 }
 
 fn has_wuju_style_e(json: &Value) -> bool {
@@ -665,9 +1003,9 @@ fn has_wuju_style_e(json: &Value) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case("WujuStyle"))
 }
 
-/// Swiftplay’de `championName` boş olabiliyor; E `id` ile Yi doğrulanır.
+/// Swiftplay’de `championName` boş olabiliyor; E `id` / Q AlphaStrike ile Yi doğrulanır.
 fn is_master_yi_for_mana_infer(json: &Value) -> bool {
-    is_master_yi(json) || has_wuju_style_e(json)
+    is_master_yi(json) || has_wuju_style_e(json) || has_alpha_strike_q(json)
 }
 
 /// `abilities` içinde CD alanı yoksa tüm okunan CD’ler 0 kalır (Swiftplay vb.).
@@ -1052,8 +1390,8 @@ fn poll_ms() -> u64 {
     std::env::var("ULTI_LIGHT_GAME_POLL_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (8..=200).contains(&n))
-        .unwrap_or(12)
+        .filter(|&n| (8..=250).contains(&n))
+        .unwrap_or(50)
 }
 
 fn http_client() -> Result<reqwest::Client, reqwest::Error> {
