@@ -104,6 +104,21 @@ fn run_chase<W>(
     }
 }
 
+/// USB/besleme ile her açılışta bir kez test amaçlı kısa bir gösteri; sonra strip söner.
+fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    // Cyan kuyruk — bir tur
+    run_chase(led, delay, 0, 200, 255, 230, 38, 1);
+    // İki kısa beyaz nabız
+    run_flash(led, delay, 255, 255, 255, 200, 45, 70, 2);
+    // Kısa yeşil “hazır” tutumu
+    run_solid(led, delay, 0, 220, 80, 200, 120);
+    clear_leds(led);
+}
+
 fn parse_u8(s: &str) -> Option<u8> {
     s.parse::<u8>().ok()
 }
@@ -188,6 +203,7 @@ fn main() -> ! {
     let mut rmt_buffer = smart_led_buffer!(LED_COUNT);
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
     clear_leds(&mut led);
+    run_usb_startup_effect(&mut led, &delay);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
