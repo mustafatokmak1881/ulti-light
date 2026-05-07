@@ -11,7 +11,7 @@ fn champion_accent_rgb(id: u64) -> (u8, u8, u8) {
         777 => (220, 80, 90),    // Yone
         238 => (140, 40, 200),   // Zed
         64 => (255, 190, 60),    // Lee Sin
-        11 => (255, 220, 80),    // Master Yi
+        11 => (40, 230, 110),    // Master Yi — yeşilimsi wuju / alpha vurgusu
         21 => (255, 80, 120),    // Miss Fortune
         222 => (255, 60, 180),   // Jinx
         412 => (40, 200, 100),   // Thresh
