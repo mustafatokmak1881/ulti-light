@@ -29,8 +29,10 @@ const QWE_MANA_DROP_MIN: f64 = 38.0;
 const QWE_MANA_DROP_MAX: f64 = 118.0;
 /// Q/W/E mana ipucunda “diğer slot CD’si bu tick’te sıçramadı” toleransı (saniye).
 const OTHER_SLOT_CD_STABLE_EPS: f64 = 0.04;
-/// Q/W/E mana ipucu: API’de CD hâlâ çok küçük kabulü.
-const QWE_MANA_CD_NOW_MAX: f64 = 0.22;
+/// Q/W/E mana ipucu: API’de CD hâlâ çok küçük kabulü (Live Client bazen bir tick geciktirir).
+const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
+/// E slotu için mana ipucu alt sınırı (Q/W’den düşük maliyetli E’ler; örn. Master Yi Wuju ~50).
+const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 /// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı.
 const R_MANA_DROP_MIN: f64 = 90.0;
 
@@ -170,12 +172,28 @@ impl GameMachine {
             let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
 
             if i <= 2 && levels[i] > 0 && use_mana_drop_hints {
+                let mana_min = if i == 2 {
+                    QWE_MANA_DROP_MIN_E_SLOT
+                } else {
+                    QWE_MANA_DROP_MIN
+                };
                 let qwe_mana_hint = prev <= CD_EPS * 1.5
                     && now <= QWE_MANA_CD_NOW_MAX
-                    && mana_lost >= QWE_MANA_DROP_MIN
+                    && mana_lost >= mana_min
                     && mana_lost <= QWE_MANA_DROP_MAX
                     && other_slots_stable_for_qwe(i, &self.last_cd, &cds);
                 fire |= qwe_mana_hint;
+            }
+
+            // Master Yi E (Wuju): API bazen CD’yi 0’da tutup bir sonraki karede yükseltir; kenarı kaçırınca LED gitmez.
+            if i == 2 && is_master_yi(json) && levels[2] > 0 && use_mana_drop_hints {
+                let yi_e_hint = mana_lost >= 18.0
+                    && mana_lost <= 80.0
+                    && prev <= 4.5
+                    && now > prev + 0.18
+                    && now >= 0.15
+                    && other_slots_stable_for_qwe(2, &self.last_cd, &cds);
+                fire |= yi_e_hint;
             }
 
             if i == 3 && levels[3] > 0 {
@@ -268,6 +286,18 @@ fn r_edge_hint_from_event_feed(
     let pr = machine.last_cd[3];
     let nr = cds[3];
     levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS
+}
+
+fn is_master_yi(json: &Value) -> bool {
+    let Some(name) = json
+        .get("activePlayer")
+        .and_then(|p| p.get("championName"))
+        .and_then(|v| v.as_str())
+    else {
+        return false;
+    };
+    let t = name.trim();
+    t.eq_ignore_ascii_case("Master Yi") || t.eq_ignore_ascii_case("MasterYi")
 }
 
 fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
