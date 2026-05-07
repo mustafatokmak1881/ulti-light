@@ -1,9 +1,11 @@
 //! LoL → konsol + ESP32-C3 NeoPixel: LCU (WebSocket) kilometre taşları; maç içi (2999) yetenek / can / mana.
 
+mod lcu_led_effects;
 mod led;
 mod serial_link;
 mod services;
 
+use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
@@ -21,6 +23,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             m = lcu_rx.recv() => {
                 let Some(ev) = m else { break };
                 for ms in tracker.on_lcu_event(&ev) {
+                    send_milestone_led(&serial, &ms);
                     log_milestone(&ms);
                 }
             }
@@ -41,6 +44,9 @@ fn log_milestone(ms: &Milestone) {
         }
         Milestone::LobbyOrQueueWaiting { phase } => {
             println!("[NEOPIXEL] Lobide veya kuyrukta oyun bekleniyor (faz: {phase})");
+        }
+        Milestone::ChampSelectEntered => {
+            println!("[NEOPIXEL] Şampiyon seçim ekranı");
         }
         Milestone::ChampionLocked { champion_id } => {
             println!("[NEOPIXEL] Karakteriniz seçildi (championId={champion_id})");

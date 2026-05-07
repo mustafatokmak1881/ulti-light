@@ -9,6 +9,8 @@ pub enum Milestone {
     LeagueClientReady,
     /// Lobide veya eşleşme kuyruğunda bekleniyor.
     LobbyOrQueueWaiting { phase: String },
+    /// Şampiyon seçim ekranına girildi (pick/ban).
+    ChampSelectEntered,
     /// Şampiyon seçiminde yerel hücrede şampiyon kilitlendi.
     ChampionLocked { champion_id: u64 },
 }
@@ -16,6 +18,7 @@ pub enum Milestone {
 pub struct LedTracker {
     league_ready_announced: bool,
     in_lobby_wait_group: bool,
+    in_champ_select: bool,
     last_local_champion_id: u64,
 }
 
@@ -24,6 +27,7 @@ impl LedTracker {
         Self {
             league_ready_announced: false,
             in_lobby_wait_group: false,
+            in_champ_select: false,
             last_local_champion_id: 0,
         }
     }
@@ -64,6 +68,14 @@ impl LedTracker {
             });
         } else if !now_wait {
             self.in_lobby_wait_group = false;
+        }
+
+        let now_cs = phase == "ChampSelect";
+        if now_cs && !self.in_champ_select {
+            self.in_champ_select = true;
+            out.push(Milestone::ChampSelectEntered);
+        } else if !now_cs {
+            self.in_champ_select = false;
         }
 
         if phase != "ChampSelect" {
