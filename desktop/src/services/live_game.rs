@@ -3,15 +3,14 @@
 //! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları).
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
-//!   Master Yi **E (Wuju)** için ek CD sıçrama + mana bandı (Live Client CD kenarını kaçırma). R için ayrıca olay listesi + mana ipucu.
+//!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 //! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
 //! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
-//! - **Recall:** `events.Events` (EventName + gövde substring) + `activePlayer`/`allPlayers` kesitinde `"isRecalling":true` vb.;
-//! `championName` varsa özellikle kendi şampyonunla özdeş kayıtlar.
+//! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -306,6 +305,8 @@ struct GameMachine {
     events_bootstrapped: bool,
     /// Ardışık poll karşılaştırması (`ULTI_LIGHT_GAME_DIFF_LOG`).
     diff_prev: Option<GameDiffSnapshot>,
+    yi_e_fp_initialized: bool,
+    last_yi_e_fingerprint: u64,
 }
 
 impl GameMachine {
@@ -352,6 +353,18 @@ impl GameMachine {
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
             self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
+            let e_led_this_tick = out.iter().any(|e| {
+                matches!(
+                    e,
+                    GameplayEvent::AbilityCast {
+                        slot: AbilitySlot::E,
+                        ..
+                    }
+                )
+            });
+            if !e_led_this_tick {
+                self.detect_yi_wuju_e_fingerprint(json, levels, &mut out);
+            }
             let ability_fired = out
                 .iter()
                 .any(|e| matches!(e, GameplayEvent::AbilityCast { .. }));
@@ -468,7 +481,9 @@ impl GameMachine {
             }
 
             if let Some(only) = yi_mana_pick {
-                fire = only == i && yi_mana_for_infer >= 4.0;
+                let mana_fire = only == i && yi_mana_for_infer >= 4.0;
+                // WujuStyle (E) toggle çoğu tick’te mana kümesi oluşturmaz; CD sıçraması sıfırlanmasın.
+                fire = mana_fire || fire;
             }
 
             if fire {
@@ -494,6 +509,49 @@ impl GameMachine {
                 }
             }
         }
+    }
+
+    /// Yi WujuStyle (E): toggle bazen CD/mana ipucu göstermez — `abilities.E` JSON özeti değişince tetikle.
+    fn detect_yi_wuju_e_fingerprint(
+        &mut self,
+        json: &Value,
+        levels: [u64; 4],
+        out: &mut Vec<GameplayEvent>,
+    ) {
+        if levels[2] == 0 {
+            return;
+        }
+        if !is_master_yi_for_mana_infer(json) {
+            return;
+        }
+        if !has_wuju_style_e(json) && !has_alpha_strike_q(json) {
+            return;
+        }
+        let fp = json_subtree_fp(json, &["activePlayer", "abilities", "E"]);
+        if fp == 0 {
+            return;
+        }
+        if !self.yi_e_fp_initialized {
+            self.last_yi_e_fingerprint = fp;
+            self.yi_e_fp_initialized = true;
+            return;
+        }
+        if fp == self.last_yi_e_fingerprint {
+            return;
+        }
+        self.last_yi_e_fingerprint = fp;
+        let now_t = Instant::now();
+        let can_emit = self.last_ability_led[2]
+            .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+            .unwrap_or(true);
+        if !can_emit {
+            return;
+        }
+        self.last_ability_led[2] = Some(now_t);
+        out.push(GameplayEvent::AbilityCast {
+            slot: AbilitySlot::E,
+            master_yi_timed: false,
+        });
     }
 
     /// `physicalDamageDealt*` artışı; API’de alan yoksa veya aynı tick’te yetenek varsa (çağıran dışarıda) çağrılmaz.
@@ -745,6 +803,7 @@ fn focal_player_recall_snapshot_lc(json: &Value) -> String {
 fn snapshot_hints_recalling_active(lc: &str) -> bool {
     lowercase_json_truthy_kv(lc, "isrecalling")
         || lowercase_json_truthy_kv(lc, "recalling")
+        || lowercase_json_truthy_kv(lc, "isbacking")
 }
 
 fn event_actor_champion_name(ev: &Value) -> Option<String> {
@@ -807,7 +866,10 @@ fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
         return false;
     }
     if let (Some(actor), Some(me)) = (event_actor_champion_name(ev), active_player_champion_name(json)) {
-        return actor.trim().eq_ignore_ascii_case(me.trim());
+        if actor.trim().eq_ignore_ascii_case(me.trim()) {
+            return true;
+        }
+        // Yerelleştirilmiş `championName` (örn. TR) ile etkinlikteki isim sık uyumsuz; summoner’a düş.
     }
     let aliases = active_aliases_for_match(json);
     if !aliases.is_empty() {
