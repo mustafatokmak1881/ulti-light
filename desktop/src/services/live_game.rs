@@ -10,6 +10,7 @@
 //! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
+//! - **Recall:** `events.Events` içinde recall içeren **yeni** kayıtlar + yerel oyuncu ile eşleşme; ayrıca JSON’da `recall*` / kanallama benzeri alanların **yükselen kenarı**.
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -49,6 +50,7 @@ const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
 const AA_DEBOUNCE: Duration = Duration::from_millis(170);
 /// Aynı skill için tekrar LED tetiklerini filtrele.
 const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
+const RECALL_LED_DEBOUNCE: Duration = Duration::from_millis(2500);
 /// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
 const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
 /// Şampiyona hasar sayaç artışı (minion hariç); DoT gürültüsünü kesmek için alt sınır.
@@ -93,6 +95,8 @@ pub enum GameplayEvent {
     AbilityCast { slot: AbilitySlot },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
     BasicAttack,
+    /// Recall kanalı / eve dönüş (Live Client olayı veya `recall` alanı yükselen kenar).
+    RecallStarted,
     /// Şampiyonlara verilen toplam hasar arttı (minyona değil).
     ChampionStrike,
     Died,
@@ -107,6 +111,7 @@ struct GameMachine {
     last_cd: [f64; 4],
     cd_warmed_up: bool,
     last_mp: f64,
+    /// İşlenmiş en yüksek `events.Events[].EventID` (R ipucu + recall taraması).
     last_event_id: i64,
     first_sample: bool,
     hp_low: bool,
@@ -123,11 +128,28 @@ struct GameMachine {
     /// Swiftplay: mana maliyeti birden fazla örneklemde bölünür → Yi için kısa süreli toplam.
     yi_mana_acc: f64,
     yi_mana_acc_since: Option<Instant>,
+    recall_flag_prev: bool,
+    last_recall_led: Option<Instant>,
+    /// İlk başarılı `events.Events` görülünce max EventID yazılır — geçmiş olaylar recall olarak tekrar oynanmaz.
+    events_bootstrapped: bool,
 }
 
 impl GameMachine {
     fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    fn try_emit_recall(&mut self, out: &mut Vec<GameplayEvent>) {
+        let now = Instant::now();
+        let ok = match self.last_recall_led {
+            None => true,
+            Some(t) => now.duration_since(t) >= RECALL_LED_DEBOUNCE,
+        };
+        if !ok {
+            return;
+        }
+        self.last_recall_led = Some(now);
+        out.push(GameplayEvent::RecallStarted);
     }
 
     fn update(&mut self, json: &Value) -> Vec<GameplayEvent> {
@@ -139,7 +161,10 @@ impl GameMachine {
             self.last_cd = cds;
             self.cd_warmed_up = true;
         } else if self.first_sample {
-            self.detect_ability_casts(json, levels, cds, current_mp, &mut out);
+            let r_from_events =
+                process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
+            self.detect_recall_snapshot_edges(json, &mut out);
+            self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
             let ability_fired = out
                 .iter()
                 .any(|e| matches!(e, GameplayEvent::AbilityCast { .. }));
@@ -156,12 +181,21 @@ impl GameMachine {
         out
     }
 
+    fn detect_recall_snapshot_edges(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
+        let now_act = shallow_recalling_active(json);
+        if now_act && !self.recall_flag_prev {
+            self.try_emit_recall(out);
+        }
+        self.recall_flag_prev = now_act;
+    }
+
     fn detect_ability_casts(
         &mut self,
         json: &Value,
         levels: [u64; 4],
         cds: [f64; 4],
         current_mp: f64,
+        r_from_events: bool,
         out: &mut Vec<GameplayEvent>,
     ) {
         let resource_type = json["activePlayer"]["championStats"]["resourceType"]
@@ -169,7 +203,6 @@ impl GameMachine {
             .unwrap_or("");
         let use_mana_drop_hints = resource_type.eq_ignore_ascii_case("mana");
 
-        let r_from_events = r_edge_hint_from_event_feed(json, self, &levels, &cds);
         let mana_lost = (self.last_mp - current_mp).max(0.0);
         let cds_flaky = abilities_cds_unreliable(&levels, &cds);
         // Bazı istemcilerde CD alanı yok sayılırken `ability_cooldown` yine de küçük çöp >0 okuyabiliyor →
@@ -381,27 +414,195 @@ impl GameMachine {
     }
 }
 
-/// Yeni `EventID` geldiğinde R CD’si “hazır → dolu” ise olası ulti tick’i.
-fn r_edge_hint_from_event_feed(
+/// Recall olayları + R ipucu: `prev_cursor`’dan büyük tüm kayıtlar recall için taranır; `last_event_id` listenin global max EventID’sine çıkarılır.
+fn process_event_feed_for_r_and_recall(
     json: &Value,
     machine: &mut GameMachine,
     levels: &[u64; 4],
     cds: &[f64; 4],
+    out: &mut Vec<GameplayEvent>,
 ) -> bool {
-    let Some(events) = json["events"]["Events"].as_array() else {
+    let Some(events) = json.get("events").and_then(|e| e.get("Events")).and_then(|v| v.as_array())
+    else {
         return false;
     };
-    let Some(last_event) = events.last() else {
-        return false;
-    };
-    let id = last_event["EventID"].as_i64().unwrap_or(-1);
-    if id <= machine.last_event_id {
+    if events.is_empty() {
         return false;
     }
-    machine.last_event_id = id;
-    let pr = machine.last_cd[3];
-    let nr = cds[3];
-    levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS
+    let max_id = events
+        .iter()
+        .filter_map(|e| e.get("EventID").and_then(|v| v.as_i64()))
+        .max()
+        .unwrap_or(-1);
+    if !machine.events_bootstrapped {
+        machine.events_bootstrapped = true;
+        if max_id >= 0 {
+            machine.last_event_id = machine.last_event_id.max(max_id);
+        }
+        return false;
+    }
+    let prev_cursor = machine.last_event_id;
+    for ev in events {
+        let id = match ev.get("EventID").and_then(|v| v.as_i64()) {
+            Some(i) => i,
+            None => continue,
+        };
+        if id <= prev_cursor {
+            continue;
+        }
+        if recall_game_event_maybe_local(ev, json) {
+            machine.try_emit_recall(out);
+        }
+    }
+    let last_id = events
+        .last()
+        .and_then(|e| e.get("EventID").and_then(|v| v.as_i64()))
+        .unwrap_or(-1);
+    let mut r_hint = false;
+    if last_id > prev_cursor {
+        let pr = machine.last_cd[3];
+        let nr = cds[3];
+        r_hint = levels[3] > 0 && pr <= CD_EPS && nr > CD_EPS;
+    }
+    if max_id > machine.last_event_id {
+        machine.last_event_id = max_id;
+    }
+    r_hint
+}
+
+#[inline]
+fn event_name_hints_recall_start(ev: &Value) -> bool {
+    let Some(n) = ev.get("EventName").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    let l = n.to_ascii_lowercase();
+    if l.contains("cancel") {
+        return false;
+    }
+    l.contains("recall") || l.contains("teleporthome") || l.contains("return_to_base")
+}
+
+fn serialized_event_maybe_has_active_aliases(ev: &Value, aliases: &[String]) -> bool {
+    let Ok(s) = serde_json::to_string(ev) else {
+        return false;
+    };
+    aliases.iter().any(|a| !a.is_empty() && s.contains(a.as_str()))
+}
+
+fn active_aliases_for_match(json: &Value) -> Vec<String> {
+    let mut raw: Vec<&str> = Vec::new();
+    if let Some(ap) = json.get("activePlayer") {
+        for k in ["summonerName", "riotId", "riotIdGameName"] {
+            if let Some(s) = ap.get(k).and_then(|v| v.as_str()) {
+                if !s.trim().is_empty() {
+                    raw.push(s.trim());
+                }
+            }
+        }
+    }
+    if let Some(n) = active_player_champion_name(json) {
+        if !n.trim().is_empty() {
+            raw.push(n.trim());
+        }
+    }
+    let mut seen = Vec::new();
+    for s in raw {
+        if seen.iter().all(|existing| *existing != s) {
+            seen.push(s.to_string());
+            if let Some(short) = s.split_once('#').map(|x| x.0.trim()) {
+                if !short.is_empty() && seen.iter().all(|e| e.as_str() != short) {
+                    seen.push(short.to_string());
+                }
+            }
+        }
+    }
+    seen
+}
+
+fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
+    if !event_name_hints_recall_start(ev) {
+        return false;
+    }
+    let aliases = active_aliases_for_match(json);
+    if aliases.is_empty() {
+        let small = ev.as_object().map(|m| m.len()).unwrap_or(99) <= 6;
+        return small;
+    }
+    if serialized_event_maybe_has_active_aliases(ev, &aliases) {
+        return true;
+    }
+    ev.as_object().map(|m| m.len()).unwrap_or(99) <= 5
+}
+
+fn shallow_recalling_active(json: &Value) -> bool {
+    if let Some(ap) = json.get("activePlayer") {
+        if subtree_has_truthy_recall_flag(ap, 0, 12) {
+            return true;
+        }
+    }
+    let Some(pl) = json.get("allPlayers").and_then(|p| p.as_array()) else {
+        return false;
+    };
+    let Some(ap) = json.get("activePlayer") else {
+        return false;
+    };
+    for row in pl {
+        if live_player_row_matches_active(row, ap) && subtree_has_truthy_recall_flag(row, 0, 12) {
+            return true;
+        }
+    }
+    false
+}
+
+fn subtree_has_truthy_recall_flag(v: &Value, depth: u8, max_depth: u8) -> bool {
+    if depth > max_depth {
+        return false;
+    }
+    match v {
+        Value::Object(map) => {
+            for (k, child) in map {
+                let kl = k.to_ascii_lowercase();
+                if kl.contains("recall")
+                    || kl.contains("teleporthome")
+                    || kl.contains("ischanneling")
+                {
+                    if recall_signal_truthy(child) {
+                        return true;
+                    }
+                }
+                match child {
+                    Value::Object(_) | Value::Array(_) => {
+                        if subtree_has_truthy_recall_flag(child, depth + 1, max_depth) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        Value::Array(a) => a
+            .iter()
+            .any(|x| subtree_has_truthy_recall_flag(x, depth + 1, max_depth)),
+        _ => false,
+    }
+}
+
+fn recall_signal_truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => match n.as_f64() {
+            Some(x) if x.is_finite() => x.abs() >= 1.0,
+            _ => false,
+        },
+        Value::String(s) => {
+            let l = s.to_ascii_lowercase();
+            !(l.is_empty())
+                && (matches!(l.as_str(), "true" | "1" | "yes" | "casting" | "channeling")
+                    || l.contains("recall"))
+        }
+        _ => false,
+    }
 }
 
 fn live_player_row_matches_active(pl: &Value, ap: &Value) -> bool {

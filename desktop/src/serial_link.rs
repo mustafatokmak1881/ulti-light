@@ -13,6 +13,7 @@ const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 
+#[derive(Clone)]
 pub struct AutoSerialPort {
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
 }

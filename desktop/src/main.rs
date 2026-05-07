@@ -4,11 +4,13 @@ mod lcu_led_effects;
 mod led;
 mod serial_link;
 mod services;
+mod ult_theater;
 
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
+use ult_theater::spawn_ult_theater;
 use std::error::Error;
 
 #[tokio::main]
@@ -60,11 +62,12 @@ fn log_milestone(ms: &Milestone) {
 fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     match ge {
         GameplayEvent::AbilityCast { slot } => {
-            send_ability_effect(serial, slot);
-            let c = slot.as_char();
             if slot == AbilitySlot::R {
+                spawn_ult_theater(serial.clone());
                 println!("[GAME] Ulti (R) kullanıldı");
             } else {
+                send_ability_effect(serial, slot);
+                let c = slot.as_char();
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
         }
@@ -78,6 +81,13 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             let _ = serial.send_line("NPX:CLEAR");
             println!("[GAME] Şampiyona isabet");
         }
+        GameplayEvent::RecallStarted => {
+            // Eve dönüş: mavi-beyaz nabız + parlak çizgi hissi.
+            let _ = serial.send_line("NPX:CHASE:130,215,255,235,26,5");
+            let _ = serial.send_line("NPX:FLASH:220,248,255,210,42,42,3");
+            let _ = serial.send_line("NPX:CLEAR");
+            println!("[GAME] Recall");
+        }
         GameplayEvent::Died => {
             send_death_heartbeat_led(serial);
             println!("[GAME] Karakter öldü");
@@ -89,26 +99,39 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     }
 }
 
-/// Ölüm: kırmızı tonlarda kalp atışı; parlaklık ve renk giderek azalır, sonra söner.
+/// Ölüm: kırmızı kalp atışı; **3 tur** lub‑dub, her tur daha soluk/yavaş nabızlar; toplam süre daha uzun.
 fn send_death_heartbeat_led(serial: &AutoSerialPort) {
-    let beats: [(u8, u8, u8, u8, u16, u16, u8); 6] = [
-        (230, 25, 45, 245, 52, 58, 1),
-        (200, 18, 38, 210, 68, 72, 1),
-        (165, 14, 32, 175, 82, 88, 1),
-        (120, 10, 24, 130, 95, 100, 1),
-        (75, 6, 16, 85, 110, 115, 1),
-        (35, 3, 8, 45, 130, 140, 1),
+    // Her tur: (R,G,B, güç), lub süreleri, dub süreleri, tur sonu karanlık süre (ms).
+    let cycles = [
+        ((230_u8, 22_u8, 38_u8), 238_u8, 95_u16, 92_u16, 68_u16, 100_u16, 280_u16),
+        ((175_u8, 14_u8, 30_u8), 188_u8, 110_u16, 118_u16, 76_u16, 134_u16, 340_u16),
+        ((105_u8, 8_u8, 18_u8), 120_u8, 128_u16, 150_u16, 82_u16, 168_u16, 380_u16),
     ];
-    for (r, g, b, br, on_ms, off_ms, n) in beats {
+
+    for (rgb, br, lub_on, lub_off, dub_on, dub_off, rest_dark) in cycles {
+        let (r, g, b) = rgb;
+        let dub_scale = |x: u8| -> u8 { (x as u16 * 85 / 100).min(255) as u8 };
+        let dr = dub_scale(r);
+        let dg = dub_scale(g);
+        let db = dub_scale(b);
+        let dub_br = (br as u16 * 78 / 100).min(255) as u8;
+
         let _ = serial.send_line(&format!(
-            "NPX:FLASH:{r},{g},{b},{br},{on_ms},{off_ms},{n}"
+            "NPX:FLASH:{r},{g},{b},{br},{lub_on},{lub_off},1"
+        ));
+        let _ = serial.send_line(&format!(
+            "NPX:FLASH:{dr},{dg},{db},{dub_br},{dub_on},{dub_off},1"
+        ));
+        let _ = serial.send_line(&format!(
+            "NPX:SOLID:0,0,0,255,{rest_dark}"
         ));
     }
+
     let _ = serial.send_line("NPX:CLEAR");
 }
 
 fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
-    // Tüm görsel komutlar desktop’tan NPX satırları ile gider; ESP sadece uygular.
+    // R → `spawn_ult_theater` (bu fonksiyonçağrılmaz).
     match slot {
         AbilitySlot::Q => {
             let _ = serial.send_line("NPX:CHASE:80,200,255,230,20,2");
@@ -122,9 +145,6 @@ fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
             let _ = serial.send_line("NPX:CHASE:255,210,120,230,10,2");
             let _ = serial.send_line("NPX:CLEAR");
         }
-        AbilitySlot::R => {
-            let _ = serial.send_line("NPX:FLASH:255,255,255,255,40,40,6");
-            let _ = serial.send_line("NPX:CLEAR");
-        }
+        AbilitySlot::R => {}
     }
 }
