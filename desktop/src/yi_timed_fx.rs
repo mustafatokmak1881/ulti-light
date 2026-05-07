@@ -1,5 +1,6 @@
 //! Master Yi **W meditate** kanalı ve **R Highlander** buff süresi: `allgamedata` ile poll —
-//! mümkünse gerçek süre (W için CD çıkması, R için buff/timer veya level yedeği).
+//! W için ilk ~4sn boyunca cooldown tabanlı erken çıkış kapatılır (`ULTI_LIGHT_YI_MEDITATE_HOLD_MS`);
+//! sonra CD ≥ eşik ile bitiş tahmin edilir (`ULTI_LIGHT_YI_MEDITATE_CD_END`). R için buff/timer veya level yedeği.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -44,6 +45,16 @@ fn meditate_cd_end_threshold() -> f64 {
         .and_then(|s| s.parse().ok())
         .filter(|&x| (0.05..=2.0).contains(&x))
         .unwrap_or(0.17)
+}
+
+/// Meditasyon kanalı ~4 sn; önce ilk saniyelerde API çoğu patch’te W için sahte “yüksek cooldown” veriyor
+/// — bu yüzden bu süre dolmadan `cd`-ile erken çıkılmaz (tam kanal yaklaşıyor).
+fn meditate_hold_ms_before_cd_exit() -> u64 {
+    std::env::var("ULTI_LIGHT_YI_MEDITATE_HOLD_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&n| (2_600..=5_800).contains(&n))
+        .unwrap_or(3_920)
 }
 
 fn highlander_fallback_ms(r_level: u64) -> u64 {
@@ -237,6 +248,7 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
 
     let start = Instant::now();
     let max_wait = Duration::from_millis(meditate_max_ms());
+    let hold_before_cd = Duration::from_millis(meditate_hold_ms_before_cd_exit());
     let step = Duration::from_millis(poll_interval_ms());
     let cd_end = meditate_cd_end_threshold();
     // İlk birkaç örneklemde yanlış “CD var” titreşimi yok sayıyoruz.
@@ -275,7 +287,8 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
         };
 
         let cd = w_cooldown_seconds(&doc);
-        if ticks >= grace_ticks && cd >= cd_end {
+        let past_hold = start.elapsed() >= hold_before_cd;
+        if ticks >= grace_ticks && past_hold && cd >= cd_end {
             break;
         }
 
