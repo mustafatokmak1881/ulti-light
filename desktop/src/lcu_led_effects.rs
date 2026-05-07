@@ -1,6 +1,7 @@
 //! LCU kilometre taşları → NPX satırları (şampiyon kimliğine göre vurgu renkleri).
 
 use crate::led::Milestone;
+use crate::led_preempt::take_led_generation;
 use crate::serial_link::AutoSerialPort;
 
 /// Riot `championId` → strip vurgusu (bilinmeyenler için altın ton).
@@ -37,21 +38,25 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
     match ms {
         Milestone::LeagueClientReady => {
             // İstemci hazır: kısa mavi-cyan nabız
+            let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:FLASH:40,160,255,220,70,70,2");
             let _ = serial.send_line("NPX:FLASH:20,100,200,200,50,50,2");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::LobbyOrQueueWaiting { .. } => {
             // Lobi / kuyruk: sıcak amber yavaş chase
+            let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:255,160,40,230,40,4");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampSelectEntered => {
             // Pick ekranı: mor-lavanta ambient
+            let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:160,100,255,210,45,3");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampionLocked { champion_id } => {
+            let _ = take_led_generation(serial);
             let (r, g, b) = champion_accent_rgb(*champion_id);
             let _ = serial.send_line(&format!(
                 "NPX:FLASH:{r},{g},{b},245,55,55,3"
@@ -63,6 +68,7 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
         }
         Milestone::ExitedMatchToClient { .. } => {
             // Maçtan çıkıp istemci / lobi: sakin teal–beyaz “eve dönüş”
+            let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:50,190,215,215,32,4");
             let _ = serial.send_line("NPX:FLASH:210,235,255,195,45,50,2");
             let _ = serial.send_line("NPX:SOLID:30,120,150,120,180");

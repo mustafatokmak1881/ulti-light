@@ -1,14 +1,12 @@
 //! Ulti (R) için uzun süreli NPX “şov” — varsayılan süre `ULTI_LIGHT_ULT_THEATER_MS`.
 //! `run_dramatic_show` Master Yi Highlander gibi ölçülü süreler için de kullanılır.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use tokio::time::{sleep, Duration};
 
+use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
-
-static THEATER_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn ult_theater_duration_ms() -> u64 {
     std::env::var("ULTI_LIGHT_ULT_THEATER_MS")
@@ -18,15 +16,15 @@ fn ult_theater_duration_ms() -> u64 {
         .unwrap_or(10_000)
 }
 
-/// Yeni R her basıldığında artar; eski `tokio` görevi `CLEAR` edip çıkar.
+/// Yeni şov: `led_preempt` ile önceki uzun görevler iptal + strip temizlenir.
 pub fn spawn_ult_theater(serial: AutoSerialPort) {
-    let generation = THEATER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let generation = take_led_generation(&serial);
     tokio::spawn(async move { run_ult_theater(serial, generation).await });
 }
 
 async fn run_ult_theater(serial: AutoSerialPort, generation: u64) {
     run_dramatic_show(serial, ult_theater_duration_ms(), || {
-        THEATER_GENERATION.load(Ordering::SeqCst) == generation
+        led_visual_current(generation)
     })
     .await;
 }

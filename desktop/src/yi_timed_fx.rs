@@ -2,9 +2,8 @@
 //! W için ilk ~4sn boyunca cooldown tabanlı erken çıkış kapatılır (`ULTI_LIGHT_YI_MEDITATE_HOLD_MS`);
 //! sonra CD ≥ eşik ile bitiş tahmin edilir (`ULTI_LIGHT_YI_MEDITATE_CD_END`). R süresi: JSON + fallback 7s;
 //! gösteriş sonu (`ULTI_LIGHT_YI_HIGHLANDER_THEATER_TRIM_MS`) ile encore süresi telafi edilir.
-//! İkinci W olayı / R basışı: W ve R ayrı nesil sayaçları; W için `ULTI_LIGHT_YI_MEDITATE_DEBOUNCE_MS` ile çift spawn yok sayılır.
+//! Uzun görseller **`led_preempt`** ile tek nesil üzerinden paylaşılır (yeni maç içi olay keser).
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -12,13 +11,11 @@ use reqwest::Client;
 use serde_json::Value;
 use tokio::time::{sleep, Duration};
 
+use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
 use crate::ult_theater::run_dramatic_show;
 
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
-
-static YI_MEDITATE_GENERATION: AtomicU64 = AtomicU64::new(0);
-static YI_HIGHLANDER_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Aynı W basışı için Live Client birden çok `AbilityCast` üretebiliyor; ikinci spawn önceki
 /// meditasyon görevini nesil sayacıyla öldürüp ~1 sn’lik “pat” hissi veriyor.
@@ -93,7 +90,7 @@ fn highlander_theater_trim_ms() -> u64 {
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|&n| (400..=2_600).contains(&n))
-        .unwrap_or(850)
+        .unwrap_or(1250)
 }
 
 /// Büyük yanlış okumaları (tam R CD vb.) reddet — kil uzatması için üst band ~21sn.
@@ -278,21 +275,13 @@ pub fn spawn_yi_meditate_timed(serial: AutoSerialPort) {
         *g = Some(now);
     }
 
-    let generation = YI_MEDITATE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let generation = take_led_generation(&serial);
     tokio::spawn(async move { run_yi_meditate_poll(serial, generation).await });
 }
 
 pub fn spawn_yi_highlander_timed(serial: AutoSerialPort) {
-    let generation = YI_HIGHLANDER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    tokio::spawn(async move { run_yi_highlander_timed(serial, generation).await });
-}
-
-fn yi_meditate_current(generation: u64) -> bool {
-    YI_MEDITATE_GENERATION.load(Ordering::SeqCst) == generation
-}
-
-fn yi_highlander_current(generation: u64) -> bool {
-    YI_HIGHLANDER_GENERATION.load(Ordering::SeqCst) == generation
+    let generation = take_led_generation(&serial);
+    tokio::spawn(async move { run_yi_highlander_show(serial, generation).await });
 }
 
 async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
@@ -310,7 +299,7 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
 
     let mut ticks: u32 = 0;
     while start.elapsed() < max_wait {
-        if !yi_meditate_current(generation) {
+        if !led_visual_current(generation) {
             let _ = serial.send_line("NPX:CLEAR");
             return;
         }
@@ -349,13 +338,13 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
         ticks = ticks.wrapping_add(1);
     }
 
-    if yi_meditate_current(generation) {
+    if led_visual_current(generation) {
         let _ = serial.send_line("NPX:SOLID:15,95,155,155,340");
         let _ = serial.send_line("NPX:CLEAR");
     }
 }
 
-async fn run_yi_highlander_timed(serial: AutoSerialPort, generation: u64) {
+async fn run_yi_highlander_show(serial: AutoSerialPort, generation: u64) {
     let Ok(client) = http_client() else {
         return;
     };
@@ -378,5 +367,5 @@ async fn run_yi_highlander_timed(serial: AutoSerialPort, generation: u64) {
         .saturating_sub(highlander_theater_trim_ms())
         .max(450);
 
-    run_dramatic_show(serial, duration_ms, || yi_highlander_current(generation)).await;
+    run_dramatic_show(serial, duration_ms, || led_visual_current(generation)).await;
 }
