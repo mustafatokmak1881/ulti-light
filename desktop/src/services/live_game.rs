@@ -92,7 +92,11 @@ impl AbilitySlot {
 
 #[derive(Debug, Clone)]
 pub enum GameplayEvent {
-    AbilityCast { slot: AbilitySlot },
+    AbilityCast {
+        slot: AbilitySlot,
+        /// İzlenebilir süre efektleri (şimdilik Master Yi W meditasyon / R Highland).
+        master_yi_timed: bool,
+    },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
     BasicAttack,
     /// Recall kanalı / eve dönüş (Live Client olayı veya `recall` alanı yükselen kenar).
@@ -291,8 +295,10 @@ impl GameMachine {
                     .unwrap_or(true);
                 if can_emit {
                     self.last_ability_led[i] = Some(now_t);
+                    let master_yi_timed = is_master_yi_for_mana_infer(json) && (i == 1 || i == 3);
                     out.push(GameplayEvent::AbilityCast {
                         slot: AbilitySlot::from_index(i).unwrap(),
+                        master_yi_timed,
                     });
                     if yi_mana_pick == Some(i) {
                         self.yi_mana_acc = 0.0;

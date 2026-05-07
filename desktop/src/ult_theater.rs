@@ -1,5 +1,5 @@
-//! Ulti (R) için uzun süreli NPX “şov” — API’de kanal süresi olmadığından süre `ULTI_LIGHT_ULT_THEATER_MS` ile;
-//! arka arkaya R basılırsa yeni şov eskisini iptal eder.
+//! Ulti (R) için uzun süreli NPX “şov” — varsayılan süre `ULTI_LIGHT_ULT_THEATER_MS`.
+//! `run_dramatic_show` Master Yi Highlander gibi ölçülü süreler için de kullanılır.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -25,15 +25,20 @@ pub fn spawn_ult_theater(serial: AutoSerialPort) {
 }
 
 async fn run_ult_theater(serial: AutoSerialPort, generation: u64) {
-    let total_ms = ult_theater_duration_ms();
-    let deadline = Instant::now() + Duration::from_millis(total_ms);
+    run_dramatic_show(serial, ult_theater_duration_ms(), || {
+        THEATER_GENERATION.load(Ordering::SeqCst) == generation
+    })
+    .await;
+}
 
-    fn still_current(gen_id: u64) -> bool {
-        THEATER_GENERATION.load(Ordering::SeqCst) == gen_id
-    }
+/// Altın / mor / beyaz “goro” döngüsü; `is_current()` false olunca hemen çıkıp CLEAR.
+pub async fn run_dramatic_show<F>(serial: AutoSerialPort, duration_ms: u64, mut is_current: F)
+where
+    F: FnMut() -> bool + Send,
+{
+    let deadline = Instant::now() + Duration::from_millis(duration_ms.max(400));
 
-    // Açılış: beyaz–altın patlama + hızlı altın halka
-    if still_current(generation) {
+    if is_current() {
         let _ = serial.send_line("NPX:FLASH:255,255,255,255,70,45,4");
         let _ = serial.send_line("NPX:CHASE:255,220,90,250,12,10");
         let _ = serial.send_line("NPX:FLASH:255,200,40,240,38,32,3");
@@ -42,7 +47,7 @@ async fn run_ult_theater(serial: AutoSerialPort, generation: u64) {
 
     let mut wave: u32 = 0;
     while Instant::now() < deadline {
-        if !still_current(generation) {
+        if !is_current() {
             let _ = serial.send_line("NPX:CLEAR");
             return;
         }
@@ -73,13 +78,12 @@ async fn run_ult_theater(serial: AutoSerialPort, generation: u64) {
             }
         }
 
-        // Zaman ilerledikçe dalgalar biraz yavaşlar (kapanışa doğru “nefes”).
         let base = 320_u64.saturating_sub((wave.min(28) as u64) * 6);
         sleep(Duration::from_millis(base.max(165))).await;
         wave = wave.wrapping_add(1);
     }
 
-    if still_current(generation) {
+    if is_current() {
         let _ = serial.send_line("NPX:CHASE:255,255,240,248,42,8");
         let _ = serial.send_line("NPX:FLASH:255,255,255,255,90,110,3");
         let _ = serial.send_line("NPX:SOLID:40,35,55,140,520");

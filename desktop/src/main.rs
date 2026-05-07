@@ -5,12 +5,14 @@ mod led;
 mod serial_link;
 mod services;
 mod ult_theater;
+mod yi_timed_fx;
 
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
 use ult_theater::spawn_ult_theater;
+use yi_timed_fx::{spawn_yi_highlander_timed, spawn_yi_meditate_timed};
 use std::error::Error;
 
 #[tokio::main]
@@ -61,13 +63,28 @@ fn log_milestone(ms: &Milestone) {
 
 fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     match ge {
-        GameplayEvent::AbilityCast { slot } => {
+        GameplayEvent::AbilityCast {
+            slot,
+            master_yi_timed,
+        } => {
+            match (slot, master_yi_timed) {
+                (AbilitySlot::R, true) => {
+                    spawn_yi_highlander_timed(serial.clone());
+                }
+                (AbilitySlot::W, true) => {
+                    spawn_yi_meditate_timed(serial.clone());
+                }
+                (AbilitySlot::R, false) => {
+                    spawn_ult_theater(serial.clone());
+                }
+                _ => {
+                    send_ability_effect(serial, slot);
+                }
+            }
+            let c = slot.as_char();
             if slot == AbilitySlot::R {
-                spawn_ult_theater(serial.clone());
                 println!("[GAME] Ulti (R) kullanıldı");
             } else {
-                send_ability_effect(serial, slot);
-                let c = slot.as_char();
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
         }
