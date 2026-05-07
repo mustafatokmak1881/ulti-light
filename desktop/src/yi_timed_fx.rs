@@ -1,6 +1,7 @@
 //! Master Yi **W meditate** kanalı ve **R Highlander** buff süresi: `allgamedata` ile poll —
 //! W için ilk ~4sn boyunca cooldown tabanlı erken çıkış kapatılır (`ULTI_LIGHT_YI_MEDITATE_HOLD_MS`);
-//! sonra CD ≥ eşik ile bitiş tahmin edilir (`ULTI_LIGHT_YI_MEDITATE_CD_END`). R için buff/timer veya level yedeği.
+//! sonra CD ≥ eşik ile bitiş tahmin edilir (`ULTI_LIGHT_YI_MEDITATE_CD_END`). R süresi: JSON + fallback 7s;
+//! gösteriş sonu (`ULTI_LIGHT_YI_HIGHLANDER_THEATER_TRIM_MS`) ile encore süresi telafi edilir.
 //! İkinci W olayı / R basışı: W ve R ayrı nesil sayaçları; W için `ULTI_LIGHT_YI_MEDITATE_DEBOUNCE_MS` ile çift spawn yok sayılır.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,12 +79,31 @@ fn highlander_fallback_ms(r_level: u64) -> u64 {
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|&n| (2_000..=25_000).contains(&n))
-        .unwrap_or_else(|| match r_level {
-            0 | 1 => 6_500,
-            2 => 6_900,
-            3 => 7_200,
-            _ => 7_000,
+        .unwrap_or_else(|| {
+            let _ = r_level;
+            // Highlander baz süresi tüm sıralarda 7 sn (+ kil ile uzar; yakalama güç ise yedek).
+            7_000
         })
+}
+
+/// `run_dramatic_show` süresi içinde başlıyor ama süre dolunca encore + SOLID şov süresi **ekstra** sürdüğü
+/// için Highlander süresinden düşülür (~gerçek buff ile hizalı).
+fn highlander_theater_trim_ms() -> u64 {
+    std::env::var("ULTI_LIGHT_YI_HIGHLANDER_THEATER_TRIM_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&n| (400..=2_600).contains(&n))
+        .unwrap_or(850)
+}
+
+/// Büyük yanlış okumaları (tam R CD vb.) reddet — kil uzatması için üst band ~21sn.
+fn highlander_parsed_ms_sane(ms: u64) -> Option<u64> {
+    const MAX_BUFF_MS: u64 = 21_600;
+    const MIN_BUFF_MS: u64 = 1_300;
+    if ms > MAX_BUFF_MS || ms < MIN_BUFF_MS {
+        return None;
+    }
+    Some(ms)
 }
 
 async fn fetch_game(client: &Client) -> Option<Value> {
@@ -240,7 +260,7 @@ fn highlander_remaining_ms_from_json(json: &Value) -> Option<u64> {
     } else {
         t.round() as u64
     };
-    Some(ms.clamp(2_400, 22_000))
+    highlander_parsed_ms_sane(ms)
 }
 
 pub fn spawn_yi_meditate_timed(serial: AutoSerialPort) {
@@ -353,7 +373,10 @@ async fn run_yi_highlander_timed(serial: AutoSerialPort, generation: u64) {
         sleep(Duration::from_millis(70)).await;
     }
 
-    let duration_ms = chosen_ms.unwrap_or_else(|| highlander_fallback_ms(1));
+    let duration_ms = chosen_ms
+        .unwrap_or_else(|| highlander_fallback_ms(1))
+        .saturating_sub(highlander_theater_trim_ms())
+        .max(450);
 
     run_dramatic_show(serial, duration_ms, || yi_highlander_current(generation)).await;
 }
