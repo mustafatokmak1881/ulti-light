@@ -2,7 +2,8 @@
 //!
 //! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok).
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
-//!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu. R için ayrıca olay listesi + mana ipucu.
+//!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
+//!   Master Yi **E (Wuju)** için ek CD sıçrama + mana bandı (Live Client CD kenarını kaçırma). R için ayrıca olay listesi + mana ipucu.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
