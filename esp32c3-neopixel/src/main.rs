@@ -204,6 +204,9 @@ fn main() -> ! {
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
     clear_leds(&mut led);
     run_usb_startup_effect(&mut led, &delay);
+    run_usb_startup_effect(&mut led, &delay);
+    run_usb_startup_effect(&mut led, &delay);
+    
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
