@@ -111,11 +111,11 @@ where
     W::Color: From<RGB8>,
 {
     // Cyan kuyruk — bir tur
-    run_chase(led, delay, 0, 200, 255, 230, 38, 1);
+    run_chase(led, delay, 140, 10, 255, 230, 38, 1);
     // İki kısa beyaz nabız
-    run_flash(led, delay, 255, 255, 255, 200, 45, 70, 2);
+    run_flash(led, delay, 155, 155, 25, 20, 45, 70, 2);
     // Kısa yeşil “hazır” tutumu
-    run_solid(led, delay, 0, 220, 80, 200, 120);
+    run_solid(led, delay, 40, 220, 80, 30, 120);
     clear_leds(led);
 }
 
