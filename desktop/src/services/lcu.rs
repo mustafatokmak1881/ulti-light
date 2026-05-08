@@ -7,6 +7,7 @@
 //! | Alan | Örnek URI | Özet |
 //! |------|-----------|------|
 //! | Oyun akışı | `/lol-gameflow/v1/session` | Faz: Lobby, Matchmaking, ChampSelect, GameStart, InProgress, EndOfGame, … |
+//! | Oyun sonu | `/lol-end-of-game/v1/eog-stats-block` | `teams`: `isPlayerTeam` + `isWinningTeam` (galibiyet / yenilgi) |
 //! | Lobi | `/lol-lobby/v2/lobby`, `/lol-lobby/v2/party` | Kuyruk, parti, davet |
 //! | Şamp seçimi | `/lol-champ-select/v1/session`, `.../summoners`, `.../pin-bans` | Pick/ban, takımlar, rünler |
 //! | Çağırıcı | `/lol-summoner/v1/current-summoner` | Profil özeti |

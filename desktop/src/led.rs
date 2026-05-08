@@ -15,6 +15,8 @@ pub enum Milestone {
     ChampionLocked { champion_id: u64 },
     /// Maç / oyun içi fazdan istemci lobisine veya boş faza dönüş (bye / çıkış).
     ExitedMatchToClient { from_phase: String },
+    /// LCU `eog-stats-block`: oyuncu takımı galibiyet / yenilgi (aynı `gameId` iki kez duyurulmaz).
+    MatchOutcome { won: bool },
 }
 
 pub struct LedTracker {
@@ -24,6 +26,8 @@ pub struct LedTracker {
     last_local_champion_id: u64,
     /// Son bilinen `gameflow.phase` (çıkış tespiti için).
     last_gameflow_phase: String,
+    /// Son maç için EOG neon kilidi (`gameId` tekrarında `MatchOutcome` üretme).
+    last_eog_announced_game_id: Option<u64>,
 }
 
 impl LedTracker {
@@ -34,6 +38,7 @@ impl LedTracker {
             in_champ_select: false,
             last_local_champion_id: 0,
             last_gameflow_phase: String::new(),
+            last_eog_announced_game_id: None,
         }
     }
 
@@ -44,8 +49,32 @@ impl LedTracker {
                 Some(m) => vec![m],
                 None => Vec::new(),
             },
+            "/lol-end-of-game/v1/eog-stats-block" => self.on_eog_stats(&ev.data),
             _ => Vec::new(),
         }
+    }
+
+    fn on_eog_stats(&mut self, data: &Value) -> Vec<Milestone> {
+        let Some(payload) = eog_payload_root(data) else {
+            return Vec::new();
+        };
+        if payload.get("invalid").and_then(|v| v.as_bool()) == Some(true) {
+            return Vec::new();
+        }
+        let Some(game_id) = payload
+            .get("gameId")
+            .and_then(json_u64)
+        else {
+            return Vec::new();
+        };
+        if self.last_eog_announced_game_id == Some(game_id) {
+            return Vec::new();
+        }
+        let Some(win) = parse_player_team_won(payload) else {
+            return Vec::new();
+        };
+        self.last_eog_announced_game_id = Some(game_id);
+        vec![Milestone::MatchOutcome { won: win }]
     }
 
     fn on_gameflow(&mut self, data: &Value) -> Vec<Milestone> {
@@ -123,6 +152,32 @@ fn cell_id(v: &Value) -> Option<i64> {
 fn champion_id(v: &Value) -> Option<u64> {
     v.get("championId")
         .and_then(|c| c.as_u64().or_else(|| c.as_i64().map(|i| i as u64)))
+}
+
+/// Bazı yapılandırmalar sonuç bloğunu dizi olarak iletebilir; `teams` kök dizide ara.
+fn eog_payload_root(v: &Value) -> Option<&Value> {
+    if v.get("teams").is_some() {
+        return Some(v);
+    }
+    let arr = v.as_array()?;
+    arr.iter().find(|item| item.get("teams").is_some())
+}
+
+fn json_u64(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_i64().filter(|i| *i >= 0).map(|i| i as u64))
+}
+
+/// `teams` içinde oyuncunun takımında `isWinningTeam`.
+fn parse_player_team_won(eog: &Value) -> Option<bool> {
+    let teams = eog.get("teams")?.as_array()?;
+    for t in teams {
+        if t.get("isPlayerTeam").and_then(|v| v.as_bool()) != Some(true) {
+            continue;
+        }
+        return t.get("isWinningTeam").and_then(|v| v.as_bool());
+    }
+    None
 }
 
 /// Yerel oyuncunun hücresinde kilitli şampiyon id (0 = henüz yok).

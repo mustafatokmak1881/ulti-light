@@ -60,6 +60,13 @@ fn log_milestone(ms: &Milestone) {
         Milestone::ExitedMatchToClient { from_phase } => {
             println!("[NEOPIXEL] Maçtan çıkıldı (önceki faz: {from_phase})");
         }
+        Milestone::MatchOutcome { won } => {
+            if *won {
+                println!("[NEOPIXEL] Maç kazanıldı (EOG)");
+            } else {
+                println!("[NEOPIXEL] Maç kaybedildi (EOG)");
+            }
+        }
     }
 }
 
@@ -129,19 +136,20 @@ fn send_death_heartbeat_led(serial: &AutoSerialPort) {
     tokio::spawn(async move {
         if led_visual_current(death_gen) {
             // Çok net kırmızı: tam satürasyon + max `br`; süre göze çarpacak kadar uzun.
-            let _ = serial.send_line("NPX:SOLID:255,0,6,255,820");
+            let _ = serial.send_line("NPX:SOLID:255,0,0,255,820");
             // Nabız fazını ayırmak için kısa sönük ara.
             let _ = serial.send_line("NPX:SOLID:0,0,0,255,95");
         }
 
+        // Yalnızca kırmızı kanal — G/B sıfır (pembe/somon yok).
         let cycles = [
-            ((238_u8, 26_u8, 40_u8), 248_u8, 105_u16, 108_u16, 78_u16, 118_u16, 360_u16),
-            ((218_u8, 22_u8, 36_u8), 230_u8, 118_u16, 128_u16, 84_u16, 138_u16, 440_u16),
-            ((185_u8, 18_u8, 32_u8), 205_u8, 138_u16, 158_u16, 94_u16, 172_u16, 540_u16),
-            ((145_u8, 14_u8, 26_u8), 170_u8, 158_u16, 185_u16, 104_u16, 200_u16, 630_u16),
-            ((105_u8, 10_u8, 22_u8), 130_u8, 172_u16, 225_u16, 118_u16, 248_u16, 740_u16),
-            ((62_u8, 4_u8, 14_u8), 88_u8, 205_u16, 270_u16, 138_u16, 310_u16, 980_u16),
-            ((34_u8, 2_u8, 10_u8), 58_u8, 238_u16, 310_u16, 158_u16, 368_u16, 1180_u16),
+            ((248_u8, 0_u8, 0_u8), 248_u8, 105_u16, 108_u16, 78_u16, 118_u16, 360_u16),
+            ((228_u8, 0_u8, 0_u8), 230_u8, 118_u16, 128_u16, 84_u16, 138_u16, 440_u16),
+            ((195_u8, 0_u8, 0_u8), 205_u8, 138_u16, 158_u16, 94_u16, 172_u16, 540_u16),
+            ((155_u8, 0_u8, 0_u8), 170_u8, 158_u16, 185_u16, 104_u16, 200_u16, 630_u16),
+            ((118_u8, 0_u8, 0_u8), 130_u8, 172_u16, 225_u16, 118_u16, 248_u16, 740_u16),
+            ((72_u8, 0_u8, 0_u8), 88_u8, 205_u16, 270_u16, 138_u16, 310_u16, 980_u16),
+            ((38_u8, 0_u8, 0_u8), 58_u8, 238_u16, 310_u16, 158_u16, 368_u16, 1180_u16),
         ];
 
         for (rgb, br, lub_on, lub_off, dub_on, dub_off, rest_dark) in cycles {

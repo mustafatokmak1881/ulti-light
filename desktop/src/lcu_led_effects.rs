@@ -74,5 +74,22 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             let _ = serial.send_line("NPX:SOLID:30,120,150,120,180");
             let _ = serial.send_line("NPX:CLEAR");
         }
+        Milestone::MatchOutcome { won } => {
+            let _ = take_led_generation(serial);
+            if *won {
+                let _ = serial.send_line("NPX:SOLID:30,255,95,255,180");
+                let _ = serial.send_line("NPX:FLASH:255,245,80,245,38,34,4");
+                let _ = serial.send_line("NPX:CHASE:70,255,130,240,24,10");
+                let _ = serial.send_line("NPX:FLASH:240,255,255,230,48,40,3");
+                let _ = serial.send_line("NPX:SOLID:40,200,100,200,420");
+            } else {
+                let _ = serial.send_line("NPX:SOLID:90,40,120,245,220");
+                let _ = serial.send_line("NPX:FLASH:140,80,200,200,95,95,2");
+                let _ = serial.send_line("NPX:CHASE:60,55,110,175,38,6");
+                let _ = serial.send_line("NPX:FLASH:40,50,95,150,120,130,2");
+                let _ = serial.send_line("NPX:SOLID:15,25,55,95,650");
+            }
+            let _ = serial.send_line("NPX:CLEAR");
+        }
     }
 }
