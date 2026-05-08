@@ -120,16 +120,28 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     }
 }
 
-/// Ölüm: kırmızı kalp atışı; **3 tur** lub‑dub, her tur daha soluk/yavaş nabızlar; toplam süre daha uzun.
+/// Ölüm: önce **dolu kırmızı uyarı** (~0.82 sn), kısa karartma, ardından lub‑dub kalp atışı; **7 tur**
+/// boyunca parlaklık düşer, sessizlikler uzar → yavaşça söner (ESP sıralı komutların toplamı ~11–13 sn).
 fn send_death_heartbeat_led(serial: &AutoSerialPort) {
     let death_gen = take_led_generation(serial);
     let serial = serial.clone();
 
     tokio::spawn(async move {
+        if led_visual_current(death_gen) {
+            // Çok net kırmızı: tam satürasyon + max `br`; süre göze çarpacak kadar uzun.
+            let _ = serial.send_line("NPX:SOLID:255,0,6,255,820");
+            // Nabız fazını ayırmak için kısa sönük ara.
+            let _ = serial.send_line("NPX:SOLID:0,0,0,255,95");
+        }
+
         let cycles = [
-            ((230_u8, 22_u8, 38_u8), 238_u8, 95_u16, 92_u16, 68_u16, 100_u16, 280_u16),
-            ((175_u8, 14_u8, 30_u8), 188_u8, 110_u16, 118_u16, 76_u16, 134_u16, 340_u16),
-            ((105_u8, 8_u8, 18_u8), 120_u8, 128_u16, 150_u16, 82_u16, 168_u16, 380_u16),
+            ((238_u8, 26_u8, 40_u8), 248_u8, 105_u16, 108_u16, 78_u16, 118_u16, 360_u16),
+            ((218_u8, 22_u8, 36_u8), 230_u8, 118_u16, 128_u16, 84_u16, 138_u16, 440_u16),
+            ((185_u8, 18_u8, 32_u8), 205_u8, 138_u16, 158_u16, 94_u16, 172_u16, 540_u16),
+            ((145_u8, 14_u8, 26_u8), 170_u8, 158_u16, 185_u16, 104_u16, 200_u16, 630_u16),
+            ((105_u8, 10_u8, 22_u8), 130_u8, 172_u16, 225_u16, 118_u16, 248_u16, 740_u16),
+            ((62_u8, 4_u8, 14_u8), 88_u8, 205_u16, 270_u16, 138_u16, 310_u16, 980_u16),
+            ((34_u8, 2_u8, 10_u8), 58_u8, 238_u16, 310_u16, 158_u16, 368_u16, 1180_u16),
         ];
 
         for (rgb, br, lub_on, lub_off, dub_on, dub_off, rest_dark) in cycles {
