@@ -9,6 +9,8 @@
 
 use defmt::info;
 use esp_hal::clock::CpuClock;
+use esp_hal::delay::Delay;
+use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::time::{Duration, Instant};
 use panic_rtt_target as _;
@@ -29,12 +31,19 @@ fn main() -> ! {
     rtt_target::rtt_init_defmt!();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let _peripherals = esp_hal::init(config);
+    let peripherals = esp_hal::init(config);
+
+    let delay = Delay::new();
+    let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
 
     loop {
-        info!("Hello world!");
-        let delay_start = Instant::now();
-        while delay_start.elapsed() < Duration::from_millis(500) {}
+        led.set_low();
+        delay.delay_millis(1000);
+        info!("Led is ON [+]");
+
+        led.set_high();
+        delay.delay_millis(1000);
+        info!("Led is OFF[-]}")
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
