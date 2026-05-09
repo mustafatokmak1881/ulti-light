@@ -37,11 +37,11 @@ fn main() -> ! {
 
     loop {
         led.set_low();
-        delay.delay_millis(1000);
+        delay.delay_millis(100);
         info!("[+] Led is ON");
 
         led.set_high();
-        delay.delay_millis(1000);
+        delay.delay_millis(100);
         info!("[-] Led is OFF")
     }
 
