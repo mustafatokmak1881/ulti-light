@@ -12,7 +12,6 @@ use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
-use esp_hal::time::{Duration, Instant};
 use panic_rtt_target as _;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -43,7 +42,7 @@ fn main() -> ! {
 
         led.set_high();
         delay.delay_millis(1000);
-        info!("Led is OFF[-]}")
+        info!("Led is OFF [-]")
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
