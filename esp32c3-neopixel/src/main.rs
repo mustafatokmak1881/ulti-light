@@ -274,7 +274,25 @@ fn warm_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Make It Rain tarzı: rastgele LED’ler, dönen kuyruk yok; süre boyunca RX ile kesilebilir.
+#[inline]
+fn decay_px(c: RGB8) -> RGB8 {
+    RGB8::new(
+        (c.r as u16 * 58 / 100).min(255) as u8,
+        (c.g as u16 * 58 / 100).min(255) as u8,
+        (c.b as u16 * 58 / 100).min(255) as u8,
+    )
+}
+
+#[inline]
+fn add_px(a: RGB8, b: RGB8) -> RGB8 {
+    RGB8::new(
+        a.r.saturating_add(b.r).min(255),
+        a.g.saturating_add(b.g).min(255),
+        a.b.saturating_add(b.b).min(255),
+    )
+}
+
+/// Make It Rain: önceki kareyi sürükleyerek sönüm + “gökyüzü” ucundan düşen damlalar + ince sis; son %18’de parlaklık düşerü.
 fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -292,26 +310,62 @@ where
 {
     let t0 = Instant::now();
     let mut rng = XorShift(
-        (t0.elapsed().as_millis() as u32)
-            .wrapping_add(0x9E37_79B9)
-            .max(1),
+        t0.elapsed()
+            .as_millis()
+            .wrapping_add(0x9E37_79B9) as u32
+            | 1,
     );
     let span = tick_hi.saturating_sub(tick_lo).saturating_add(1).max(1);
+    let mut prev = [RGB8::new(0, 0, 0); LED_COUNT];
+    let total_ms = total_ms.max(1);
 
     while t0.elapsed() < Duration::from_millis(total_ms as u64) {
+        let elapsed_ms = t0.elapsed().as_millis() as u32;
+        let phase = elapsed_ms.saturating_mul(100) / total_ms;
+        let br_scale: u16 = if phase > 82 {
+            ((100u32.saturating_sub(phase as u32)) * 255 / 18).max(24) as u16
+        } else {
+            255
+        };
+        let eff_br = ((br as u16 * br_scale) / 255).max(6) as u8;
+
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
-        let drops = 1 + (rng.next_u32() % 3);
-        for _ in 0..drops {
-            let i = (rng.next_u32() as usize) % LED_COUNT;
-            let c = warm_bullet(&mut rng);
-            frame[i] = RGB8::new(
-                frame[i].r.saturating_add(c.r).min(255),
-                frame[i].g.saturating_add(c.g).min(255),
-                frame[i].b.saturating_add(c.b).min(255),
-            );
+        for i in 0..LED_COUNT {
+            frame[i] = decay_px(prev[i]);
         }
+
+        if rng.next_u32() % 5 == 0 {
+            for _ in 0..4 {
+                let j = (rng.next_u32() as usize) % LED_COUNT;
+                let mist = RGB8::new(38, 20, 8);
+                frame[j] = add_px(frame[j], mist);
+            }
+        }
+
+        let zone_top = (elapsed_ms / 120) % 2 == 0;
+        let spawn_pool: &[usize] = if zone_top {
+            &[0, 1, 2]
+        } else {
+            &[LED_COUNT - 3, LED_COUNT - 2, LED_COUNT - 1]
+        };
+
+        let drops = 2 + (rng.next_u32() % 4);
+        for _ in 0..drops {
+            let i = if rng.next_u32() % 100 < 68 {
+                spawn_pool[(rng.next_u32() as usize) % spawn_pool.len()]
+            } else {
+                (rng.next_u32() as usize) % LED_COUNT
+            };
+            let c = warm_bullet(&mut rng);
+            frame[i] = add_px(frame[i], c);
+            let tail = RGB8::new(c.r * 3 / 10, c.g * 3 / 10, c.b * 3 / 10);
+            let j = (i + 1) % LED_COUNT;
+            frame[j] = add_px(frame[j], tail);
+        }
+
+        prev = frame;
+        write_frame(led, &frame, eff_br);
         let tick = tick_lo + (rng.next_u32() as u16 % span);
-        write_frame(led, &frame, br);
         if interruptible_ms(delay, rx_drain, acc, tick as u32) {
             return true;
         }

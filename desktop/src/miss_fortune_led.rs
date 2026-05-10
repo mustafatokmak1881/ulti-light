@@ -1,23 +1,46 @@
-//! Miss Fortune — dönen `CHASE` yok; **yağmur** (`NPX:RAIN`), nabız `FLASH`, kısa **VOUT**.
-//! Süreler kabaca oyun içi hissi (E ~3 sn, R ~3 sn); ESP tarafında RX ile animasyon kesilir.
+//! Miss Fortune Q/W/E/R — süreler kabaca **oyun verisi** (Mobafire / LoL Wiki):  
+//! **Q** Double Up çok kısa; **W** Strut aktif ~4 sn; **E** Make It Rain alanı ~2 sn; **R** Bullet Time kanalı ~3 sn.  
+//! `CHASE` yok; `NPX:RAIN` + `FLASH` + kısa `VOUT`. Yeni yetenek: `take_led_generation` + her `npx` sonrası `yield_now` ile eski görev anında bırakır.
+
+use tokio::task::yield_now;
 
 use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
 use crate::services::live_game::AbilitySlot;
 
+/// Double Up: isabet + zıplama ipucu — toplam ~0,55 sn (Mobafire “ani” his).
+fn mf_q_total_ms() -> u32 {
+    std::env::var("ULTI_LIGHT_MF_Q_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&n| (200..=1_800).contains(&n))
+        .unwrap_or(550)
+}
+
+/// Strut (W) aktif saldırı hızı süresi — wiki ~**4 sn**.
+fn mf_w_rain_ms() -> u32 {
+    std::env::var("ULTI_LIGHT_MF_W_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&n| (1_500..=6_000).contains(&n))
+        .unwrap_or(4_000)
+}
+
+/// Make It Rain (E) alan süresi — wiki / Mobafire ~**2 sn**.
 fn mf_e_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (1_200..=5_000).contains(&n))
-        .unwrap_or(3_000)
+        .filter(|&n| (800..=4_000).contains(&n))
+        .unwrap_or(2_000)
 }
 
+/// Bullet Time (R) kanal süresi — wiki ~**3 sn** (14–18 dalga ~0,066–2,9 sn aralığı; kanal üst sınırı 3 sn).
 fn mf_ult_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_ULT_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (1_500..=6_000).contains(&n))
+        .filter(|&n| (2_000..=5_500).contains(&n))
         .unwrap_or(3_000)
 }
 
@@ -26,8 +49,10 @@ async fn npx(serial: &AutoSerialPort, led_gen: u64, line: &str) -> bool {
     if !led_visual_current(led_gen) {
         return false;
     }
-    let _ = serial.send_line(line);
-    true
+    let ok = serial.send_line(line);
+    // Aynı poll içinde ardışık satırlar gönderilmesin; yeni yetenek CLEAR’ı araya sokabilsin.
+    yield_now().await;
+    ok
 }
 
 pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
@@ -48,65 +73,91 @@ pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
     }
 }
 
-/// Double Up: patlayan altın–beyaz, kısa koni “sıçrama”, ardından çok kısa yağmur (dönüş yok).
+/// Q: çift patlama + çok kısa koni + kısa yağmur; toplam süre `mf_q_total_ms`.
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
+    let budget = mf_q_total_ms();
+    let rain = (budget.saturating_sub(220)).clamp(80, 600);
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,255,240,255,22,18,2",
+        "NPX:FLASH:255,255,240,255,18,14,2",
     )
     .await
     {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,95,20,255,38,28,2").await;
-    let _ = npx(&serial, led_gen, "NPX:VOUT:255,200,70,255,11,1").await;
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,210,100,248,16,14,2").await;
-    let _ = npx(&serial, led_gen, "NPX:RAIN:420,255,14,42").await;
+    let _ = npx(&serial, led_gen, "NPX:FLASH:255,90,18,255,32,24,2").await;
+    let _ = npx(&serial, led_gen, "NPX:VOUT:255,200,70,255,8,1").await;
+    let _ = npx(
+        &serial,
+        led_gen,
+        &format!("NPX:RAIN:{rain},255,10,36"),
+    )
+    .await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:40,18,8,90,70").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// W: kırmızı–altın nabız + kısa ateş yağmuru (CHASE yok).
+/// W: nabız + **~4 sn** yağmur (Strut aktif süresi wiki).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
-    if !npx(&serial, led_gen, "NPX:FLASH:255,55,30,255,26,22,2").await {
+    let total = mf_w_rain_ms();
+    const OPEN_MS: u32 = 90;
+    const TAIL_MS: u32 = 200;
+    let rain_ms = total.saturating_sub(OPEN_MS).saturating_sub(TAIL_MS).max(500);
+    if !npx(&serial, led_gen, "NPX:FLASH:255,50,25,255,22,18,2").await {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,210,90,255,22,18,2").await;
-    let _ = npx(&serial, led_gen, "NPX:RAIN:780,252,16,55").await;
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,250,220,245,14,12,2").await;
+    let _ = npx(&serial, led_gen, "NPX:FLASH:255,215,95,255,18,16,2").await;
+    let _ = npx(
+        &serial,
+        led_gen,
+        &format!("NPX:RAIN:{rain_ms},252,12,56"),
+    )
+    .await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:55,28,12,110,160").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Make It Rain: tek uzun `RAIN` (~3 sn varsayılan) — gökyüzünden seyrek düşen mermi/alev damlaları.
+/// E: toplam **~2 sn** — yağmur + kısa sönüm (Mobafire alan süresi).
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
-    let ms = mf_e_rain_ms();
-    let cmd = format!("NPX:RAIN:{ms},255,20,72");
+    let total = mf_e_rain_ms();
+    const TAIL_MS: u32 = 280;
+    let rain_ms = total.saturating_sub(TAIL_MS).max(400);
+    let cmd = format!("NPX:RAIN:{rain_ms},255,10,56");
     if !npx(&serial, led_gen, &cmd).await {
         return;
     }
     let _ = npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,245,210,248,18,16,2",
+        "NPX:SOLID:180,90,35,200,140",
     )
     .await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:35,15,6,70,120").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Bullet Time: kısa V açılışı + ~3 sn yoğun yağmur + kapanış (toplam ~oyun ult süresi).
+/// R: toplam **~3 sn** kanal (wiki) — kısa V + yağmur + sönüm aynı bütçede.
 async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
-    if !npx(&serial, led_gen, "NPX:VOUT:255,205,55,255,10,2").await {
+    let total = mf_ult_rain_ms();
+    const VOUT_BUDGET_MS: u32 = 55;
+    const TAIL_MS: u32 = 300;
+    let rain_ms = total
+        .saturating_sub(VOUT_BUDGET_MS)
+        .saturating_sub(TAIL_MS)
+        .max(400);
+    if !npx(&serial, led_gen, "NPX:VOUT:255,205,55,255,8,1").await {
         return;
     }
-    let ms = mf_ult_rain_ms();
-    let rain = format!("NPX:RAIN:{ms},255,18,68");
+    let rain = format!("NPX:RAIN:{rain_ms},255,9,60");
     let _ = npx(&serial, led_gen, &rain).await;
     let _ = npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,255,255,255,42,28,2",
+        "NPX:FLASH:255,248,220,235,24,20,2",
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:90,40,12,160,220").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:70,30,12,120,160").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:18,8,4,50,120").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
