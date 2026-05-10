@@ -67,6 +67,16 @@ where
     false
 }
 
+/// RX okumadan bekle — MFULT gibi **tam süre** kanalı (host ara komut gönderse bile kesilmez).
+fn blocking_ms(delay: &Delay, total_ms: u32) {
+    let mut left = total_ms;
+    while left > 0 {
+        let slice = left.min(10);
+        delay.delay_millis(slice);
+        left -= slice;
+    }
+}
+
 fn run_solid<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -208,6 +218,7 @@ fn run_vout_cone<W, F>(
     brightness_level: u8,
     step_ms: u16,
     rounds: u8,
+    allow_preempt: bool,
 ) -> bool
 where
     W: SmartLedsWrite,
@@ -242,8 +253,12 @@ where
                 frame[j] = c;
             }
             write_frame(led, &frame, brightness_level);
-            if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
-                return true;
+            if allow_preempt {
+                if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
+                    return true;
+                }
+            } else {
+                blocking_ms(delay, step_ms as u32);
             }
         }
     }
@@ -303,6 +318,7 @@ fn run_rain<W, F>(
     br: u8,
     tick_lo: u16,
     tick_hi: u16,
+    allow_preempt: bool,
 ) -> bool
 where
     W: SmartLedsWrite,
@@ -365,8 +381,12 @@ where
         let tick_raw = tick_lo + (rng.next_u32() as u16 % span);
         let remaining = total_ms - spent;
         let tick_this = (tick_raw as u32).max(1).min(remaining);
-        if interruptible_ms(delay, rx_drain, acc, tick_this) {
-            return true;
+        if allow_preempt {
+            if interruptible_ms(delay, rx_drain, acc, tick_this) {
+                return true;
+            }
+        } else {
+            blocking_ms(delay, tick_this);
         }
         spent += tick_this;
     }
@@ -387,7 +407,8 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.clear_pending_build();
-    if run_vout_cone(
+    // RX ile kesme yok: host’un gönderdiği SOLID/CLEAR/Q satırları yağmuru kısaltamaz.
+    let _ = run_vout_cone(
         led,
         delay,
         rx_drain,
@@ -398,9 +419,8 @@ where
         255,
         8,
         1,
-    ) {
-        return true;
-    }
+        false,
+    );
     run_rain(
         led,
         delay,
@@ -410,6 +430,7 @@ where
         255,
         9,
         60,
+        false,
     )
 }
 
@@ -532,7 +553,17 @@ where
             (r, g, b, br, step_ms, rounds)
         {
             let _ = run_vout_cone(
-                led, delay, rx_drain, acc, r, g, b, br, step_ms, rounds,
+                led,
+                delay,
+                rx_drain,
+                acc,
+                r,
+                g,
+                b,
+                br,
+                step_ms,
+                rounds,
+                true,
             );
         }
         return;
@@ -558,6 +589,7 @@ where
                 br,
                 lo,
                 hi,
+                true,
             );
         }
         return;
@@ -569,7 +601,7 @@ where
             .next()
             .and_then(parse_u32)
             .unwrap_or(3_000)
-            .clamp(500, 12_000);
+            .clamp(3_000, 12_000);
         let _ = run_mfult_channel(led, delay, rx_drain, acc, ms);
         return;
     }
