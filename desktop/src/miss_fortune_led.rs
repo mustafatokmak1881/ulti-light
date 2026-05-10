@@ -137,15 +137,9 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// R: toplam **~3 sn** kanal (wiki) — kısa V + yağmur + sönüm aynı bütçede.
+/// R: Bullet Time — **yağmur tam `ULTI_LIGHT_MF_ULT_MS` (varsayılan 3000 ms)**; VOUT + sönüm ekstra (wiki ~3 sn kanal).
 async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
-    let total = mf_ult_rain_ms();
-    const VOUT_BUDGET_MS: u32 = 55;
-    const TAIL_MS: u32 = 300;
-    let rain_ms = total
-        .saturating_sub(VOUT_BUDGET_MS)
-        .saturating_sub(TAIL_MS)
-        .max(400);
+    let rain_ms = mf_ult_rain_ms();
     if !npx(&serial, led_gen, "NPX:VOUT:255,205,55,255,8,1").await {
         return;
     }

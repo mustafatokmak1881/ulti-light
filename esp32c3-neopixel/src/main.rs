@@ -292,7 +292,8 @@ fn add_px(a: RGB8, b: RGB8) -> RGB8 {
     )
 }
 
-/// Make It Rain: önceki kareyi sürükleyerek sönüm + “gökyüzü” ucundan düşen damlalar + ince sis; son %18’de parlaklık düşerü.
+/// Make It Rain: önceki kareyi sürükleyerek sönüm + “gökyüzü” ucundan düşen damlalar + ince sis.
+/// Süre **`delay` biriktirerek** ölçülür (`Instant` sapması yok); son %8’de hafif parlaklık düşüşü.
 fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -308,26 +309,20 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    let t0 = Instant::now();
-    let mut rng = XorShift(
-        t0.elapsed()
-            .as_millis()
-            .wrapping_add(0x9E37_79B9) as u32
-            | 1,
-    );
+    let mut rng = XorShift(0xC0FFEEu32 | 1);
     let span = tick_hi.saturating_sub(tick_lo).saturating_add(1).max(1);
     let mut prev = [RGB8::new(0, 0, 0); LED_COUNT];
     let total_ms = total_ms.max(1);
+    let mut spent: u32 = 0;
 
-    while t0.elapsed() < Duration::from_millis(total_ms as u64) {
-        let elapsed_ms = t0.elapsed().as_millis() as u32;
-        let phase = elapsed_ms.saturating_mul(100) / total_ms;
-        let br_scale: u16 = if phase > 82 {
-            ((100u32.saturating_sub(phase as u32)) * 255 / 18).max(24) as u16
+    while spent < total_ms {
+        let phase = spent.saturating_mul(100) / total_ms;
+        let br_scale: u16 = if phase > 92 {
+            ((100u32.saturating_sub(phase as u32)) * 255 / 8).max(55) as u16
         } else {
             255
         };
-        let eff_br = ((br as u16 * br_scale) / 255).max(6) as u8;
+        let eff_br = ((br as u16 * br_scale) / 255).max(10) as u8;
 
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         for i in 0..LED_COUNT {
@@ -342,7 +337,7 @@ where
             }
         }
 
-        let zone_top = (elapsed_ms / 120) % 2 == 0;
+        let zone_top = (spent / 120) % 2 == 0;
         let spawn_pool: &[usize] = if zone_top {
             &[0, 1, 2]
         } else {
@@ -365,10 +360,14 @@ where
 
         prev = frame;
         write_frame(led, &frame, eff_br);
-        let tick = tick_lo + (rng.next_u32() as u16 % span);
-        if interruptible_ms(delay, rx_drain, acc, tick as u32) {
+
+        let tick_raw = tick_lo + (rng.next_u32() as u16 % span);
+        let remaining = total_ms - spent;
+        let tick_this = (tick_raw as u32).max(1).min(remaining);
+        if interruptible_ms(delay, rx_drain, acc, tick_this) {
             return true;
         }
+        spent += tick_this;
     }
     false
 }
