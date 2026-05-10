@@ -104,6 +104,65 @@ fn run_chase<W>(
     }
 }
 
+#[inline]
+fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
+    if den == 0 {
+        return RGB8::new(0, 0, 0);
+    }
+    RGB8::new(
+        ((r as u16 * num) / den).min(255) as u8,
+        ((g as u16 * num) / den).min(255) as u8,
+        ((b as u16 * num) / den).min(255) as u8,
+    )
+}
+
+/// Miss Fortune R “Bullet Time” koni: strip ortasından uçlara doğru açılan **V** (çift namlu simetrisi).
+fn run_vout_cone<W>(
+    led: &mut W,
+    delay: &Delay,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    step_ms: u16,
+    rounds: u8,
+) where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    if LED_COUNT < 4 {
+        return;
+    }
+    let mid_l = LED_COUNT / 2 - 1;
+    let mid_r = LED_COUNT / 2;
+    let max_w = mid_l.min(LED_COUNT - 1 - mid_r) as u8;
+    let rounds = rounds.max(1).min(16);
+    let step_ms = step_ms.max(8).min(120);
+
+    for _ in 0..rounds {
+        for w in 0..=max_w {
+            let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
+            let tip_l = mid_l - w as usize;
+            let tip_r = mid_r + w as usize;
+            let span_l = (mid_l - tip_l).max(1) as u16;
+            let span_r = (tip_r - mid_r).max(1) as u16;
+
+            for i in tip_l..=mid_l {
+                let num = (i - tip_l + 1) as u16;
+                let c = scale_rgb(r, g, b, num, span_l);
+                frame[i] = c;
+            }
+            for j in mid_r..=tip_r {
+                let num = (tip_r - j + 1) as u16;
+                let c = scale_rgb(r, g, b, num, span_r);
+                frame[j] = c;
+            }
+            write_frame(led, &frame, brightness_level);
+            delay.delay_millis(step_ms as u32);
+        }
+    }
+}
+
 /// USB/besleme ile her açılışta bir kez test amaçlı kısa bir gösteri; sonra strip söner.
 fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
 where
@@ -188,6 +247,23 @@ where
             return true;
         }
     }
+    if let Some(args) = rest.strip_prefix("VOUT:") {
+        let mut it = args.split(',');
+        let (r, g, b, br, step_ms, rounds) = (
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+        );
+        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(rounds)) =
+            (r, g, b, br, step_ms, rounds)
+        {
+            run_vout_cone(led, delay, r, g, b, br, step_ms, rounds);
+            return true;
+        }
+    }
     false
 }
 
@@ -204,9 +280,6 @@ fn main() -> ! {
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
     clear_leds(&mut led);
     run_usb_startup_effect(&mut led, &delay);
-    run_usb_startup_effect(&mut led, &delay);
-    run_usb_startup_effect(&mut led, &delay);
-    
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");

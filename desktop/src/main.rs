@@ -3,18 +3,15 @@
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
+mod miss_fortune_led;
 mod serial_link;
 mod services;
-mod ult_theater;
-mod yi_timed_fx;
 
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use led_preempt::{led_visual_current, take_led_generation};
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
-use ult_theater::spawn_ult_theater;
-use yi_timed_fx::{spawn_yi_highlander_timed, spawn_yi_meditate_timed};
 use std::error::Error;
 
 #[tokio::main]
@@ -74,27 +71,17 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     match ge {
         GameplayEvent::AbilityCast {
             slot,
-            master_yi_timed,
+            miss_fortune_ability_leds,
+            ..
         } => {
-            match (slot, master_yi_timed) {
-                (AbilitySlot::R, true) => {
-                    spawn_yi_highlander_timed(serial.clone());
-                }
-                (AbilitySlot::W, true) => {
-                    spawn_yi_meditate_timed(serial.clone());
-                }
-                (AbilitySlot::R, false) => {
-                    spawn_ult_theater(serial.clone());
-                }
-                _ => {
-                    send_ability_effect(serial, slot);
-                }
-            }
             let c = slot.as_char();
             if slot == AbilitySlot::R {
                 println!("[GAME] Ulti (R) kullanıldı");
             } else {
                 println!("[GAME] Yetenek {c} kullanıldı");
+            }
+            if miss_fortune_ability_leds {
+                miss_fortune_led::spawn_miss_fortune_ability(serial.clone(), slot);
             }
         }
         GameplayEvent::BasicAttack => {
@@ -181,22 +168,3 @@ fn send_death_heartbeat_led(serial: &AutoSerialPort) {
     });
 }
 
-fn send_ability_effect(serial: &AutoSerialPort, slot: AbilitySlot) {
-    let _ = take_led_generation(serial);
-    // R → `spawn_ult_theater` (bu fonksiyonçağrılmaz).
-    match slot {
-        AbilitySlot::Q => {
-            let _ = serial.send_line("NPX:CHASE:80,200,255,230,20,2");
-            let _ = serial.send_line("NPX:CLEAR");
-        }
-        AbilitySlot::W => {
-            let _ = serial.send_line("NPX:FLASH:60,180,255,200,120,90,4");
-            let _ = serial.send_line("NPX:CLEAR");
-        }
-        AbilitySlot::E => {
-            let _ = serial.send_line("NPX:CHASE:255,210,120,230,10,2");
-            let _ = serial.send_line("NPX:CLEAR");
-        }
-        AbilitySlot::R => {}
-    }
-}

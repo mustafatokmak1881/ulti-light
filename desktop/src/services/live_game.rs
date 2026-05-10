@@ -94,8 +94,11 @@ impl AbilitySlot {
 pub enum GameplayEvent {
     AbilityCast {
         slot: AbilitySlot,
-        /// İzlenebilir süre efektleri (şimdilik Master Yi W meditasyon / R Highland).
+        /// İzlenebilir süre efektleri (Master Yi W/R); masaüstü şu an yalnızca Miss Fortune LED’lerini oynatır.
+        #[allow(dead_code)]
         master_yi_timed: bool,
+        /// Maç içi Q/W/E/R NeoPixel yetenek şovu: yalnızca Miss Fortune için `true`.
+        miss_fortune_ability_leds: bool,
     },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
     BasicAttack,
@@ -501,6 +504,7 @@ impl GameMachine {
                     out.push(GameplayEvent::AbilityCast {
                         slot: AbilitySlot::from_index(i).unwrap(),
                         master_yi_timed,
+                        miss_fortune_ability_leds: active_player_is_miss_fortune(json),
                     });
                     if yi_mana_pick == Some(i) {
                         self.yi_mana_acc = 0.0;
@@ -551,6 +555,7 @@ impl GameMachine {
         out.push(GameplayEvent::AbilityCast {
             slot: AbilitySlot::E,
             master_yi_timed: false,
+            miss_fortune_ability_leds: active_player_is_miss_fortune(json),
         });
     }
 
@@ -995,6 +1000,53 @@ fn active_player_champion_name<'a>(json: &'a Value) -> Option<&'a str> {
         }
     }
     None
+}
+
+/// Live Client `championName` boş olabildiği için yetenek `id` ile de doğrulanır.
+fn active_player_is_miss_fortune(json: &Value) -> bool {
+    if let Some(n) = active_player_champion_name(json) {
+        if is_miss_fortune_champion_name(n) {
+            return true;
+        }
+    }
+    abilities_suggest_miss_fortune(json)
+}
+
+fn is_miss_fortune_champion_name(name: &str) -> bool {
+    let t = name.trim().to_ascii_lowercase();
+    t == "miss fortune"
+        || t == "missfortune"
+        || t.contains("miss fortune")
+        || t.contains("missfortune")
+        // Bazı yerelleştirmeler / kısaltmalar
+        || (t.contains("miss") && t.contains("fortune"))
+}
+
+const MF_ABILITY_IDS: [&str; 6] = [
+    "MissFortuneRicochetShot",
+    "MissFortuneDoubleUp",
+    "MissFortuneViciousStrikes",
+    "MissFortuneImpureShots",
+    "MissFortuneScatterShot",
+    "MissFortuneBulletTime",
+];
+
+fn abilities_suggest_miss_fortune(json: &Value) -> bool {
+    for key in ABILITY_KEYS {
+        let Some(id) = ability_block(json, key)
+            .and_then(|b| b.get("id"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        if MF_ABILITY_IDS
+            .iter()
+            .any(|m| id.eq_ignore_ascii_case(m))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn ability_block<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
