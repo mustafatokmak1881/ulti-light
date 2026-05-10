@@ -2,7 +2,7 @@
 //! **R (Bullet Time):** `NPX:MFULT:ms` — VOUT + yağmur ESP’de tek komutta (VOUT ile RAIN arasında `yield` yok; RAIN satırı kaybolmaz).  
 //! **R sonrası kuyruk:** ESP seri gelen `SOLID`/`CLEAR` ile yağmuru keser (`interruptible_ms`) → kanal süresi kadar **`sleep`**, sonra kuyruk.  
 //! **D** ince/hızlı (Flash hissi), **F** yeşil‑mint nabız (Heal / can dolması).  
-//! Diğer slotlar: `RAIN` / `FLASH` / `VOUT`; `take_led_generation` + `yield_now` ile önleme.
+//! **W/E** uzun yağmur: `NPX:RAINNP:` (ESP’de RX ile kesilmez). Diğer: `RAIN` / `FLASH` / `VOUT`; `take_led_generation` + `yield_now`.
 
 use std::time::Duration;
 
@@ -167,7 +167,7 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(
         &serial,
         led_gen,
-        &format!("NPX:RAIN:{rain_ms},252,12,56"),
+        &format!("NPX:RAINNP:{rain_ms},252,12,56"),
     )
     .await;
     let _ = npx(&serial, led_gen, "NPX:SOLID:55,28,12,110,160").await;
@@ -177,7 +177,7 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
 /// E: **tam `mf_e_rain_ms()`** yağmur + kısa turuncu sönüm (süre kırpılmaz).
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let rain_ms = mf_e_rain_ms().clamp(600, 12_000);
-    let cmd = format!("NPX:RAIN:{rain_ms},255,12,52");
+    let cmd = format!("NPX:RAINNP:{rain_ms},255,12,52");
     if !npx(&serial, led_gen, &cmd).await {
         return;
     }

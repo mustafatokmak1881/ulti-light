@@ -98,16 +98,15 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
         GameplayEvent::ChampionStrike => {
-            // Gümüşi-beyaz kısa “kılıç” vuruşu (şampiyona hasar sayaçları).
-            let _ = take_led_generation(serial);
+            // Gümüşi-beyaz kısa “kılıç” — **nesil alınmaz**: sık tetiklenir; MF uzun yağmur / ult
+            // görevinin `led_visual_current` ile kesilmesine ve ESP’de `RAIN` önlemesine yol açmaz.
             let _ = serial.send_line("NPX:FLASH:230,240,255,250,22,18,2");
             let _ = serial.send_line("NPX:CHASE:200,210,230,220,8,1");
             let _ = serial.send_line("NPX:CLEAR");
             println!("[GAME] Şampiyona isabet");
         }
         GameplayEvent::RecallStarted => {
-            // Eve dönüş: mavi-beyaz nabız + parlak çizgi hissi.
-            let _ = take_led_generation(serial);
+            // Eve dönüş — nesil yok (Miss Fortune E/W gibi uzun efektlerle üst üste binmesin diye kuyrukta bekler).
             let _ = serial.send_line("NPX:CHASE:130,215,255,235,26,5");
             let _ = serial.send_line("NPX:FLASH:220,248,255,210,42,42,3");
             let _ = serial.send_line("NPX:CLEAR");

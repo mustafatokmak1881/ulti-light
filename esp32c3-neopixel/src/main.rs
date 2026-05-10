@@ -593,6 +593,34 @@ where
         }
         return;
     }
+    // Uzun MF yağmuru: RX satırı yağmuru erken kesmesin (`allow_preempt = false`).
+    if let Some(args) = rest.strip_prefix("RAINNP:") {
+        let mut it = args.split(',');
+        let (total, br, lo, hi) = (
+            parse_u32(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+        );
+        if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
+            let total = total.clamp(80, 12_000);
+            let lo = lo.clamp(12, 200);
+            let hi = hi.max(lo).min(220);
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                total,
+                br,
+                lo,
+                hi,
+                false,
+                false,
+            );
+        }
+        return;
+    }
     if let Some(args) = rest.strip_prefix("RAIN:") {
         let mut it = args.split(',');
         let (total, br, lo, hi) = (
