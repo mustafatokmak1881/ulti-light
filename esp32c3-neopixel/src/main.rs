@@ -14,7 +14,7 @@ use esp_hal::{
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
-use host_protocol::{trim_ascii_ws, LINE_CAP};
+use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 const LED_COUNT: usize = 12;
@@ -42,19 +42,57 @@ where
     let _ = led.write(off.iter().cloned());
 }
 
-fn run_solid<W>(led: &mut W, delay: &Delay, r: u8, g: u8, b: u8, brightness_level: u8, hold_ms: u16)
+/// Animasyon sırasında gelen yeni satır → `true` (hemen çık, `acc` içinde bekleyen satır var).
+fn interruptible_ms<F>(
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let mut left = total_ms;
+    while left > 0 {
+        let slice = left.min(10);
+        delay.delay_millis(slice);
+        left -= slice;
+        let mut ch = [0u8; 64];
+        let n = rx_drain(&mut ch);
+        acc.push_bytes(&ch[..n]);
+        if acc.has_pending {
+            return true;
+        }
+    }
+    false
+}
+
+fn run_solid<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    hold_ms: u16,
+) -> bool
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     let frame = [RGB8::new(r, g, b); LED_COUNT];
     write_frame(led, &frame, brightness_level);
-    delay.delay_millis(hold_ms as u32);
+    interruptible_ms(delay, rx_drain, acc, hold_ms as u32)
 }
 
-fn run_flash<W>(
+fn run_flash<W, F>(
     led: &mut W,
     delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
     r: u8,
     g: u8,
     b: u8,
@@ -62,21 +100,29 @@ fn run_flash<W>(
     on_ms: u16,
     off_ms: u16,
     count: u8,
-) where
+) -> bool
+where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     let on = [RGB8::new(r, g, b); LED_COUNT];
     let off = [RGB8::new(0, 0, 0); LED_COUNT];
     for _ in 0..count {
         write_frame(led, &on, brightness_level);
-        delay.delay_millis(on_ms as u32);
+        if interruptible_ms(delay, rx_drain, acc, on_ms as u32) {
+            return true;
+        }
         write_frame(led, &off, 255);
-        delay.delay_millis(off_ms as u32);
+        if interruptible_ms(delay, rx_drain, acc, off_ms as u32) {
+            return true;
+        }
     }
+    false
 }
 
-fn run_chase<W>(
+/// USB açılış testi (RX yok): bloklayıcı.
+fn run_chase_boot<W>(
     led: &mut W,
     delay: &Delay,
     r: u8,
@@ -104,6 +150,41 @@ fn run_chase<W>(
     }
 }
 
+fn run_chase<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    step_ms: u16,
+    loops: u8,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let off = RGB8::new(0, 0, 0);
+    let head = RGB8::new(r, g, b);
+    let mut frame = [off; LED_COUNT];
+    for _ in 0..loops {
+        for i in 0..LED_COUNT {
+            frame.fill(off);
+            frame[i] = head;
+            frame[(i + LED_COUNT - 1) % LED_COUNT] = RGB8::new(r / 2, g / 2, b / 2);
+            frame[(i + LED_COUNT - 2) % LED_COUNT] = RGB8::new(r / 4, g / 4, b / 4);
+            write_frame(led, &frame, brightness_level);
+            if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[inline]
 fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
     if den == 0 {
@@ -116,22 +197,25 @@ fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
     )
 }
 
-/// Miss Fortune R “Bullet Time” koni: strip ortasından uçlara doğru açılan **V** (çift namlu simetrisi).
-fn run_vout_cone<W>(
+fn run_vout_cone<W, F>(
     led: &mut W,
     delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
     r: u8,
     g: u8,
     b: u8,
     brightness_level: u8,
     step_ms: u16,
     rounds: u8,
-) where
+) -> bool
+where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     if LED_COUNT < 4 {
-        return;
+        return false;
     }
     let mid_l = LED_COUNT / 2 - 1;
     let mid_r = LED_COUNT / 2;
@@ -158,24 +242,109 @@ fn run_vout_cone<W>(
                 frame[j] = c;
             }
             write_frame(led, &frame, brightness_level);
-            delay.delay_millis(step_ms as u32);
+            if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
+                return true;
+            }
         }
+    }
+    false
+}
+
+struct XorShift(u32);
+
+impl XorShift {
+    fn next_u32(&mut self) -> u32 {
+        let x = self.0;
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        x.wrapping_add(self.0)
     }
 }
 
-/// USB/besleme ile her açılışta bir kez test amaçlı kısa bir gösteri; sonra strip söner.
+#[inline]
+fn warm_bullet(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 50 {
+        RGB8::new(255, 230, 100)
+    } else if t < 82 {
+        RGB8::new(255, 150, 45)
+    } else {
+        RGB8::new(255, 70, 25)
+    }
+}
+
+/// Make It Rain tarzı: rastgele LED’ler, dönen kuyruk yok; süre boyunca RX ile kesilebilir.
+fn run_rain<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+    br: u8,
+    tick_lo: u16,
+    tick_hi: u16,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let t0 = Instant::now();
+    let mut rng = XorShift(
+        (t0.elapsed().as_millis() as u32)
+            .wrapping_add(0x9E37_79B9)
+            .max(1),
+    );
+    let span = tick_hi.saturating_sub(tick_lo).saturating_add(1).max(1);
+
+    while t0.elapsed() < Duration::from_millis(total_ms as u64) {
+        let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
+        let drops = 1 + (rng.next_u32() % 3);
+        for _ in 0..drops {
+            let i = (rng.next_u32() as usize) % LED_COUNT;
+            let c = warm_bullet(&mut rng);
+            frame[i] = RGB8::new(
+                frame[i].r.saturating_add(c.r).min(255),
+                frame[i].g.saturating_add(c.g).min(255),
+                frame[i].b.saturating_add(c.b).min(255),
+            );
+        }
+        let tick = tick_lo + (rng.next_u32() as u16 % span);
+        write_frame(led, &frame, br);
+        if interruptible_ms(delay, rx_drain, acc, tick as u32) {
+            return true;
+        }
+    }
+    false
+}
+
 fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    // Cyan kuyruk — bir tur
-    run_chase(led, delay, 140, 10, 255, 230, 38, 1);
-    // İki kısa beyaz nabız
-    run_flash(led, delay, 155, 155, 25, 20, 45, 70, 2);
-    // Kısa yeşil “hazır” tutumu
-    run_solid(led, delay, 40, 220, 80, 30, 120);
+    run_chase_boot(led, delay, 140, 10, 255, 230, 38, 1);
+    let off = [RGB8::new(0, 0, 0); LED_COUNT];
+    let on = [RGB8::new(155, 155, 25); LED_COUNT];
+    for _ in 0..2 {
+        let _ = led.write(brightness(on.iter().cloned(), usb_safe(20)));
+        delay.delay_millis(45);
+        let _ = led.write(off.iter().cloned());
+        delay.delay_millis(70);
+    }
+    run_solid_boot(led, delay, 40, 220, 80, 30, 120);
     clear_leds(led);
+}
+
+fn run_solid_boot<W>(led: &mut W, delay: &Delay, r: u8, g: u8, b: u8, br: u8, hold_ms: u16)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    let frame = [RGB8::new(r, g, b); LED_COUNT];
+    write_frame(led, &frame, br);
+    delay.delay_millis(hold_ms as u32);
 }
 
 fn parse_u8(s: &str) -> Option<u8> {
@@ -186,17 +355,23 @@ fn parse_u16(s: &str) -> Option<u16> {
     s.parse::<u16>().ok()
 }
 
-fn handle_npx_command<W>(line: &str, led: &mut W, delay: &Delay) -> bool
+fn parse_u32(s: &str) -> Option<u32> {
+    s.parse::<u32>().ok()
+}
+
+fn handle_npx_line<W, F, Tx>(line: &str, led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, tx: &mut Tx)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+    Tx: embedded_io::Write,
 {
     let Some(rest) = line.strip_prefix("NPX:") else {
-        return false;
+        return;
     };
     if rest.eq_ignore_ascii_case("CLEAR") {
         clear_leds(led);
-        return true;
+        return;
     }
     if let Some(args) = rest.strip_prefix("SOLID:") {
         let mut it = args.split(',');
@@ -208,9 +383,9 @@ where
             parse_u16(it.next().unwrap_or("")),
         );
         if let (Some(r), Some(g), Some(b), Some(br), Some(hold)) = (r, g, b, br, hold) {
-            run_solid(led, delay, r, g, b, br, hold);
-            return true;
+            let _ = run_solid(led, delay, rx_drain, acc, r, g, b, br, hold);
         }
+        return;
     }
     if let Some(args) = rest.strip_prefix("FLASH:") {
         let mut it = args.split(',');
@@ -226,9 +401,11 @@ where
         if let (Some(r), Some(g), Some(b), Some(br), Some(on_ms), Some(off_ms), Some(count)) =
             (r, g, b, br, on_ms, off_ms, count)
         {
-            run_flash(led, delay, r, g, b, br, on_ms, off_ms, count);
-            return true;
+            let _ = run_flash(
+                led, delay, rx_drain, acc, r, g, b, br, on_ms, off_ms, count,
+            );
         }
+        return;
     }
     if let Some(args) = rest.strip_prefix("CHASE:") {
         let mut it = args.split(',');
@@ -243,9 +420,9 @@ where
         if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(loops)) =
             (r, g, b, br, step_ms, loops)
         {
-            run_chase(led, delay, r, g, b, br, step_ms, loops);
-            return true;
+            let _ = run_chase(led, delay, rx_drain, acc, r, g, b, br, step_ms, loops);
         }
+        return;
     }
     if let Some(args) = rest.strip_prefix("VOUT:") {
         let mut it = args.split(',');
@@ -260,11 +437,83 @@ where
         if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(rounds)) =
             (r, g, b, br, step_ms, rounds)
         {
-            run_vout_cone(led, delay, r, g, b, br, step_ms, rounds);
-            return true;
+            let _ = run_vout_cone(
+                led, delay, rx_drain, acc, r, g, b, br, step_ms, rounds,
+            );
         }
+        return;
     }
-    false
+    if let Some(args) = rest.strip_prefix("RAIN:") {
+        let mut it = args.split(',');
+        let (total, br, lo, hi) = (
+            parse_u32(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+        );
+        if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
+            let total = total.clamp(80, 12_000);
+            let lo = lo.clamp(12, 200);
+            let hi = hi.max(lo).min(220);
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                total,
+                br,
+                lo,
+                hi,
+            );
+        }
+        return;
+    }
+    let _ = tx;
+}
+
+fn dispatch_line<W, F, Tx>(
+    trimmed: &[u8],
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    tx: &mut Tx,
+) where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+    Tx: embedded_io::Write,
+{
+    if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
+        let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
+        let _ = embedded_io::Write::flush(tx);
+        return;
+    }
+    let Ok(s) = core::str::from_utf8(trimmed) else {
+        return;
+    };
+    handle_npx_line(s, led, delay, rx_drain, acc, tx);
+    let mut guard = 0u8;
+    while acc.has_pending && guard < 16 {
+        guard = guard.saturating_add(1);
+        let n = acc.pending_len;
+        let mut tmp = [0u8; LINE_CAP];
+        if n == 0 || n > LINE_CAP {
+            acc.has_pending = false;
+            break;
+        }
+        tmp[..n].copy_from_slice(&acc.pending[..n]);
+        acc.has_pending = false;
+        if tmp[..n].eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
+            let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
+            let _ = embedded_io::Write::flush(tx);
+            continue;
+        }
+        let Ok(p) = core::str::from_utf8(&tmp[..n]) else {
+            continue;
+        };
+        handle_npx_line(p, led, delay, rx_drain, acc, tx);
+    }
 }
 
 #[main]
@@ -288,6 +537,7 @@ fn main() -> ! {
 
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
+    let mut acc = LineAccumulator::new();
 
     loop {
         let mut chunk = [0u8; 64];
@@ -299,12 +549,15 @@ fn main() -> ! {
             if byte == b'\n' {
                 if line_len > 0 {
                     let trimmed = trim_ascii_ws(&line[..line_len]);
-                    if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
-                        let _ = tx.write(b"ULTI-LIGHT:OK\r\n");
-                        let _ = tx.flush_tx();
-                    } else if let Ok(line) = core::str::from_utf8(trimmed) {
-                        let _ = handle_npx_command(line, &mut led, &delay);
-                    }
+                    let mut rx_drain = |buf: &mut [u8]| rx.drain_rx_fifo(buf);
+                    dispatch_line(
+                        trimmed,
+                        &mut led,
+                        &delay,
+                        &mut rx_drain,
+                        &mut acc,
+                        &mut tx,
+                    );
                 }
                 line_len = 0;
                 continue;
