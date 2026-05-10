@@ -11,13 +11,14 @@
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
-//! - **Büyücü D / F (yalnızca Miss Fortune LED):** `activePlayer` altında `summonerSpells` veya `summonerSpellOne`/`Two` CD artışı → `GameplayEvent::SummonerCast`.
+//! - **Büyücü D / F (yalnızca Miss Fortune LED):** CD için `activePlayer` + eşleşen **`allPlayers`** satırı; çoğu kurulumda ek olarak **`/liveclientdata/playersummonerspells?summonerName=…`** (isteğe bağlı kapatma: `ULTI_LIGHT_SUMMONER_HTTP=0`).
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+const PLAYER_SUMMONER_SPELLS: &str = "https://127.0.0.1:2999/liveclientdata/playersummonerspells";
 const ABILITY_KEYS: [&str; 4] = ["Q", "W", "E", "R"];
 /// “Hazır” kabulü (API float + bir tick gecikme).
 const CD_EPS: f64 = 0.08;
@@ -363,7 +364,7 @@ impl GameMachine {
         out.push(GameplayEvent::RecallStarted);
     }
 
-    fn update(&mut self, json: &Value) -> Vec<GameplayEvent> {
+    fn update(&mut self, json: &Value, summoner_spell_doc: Option<&Value>) -> Vec<GameplayEvent> {
         let mut out = Vec::new();
 
         if game_diff_log_enabled() {
@@ -383,7 +384,7 @@ impl GameMachine {
 
         if !self.cd_warmed_up {
             self.last_cd = cds;
-            self.last_sum_cd = read_summoner_spell_cds(json);
+            self.last_sum_cd = read_summoner_spell_cds(json, summoner_spell_doc);
             self.cd_warmed_up = true;
         } else if self.first_sample {
             let r_from_events =
@@ -409,7 +410,7 @@ impl GameMachine {
                 self.detect_basic_attack_damage(json, &mut out);
             }
             self.detect_champion_strike(json, &mut out);
-            self.detect_summoner_casts(json, &mut out);
+            self.detect_summoner_casts(json, summoner_spell_doc, &mut out);
             self.last_cd = cds;
         }
 
@@ -595,8 +596,13 @@ impl GameMachine {
     }
 
     /// Büyücü D/F: kalan CD artışı (Flash ~300 sn; yeteneklerle aynı spike eşikleri).
-    fn detect_summoner_casts(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
-        let cur = read_summoner_spell_cds(json);
+    fn detect_summoner_casts(
+        &mut self,
+        json: &Value,
+        summoner_spell_doc: Option<&Value>,
+        out: &mut Vec<GameplayEvent>,
+    ) {
+        let cur = read_summoner_spell_cds(json, summoner_spell_doc);
         let mf_led = active_player_is_miss_fortune(json);
 
         for i in 0..2 {
@@ -1428,21 +1434,108 @@ fn read_hp_mp_pct(json: &Value) -> (u8, u8, f64) {
     (hp_pct, mp_pct, current_mp)
 }
 
-/// İlk büyücü = **D**, ikinci = **F** (`summonerSpellOne` / `Two` sırası).
-fn read_summoner_spell_cds(json: &Value) -> [f64; 2] {
-    let mut out = [0.0f64, 0.0f64];
-    let Some(ap) = json.get("activePlayer") else {
-        return out;
-    };
+fn summoner_extra_http_enabled() -> bool {
+    !std::env::var("ULTI_LIGHT_SUMMONER_HTTP")
+        .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+        .unwrap_or(false)
+}
 
-    if let Some(arr) = ap.get("summonerSpells").and_then(|v| v.as_array()) {
+/// Live Client `playersummonerspells` için sorgu adı (`summonerName` uyumsuzsa `riotId` / `game#tag`).
+fn active_player_summoner_query_name(json: &Value) -> Option<String> {
+    let ap = json.get("activePlayer")?;
+    if let Some(s) = ap.get("summonerName").and_then(|v| v.as_str()) {
+        let t = s.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    if let Some(s) = ap.get("riotId").and_then(|v| v.as_str()) {
+        let t = s.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let game = ap
+        .get("riotIdGameName")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tag = ap
+        .get("riotIdTagLine")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (game, tag) {
+        (Some(g), Some(t)) => Some(format!("{g}#{t}")),
+        (Some(g), None) => Some(g.to_string()),
+        _ => None,
+    }
+}
+
+async fn fetch_playersummonerspells(client: &reqwest::Client, game: &Value) -> Option<Value> {
+    if !summoner_extra_http_enabled() {
+        return None;
+    }
+    let name = active_player_summoner_query_name(game)?;
+    let mut u = url::Url::parse(PLAYER_SUMMONER_SPELLS).ok()?;
+    u.query_pairs_mut()
+        .append_pair("summonerName", name.as_str());
+    let resp = client.get(u.as_str()).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<Value>().await.ok()
+}
+
+#[inline]
+fn normalize_summoner_cooldown(raw: f64) -> f64 {
+    if !raw.is_finite() || raw <= 0.0 {
+        return 0.0;
+    }
+    let x = if raw > 650.0 && raw <= 720_000.0 {
+        raw / 1000.0
+    } else {
+        raw
+    };
+    x.clamp(0.0, 600.0)
+}
+
+#[inline]
+fn spell_cd_from_value(spell: &Value) -> f64 {
+    normalize_summoner_cooldown(ability_cooldown(spell))
+}
+
+fn merge_max_summoner_cds(acc: &mut [f64; 2], b: &[f64; 2]) {
+    for i in 0..2 {
+        acc[i] = acc[i].max(b[i]);
+    }
+}
+
+/// Tek düğüm: `[spell, spell]`, `summonerSpells`, `summonerSpellOne`/`Two`, vb.
+fn summoner_cds_from_container(container: &Value) -> [f64; 2] {
+    let mut out = [0.0f64; 2];
+
+    if let Some(arr) = container.as_array() {
         for (i, spell) in arr.iter().take(2).enumerate() {
-            out[i] = ability_cooldown(spell);
+            out[i] = spell_cd_from_value(spell);
         }
         return out;
     }
 
-    if let Some(obj) = ap.get("summonerSpells").and_then(|v| v.as_object()) {
+    let Value::Object(_) = container else {
+        return out;
+    };
+
+    if let Some(arr) = container.get("summonerSpells").and_then(|v| v.as_array()) {
+        for (i, spell) in arr.iter().take(2).enumerate() {
+            out[i] = spell_cd_from_value(spell);
+        }
+        if out.iter().any(|&x| x > 0.0) {
+            return out;
+        }
+    }
+
+    if let Some(obj) = container.get("summonerSpells").and_then(|v| v.as_object()) {
         let slot_keys = [
             (
                 0usize,
@@ -1468,7 +1561,7 @@ fn read_summoner_spell_cds(json: &Value) -> [f64; 2] {
         for (i, keys) in slot_keys {
             for k in keys {
                 if let Some(sp) = obj.get(k) {
-                    out[i] = ability_cooldown(sp);
+                    out[i] = spell_cd_from_value(sp);
                     break;
                 }
             }
@@ -1490,11 +1583,72 @@ fn read_summoner_spell_cds(json: &Value) -> [f64; 2] {
     ];
     for (i, keys) in direct {
         for k in keys {
-            if let Some(sp) = ap.get(k) {
-                out[i] = ability_cooldown(sp);
+            if let Some(sp) = container.get(k) {
+                out[i] = spell_cd_from_value(sp);
                 break;
             }
         }
+    }
+
+    out
+}
+
+/// `playersummonerspells` yanıtı: düzen bilinmiyorsa anahtar adında `summoner`/`spell` geçen ilk iki alt nesne.
+fn summoner_cds_from_endpoint_doc(doc: &Value) -> [f64; 2] {
+    let base = summoner_cds_from_container(doc);
+    if base.iter().any(|&x| x > 0.0) {
+        return base;
+    }
+    let Value::Object(map) = doc else {
+        return base;
+    };
+    let mut keys: Vec<String> = map
+        .keys()
+        .filter(|k| {
+            let l = k.to_ascii_lowercase();
+            l.contains("summoner") || l.contains("spell")
+        })
+        .cloned()
+        .collect();
+    keys.sort();
+    let mut cds: Vec<f64> = Vec::new();
+    for k in keys {
+        if cds.len() >= 2 {
+            break;
+        }
+        if let Some(v) = map.get(&k) {
+            cds.push(spell_cd_from_value(v));
+        }
+    }
+    match cds.len() {
+        2 => [cds[0], cds[1]],
+        1 => [cds[0], 0.0],
+        _ => base,
+    }
+}
+
+/// İlk büyücü = **D**, ikinci = **F**; kaynaklar birleştirilir (`max` per slot).
+fn read_summoner_spell_cds(json: &Value, summoner_endpoint: Option<&Value>) -> [f64; 2] {
+    let mut out = [0.0f64; 2];
+
+    if let Some(ap) = json.get("activePlayer") {
+        merge_max_summoner_cds(&mut out, &summoner_cds_from_container(ap));
+    }
+
+    if let (Some(rows), Some(ap)) = (
+        json.get("allPlayers").and_then(|p| p.as_array()),
+        json.get("activePlayer"),
+    ) {
+        for row in rows {
+            if live_player_row_matches_active(row, ap) {
+                merge_max_summoner_cds(&mut out, &summoner_cds_from_container(row));
+                break;
+            }
+        }
+    }
+
+    if let Some(doc) = summoner_endpoint {
+        merge_max_summoner_cds(&mut out, &summoner_cds_from_endpoint_doc(doc));
     }
 
     out
@@ -1680,7 +1834,8 @@ pub fn spawn_gameplay_event_feed() -> mpsc::Receiver<GameplayEvent> {
                 continue;
             };
 
-            let events = machine.update(doc);
+            let sum_doc = fetch_playersummonerspells(&client, doc).await;
+            let events = machine.update(doc, sum_doc.as_ref());
             for ev in events {
                 if tx.send(ev).await.is_err() {
                     return;

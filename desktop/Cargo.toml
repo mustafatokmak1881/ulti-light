@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 league-link = "0.1.0"
 reqwest = { version = "0.13.3", features = ["json"] }
+url = "2.5"
 serde_json = "1.0.149"
 serialport = "4.7"
 tokio = { version = "1.52.1", features = ["full"] }
