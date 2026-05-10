@@ -289,6 +289,21 @@ fn warm_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
+/// Bullet Time: ağırlıklı turuncu / altın / kırmızı-turuncu (oyundaki ult ateşine yakın).
+#[inline]
+fn mfult_fire_bullet(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 38 {
+        RGB8::new(255, 115, 18)
+    } else if t < 68 {
+        RGB8::new(255, 85, 12)
+    } else if t < 88 {
+        RGB8::new(255, 165, 35)
+    } else {
+        RGB8::new(255, 210, 75)
+    }
+}
+
 #[inline]
 fn decay_px(c: RGB8) -> RGB8 {
     RGB8::new(
@@ -318,6 +333,7 @@ fn run_rain<W, F>(
     br: u8,
     tick_lo: u16,
     tick_hi: u16,
+    mfult_fire_colors: bool,
     allow_preempt: bool,
 ) -> bool
 where
@@ -349,7 +365,11 @@ where
         if rng.next_u32() % 5 == 0 {
             for _ in 0..4 {
                 let j = (rng.next_u32() as usize) % LED_COUNT;
-                let mist = RGB8::new(38, 20, 8);
+                let mist = if mfult_fire_colors {
+                    RGB8::new(72, 28, 6)
+                } else {
+                    RGB8::new(38, 20, 8)
+                };
                 frame[j] = add_px(frame[j], mist);
             }
         }
@@ -368,7 +388,11 @@ where
             } else {
                 (rng.next_u32() as usize) % LED_COUNT
             };
-            let c = warm_bullet(&mut rng);
+            let c = if mfult_fire_colors {
+                mfult_fire_bullet(&mut rng)
+            } else {
+                warm_bullet(&mut rng)
+            };
             frame[i] = add_px(frame[i], c);
             let tail = RGB8::new(c.r * 3 / 10, c.g * 3 / 10, c.b * 3 / 10);
             let j = (i + 1) % LED_COUNT;
@@ -414,8 +438,8 @@ where
         rx_drain,
         acc,
         255,
-        205,
-        55,
+        118,
+        22,
         255,
         8,
         1,
@@ -430,6 +454,7 @@ where
         255,
         9,
         60,
+        true,
         false,
     )
 }
@@ -589,6 +614,7 @@ where
                 br,
                 lo,
                 hi,
+                false,
                 true,
             );
         }

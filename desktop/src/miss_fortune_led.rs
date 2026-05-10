@@ -30,13 +30,13 @@ fn mf_w_rain_ms() -> u32 {
         .unwrap_or(4_000)
 }
 
-/// Make It Rain (E) alan süresi — wiki / Mobafire ~**2 sn**.
+/// Make It Rain (E) — alan + görsel yağmur oyundaki süreye yakın (**~3 sn** varsayılan; `ULTI_LIGHT_MF_E_MS`).
 fn mf_e_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (800..=4_000).contains(&n))
-        .unwrap_or(2_000)
+        .filter(|&n| (800..=6_500).contains(&n))
+        .unwrap_or(3_000)
 }
 
 /// Bullet Time (R) kanal süresi — varsayılan **3 sn**; daha kısa env değerleri yok sayılır (ESP önlem kesmesi için masaüstü de aynı süre bekler).
@@ -174,22 +174,22 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// E: toplam **~2 sn** — yağmur + kısa sönüm (Mobafire alan süresi).
+/// E: uzun yağmur (`mf_e_rain_ms`) + kısa turuncu sönüm — sürenin çoğu **RAIN** satırında.
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let total = mf_e_rain_ms();
-    const TAIL_MS: u32 = 280;
-    let rain_ms = total.saturating_sub(TAIL_MS).max(400);
-    let cmd = format!("NPX:RAIN:{rain_ms},255,10,56");
+    const TAIL_MS: u32 = 120;
+    let rain_ms = total.saturating_sub(TAIL_MS).max(600);
+    let cmd = format!("NPX:RAIN:{rain_ms},255,12,52");
     if !npx(&serial, led_gen, &cmd).await {
         return;
     }
     let _ = npx(
         &serial,
         led_gen,
-        "NPX:SOLID:180,90,35,200,140",
+        "NPX:SOLID:200,85,28,210,160",
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:35,15,6,70,120").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:42,16,6,85,130").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
@@ -204,6 +204,6 @@ async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
     if !led_visual_current(led_gen) {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:SOLID:35,14,6,80,100").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:55,20,8,95,115").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
