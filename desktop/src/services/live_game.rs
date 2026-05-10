@@ -11,6 +11,7 @@
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
+//! - **Büyücü D / F (yalnızca Miss Fortune LED):** `activePlayer` altında `summonerSpells` veya `summonerSpellOne`/`Two` CD artışı → `GameplayEvent::SummonerCast`.
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -90,6 +91,30 @@ impl AbilitySlot {
 
 }
 
+/// Klavye **D** / **F** yuvaları (çoğunlukla sol/sağ büyücü; API’de genelde birinci / ikinci büyücü).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummonerSlot {
+    D,
+    F,
+}
+
+impl SummonerSlot {
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::D),
+            1 => Some(Self::F),
+            _ => None,
+        }
+    }
+
+    pub fn as_char(self) -> char {
+        match self {
+            Self::D => 'D',
+            Self::F => 'F',
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum GameplayEvent {
     AbilityCast {
@@ -111,6 +136,11 @@ pub enum GameplayEvent {
     HpRecovered { pct: u8 },
     ManaLow { pct: u8 },
     ManaRecovered { pct: u8 },
+    /// Büyücü D veya F kullanımı (CD yükselen kenar / sıçrama); NeoPixel yalnızca Miss Fortune iken `miss_fortune_ability_leds == true`.
+    SummonerCast {
+        slot: SummonerSlot,
+        miss_fortune_ability_leds: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -310,6 +340,9 @@ struct GameMachine {
     diff_prev: Option<GameDiffSnapshot>,
     yi_e_fp_initialized: bool,
     last_yi_e_fingerprint: u64,
+    /// Büyücü D (0) / F (1) kalan CD (yetenek CD’si ile aynı `ability_cooldown` ailesi).
+    last_sum_cd: [f64; 2],
+    last_summoner_led: [Option<Instant>; 2],
 }
 
 impl GameMachine {
@@ -350,6 +383,7 @@ impl GameMachine {
 
         if !self.cd_warmed_up {
             self.last_cd = cds;
+            self.last_sum_cd = read_summoner_spell_cds(json);
             self.cd_warmed_up = true;
         } else if self.first_sample {
             let r_from_events =
@@ -375,6 +409,7 @@ impl GameMachine {
                 self.detect_basic_attack_damage(json, &mut out);
             }
             self.detect_champion_strike(json, &mut out);
+            self.detect_summoner_casts(json, &mut out);
             self.last_cd = cds;
         }
 
@@ -557,6 +592,38 @@ impl GameMachine {
             master_yi_timed: false,
             miss_fortune_ability_leds: active_player_is_miss_fortune(json),
         });
+    }
+
+    /// Büyücü D/F: kalan CD artışı (Flash ~300 sn; yeteneklerle aynı spike eşikleri).
+    fn detect_summoner_casts(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
+        let cur = read_summoner_spell_cds(json);
+        let mf_led = active_player_is_miss_fortune(json);
+
+        for i in 0..2 {
+            let prev = self.last_sum_cd[i];
+            let now = cur[i];
+            let edge_ready_to_cd = prev <= CD_EPS && now > CD_EPS;
+            let spike_generic = prev <= CD_SPIKE_PREV_MAX
+                && (now - prev) >= CD_SPIKE_DELTA_MIN
+                && now >= CD_SPIKE_NOW_MIN;
+            let fire = edge_ready_to_cd || spike_generic;
+            if !fire {
+                continue;
+            }
+            let now_t = Instant::now();
+            let can_emit = self.last_summoner_led[i]
+                .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+                .unwrap_or(true);
+            if !can_emit {
+                continue;
+            }
+            self.last_summoner_led[i] = Some(now_t);
+            out.push(GameplayEvent::SummonerCast {
+                slot: SummonerSlot::from_index(i).unwrap(),
+                miss_fortune_ability_leds: mf_led,
+            });
+        }
+        self.last_sum_cd = cur;
     }
 
     /// `physicalDamageDealt*` artışı; API’de alan yoksa veya aynı tick’te yetenek varsa (çağıran dışarıda) çağrılmaz.
@@ -1359,6 +1426,78 @@ fn read_hp_mp_pct(json: &Value) -> (u8, u8, f64) {
     };
 
     (hp_pct, mp_pct, current_mp)
+}
+
+/// İlk büyücü = **D**, ikinci = **F** (`summonerSpellOne` / `Two` sırası).
+fn read_summoner_spell_cds(json: &Value) -> [f64; 2] {
+    let mut out = [0.0f64, 0.0f64];
+    let Some(ap) = json.get("activePlayer") else {
+        return out;
+    };
+
+    if let Some(arr) = ap.get("summonerSpells").and_then(|v| v.as_array()) {
+        for (i, spell) in arr.iter().take(2).enumerate() {
+            out[i] = ability_cooldown(spell);
+        }
+        return out;
+    }
+
+    if let Some(obj) = ap.get("summonerSpells").and_then(|v| v.as_object()) {
+        let slot_keys = [
+            (
+                0usize,
+                [
+                    "summonerSpellOne",
+                    "SummonerSpellOne",
+                    "spell1",
+                    "spellOne",
+                    "spellOneCast",
+                ],
+            ),
+            (
+                1usize,
+                [
+                    "summonerSpellTwo",
+                    "SummonerSpellTwo",
+                    "spell2",
+                    "spellTwo",
+                    "spellTwoCast",
+                ],
+            ),
+        ];
+        for (i, keys) in slot_keys {
+            for k in keys {
+                if let Some(sp) = obj.get(k) {
+                    out[i] = ability_cooldown(sp);
+                    break;
+                }
+            }
+        }
+        if out.iter().any(|&x| x > 0.0) {
+            return out;
+        }
+    }
+
+    let direct = [
+        (
+            0usize,
+            &["summonerSpellOne", "SummonerSpell1", "summonerSpell1"][..],
+        ),
+        (
+            1usize,
+            &["summonerSpellTwo", "SummonerSpell2", "summonerSpell2"][..],
+        ),
+    ];
+    for (i, keys) in direct {
+        for k in keys {
+            if let Some(sp) = ap.get(k) {
+                out[i] = ability_cooldown(sp);
+                break;
+            }
+        }
+    }
+
+    out
 }
 
 fn read_ability_levels_cds(json: &Value) -> ([u64; 4], [f64; 4]) {

@@ -314,6 +314,7 @@ where
     let mut prev = [RGB8::new(0, 0, 0); LED_COUNT];
     let total_ms = total_ms.max(1);
     let mut spent: u32 = 0;
+    acc.clear_pending_build();
 
     while spent < total_ms {
         let phase = spent.saturating_mul(100) / total_ms;
@@ -370,6 +371,46 @@ where
         spent += tick_this;
     }
     false
+}
+
+/// Miss Fortune R: kısa VOUT + tam süre yağmur — **tek NPX satırı** (masaüstünde yield arası yok).
+fn run_mfult_channel<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    channel_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.clear_pending_build();
+    if run_vout_cone(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        255,
+        205,
+        55,
+        255,
+        8,
+        1,
+    ) {
+        return true;
+    }
+    run_rain(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        channel_ms,
+        255,
+        9,
+        60,
+    )
 }
 
 fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
@@ -519,6 +560,17 @@ where
                 hi,
             );
         }
+        return;
+    }
+    if let Some(args) = rest.strip_prefix("MFULT:") {
+        let ms = args
+            .trim()
+            .split(',')
+            .next()
+            .and_then(parse_u32)
+            .unwrap_or(3_000)
+            .clamp(500, 12_000);
+        let _ = run_mfult_channel(led, delay, rx_drain, acc, ms);
         return;
     }
     let _ = tx;

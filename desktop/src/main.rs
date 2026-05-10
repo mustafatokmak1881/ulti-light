@@ -84,6 +84,16 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 miss_fortune_led::spawn_miss_fortune_ability(serial.clone(), slot);
             }
         }
+        GameplayEvent::SummonerCast {
+            slot,
+            miss_fortune_ability_leds,
+        } => {
+            let c = slot.as_char();
+            println!("[GAME] Büyücü {c} kullanıldı");
+            if miss_fortune_ability_leds {
+                miss_fortune_led::spawn_miss_fortune_summoner(serial.clone(), slot);
+            }
+        }
         GameplayEvent::BasicAttack => {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }

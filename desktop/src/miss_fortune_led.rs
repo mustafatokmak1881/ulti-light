@@ -1,12 +1,13 @@
-//! Miss Fortune Q/W/E/R — süreler kabaca **oyun verisi** (Mobafire / LoL Wiki):  
-//! **Q** Double Up çok kısa; **W** Strut aktif ~4 sn; **E** Make It Rain alanı ~2 sn; **R** Bullet Time kanalı ~3 sn.  
-//! `CHASE` yok; `NPX:RAIN` + `FLASH` + kısa `VOUT`. Yeni yetenek: `take_led_generation` + her `npx` sonrası `yield_now` ile eski görev anında bırakır.
+//! Miss Fortune Q/W/E/R ve **büyücü D/F** — süreler kabaca **oyun verisi** (Mobafire / LoL Wiki).  
+//! **R (Bullet Time):** `NPX:MFULT:ms` — VOUT + yağmur ESP’de tek komutta (VOUT ile RAIN arasında `yield` yok; RAIN satırı kaybolmaz).  
+//! **D** ince/hızlı (Flash hissi), **F** yeşil‑mint nabız (Heal / can dolması).  
+//! Diğer slotlar: `RAIN` / `FLASH` / `VOUT`; `take_led_generation` + `yield_now` ile önleme.
 
 use tokio::task::yield_now;
 
 use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
-use crate::services::live_game::AbilitySlot;
+use crate::services::live_game::{AbilitySlot, SummonerSlot};
 
 /// Double Up: isabet + zıplama ipucu — toplam ~0,55 sn (Mobafire “ani” his).
 fn mf_q_total_ms() -> u32 {
@@ -40,7 +41,7 @@ fn mf_ult_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_ULT_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (2_000..=5_500).contains(&n))
+        .filter(|&n| (2_000..=6_500).contains(&n))
         .unwrap_or(3_000)
 }
 
@@ -53,6 +54,18 @@ async fn npx(serial: &AutoSerialPort, led_gen: u64, line: &str) -> bool {
     // Aynı poll içinde ardışık satırlar gönderilmesin; yeni yetenek CLEAR’ı araya sokabilsin.
     yield_now().await;
     ok
+}
+
+pub fn spawn_miss_fortune_summoner(serial: AutoSerialPort, slot: SummonerSlot) {
+    let led_gen = take_led_generation(&serial);
+    match slot {
+        SummonerSlot::D => {
+            tokio::spawn(async move { run_mf_summoner_d(serial, led_gen).await });
+        }
+        SummonerSlot::F => {
+            tokio::spawn(async move { run_mf_summoner_f(serial, led_gen).await });
+        }
+    }
 }
 
 pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
@@ -74,6 +87,46 @@ pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
 }
 
 /// Q: çift patlama + çok kısa koni + kısa yağmur; toplam süre `mf_q_total_ms`.
+/// D yuvası (çoğunlukla Flash): çok kısa beyaz + **ince adım** CHASE + altın kıvılcım.
+async fn run_mf_summoner_d(serial: AutoSerialPort, led_gen: u64) {
+    if !npx(
+        &serial,
+        led_gen,
+        "NPX:FLASH:255,255,255,255,12,8,1",
+    )
+    .await
+    {
+        return;
+    }
+    let _ = npx(&serial, led_gen, "NPX:FLASH:240,248,255,255,8,6,1").await;
+    let _ = npx(&serial, led_gen, "NPX:CHASE:255,255,255,255,3,2").await;
+    let _ = npx(&serial, led_gen, "NPX:FLASH:255,175,35,255,14,10,1").await;
+    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+}
+
+/// F yuvası (çoğunlukla Heal): yumuşak **yeşil‑mint** nabız — can doluyor hissi.
+async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
+    if !npx(
+        &serial,
+        led_gen,
+        "NPX:FLASH:110,255,175,200,22,18,2",
+    )
+    .await
+    {
+        return;
+    }
+    let _ = npx(&serial, led_gen, "NPX:SOLID:95,255,185,200,95").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:150,255,215,235,130").await;
+    let _ = npx(
+        &serial,
+        led_gen,
+        "NPX:FLASH:210,255,235,245,32,28,2",
+    )
+    .await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:45,95,70,100,110").await;
+    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+}
+
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     let budget = mf_q_total_ms();
     let rain = (budget.saturating_sub(220)).clamp(80, 600);
@@ -137,21 +190,13 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// R: Bullet Time — **yağmur tam `ULTI_LIGHT_MF_ULT_MS` (varsayılan 3000 ms)**; VOUT + sönüm ekstra (wiki ~3 sn kanal).
+/// R: Bullet Time — `MFULT` ile **tam `ULTI_LIGHT_MF_ULT_MS` (varsayılan 3000 ms)** kanal yağmuru (VOUT aynı ESP turunda).
 async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
-    let rain_ms = mf_ult_rain_ms();
-    if !npx(&serial, led_gen, "NPX:VOUT:255,205,55,255,8,1").await {
+    let ms = mf_ult_rain_ms();
+    let cmd = format!("NPX:MFULT:{ms}");
+    if !npx(&serial, led_gen, &cmd).await {
         return;
     }
-    let rain = format!("NPX:RAIN:{rain_ms},255,9,60");
-    let _ = npx(&serial, led_gen, &rain).await;
-    let _ = npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:255,248,220,235,24,20,2",
-    )
-    .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:70,30,12,120,160").await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:18,8,4,50,120").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:35,14,6,80,100").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }

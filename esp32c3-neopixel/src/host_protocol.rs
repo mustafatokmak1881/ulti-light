@@ -73,4 +73,10 @@ impl LineAccumulator {
         }
     }
 
+    /// Uzun `RAIN` öncesi: eski `pending`/yarım satır kaldıysa ilk `interruptible_ms` yanlışlıkla “kesildi” sanır.
+    pub fn clear_pending_build(&mut self) {
+        self.has_pending = false;
+        self.pending_len = 0;
+        self.len = 0;
+    }
 }
