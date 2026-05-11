@@ -638,14 +638,20 @@ where
 
 #[inline]
 fn mfult_stream_color(phase: u32, slot: u32) -> RGB8 {
-    let x = phase.wrapping_add(slot).wrapping_mul(19);
-    match (x % 6) as u8 {
-        0 => RGB8::new(255, 68, 8),
-        1 => RGB8::new(255, 98, 14),
-        2 => RGB8::new(255, 132, 24),
-        3 => RGB8::new(255, 162, 36),
-        4 => RGB8::new(255, 84, 12),
-        _ => RGB8::new(255, 52, 6),
+    // Orta akışta ara sıra mavi parıltı; çoğunlukla sıcak turuncu (E pas tonundan farklı).
+    if slot == 1 && phase.wrapping_rem(15) == 0 {
+        return RGB8::new(70, 178, 255);
+    }
+    let mix = phase.wrapping_add(slot.wrapping_mul(23));
+    let x = mix.wrapping_mul(29);
+    match (x % 7) as u8 {
+        0 => RGB8::new(255, 125, 28),
+        1 => RGB8::new(255, 148, 42),
+        2 => RGB8::new(255, 95, 14),
+        3 => RGB8::new(255, 165, 52),
+        4 => RGB8::new(255, 110, 22),
+        5 => RGB8::new(255, 138, 35),
+        _ => RGB8::new(255, 82, 12),
     }
 }
 
@@ -724,9 +730,9 @@ where
         rx_drain,
         acc,
         255,
-        92,
-        18,
-        238,
+        132,
+        38,
+        235,
         13,
         2,
         false,
