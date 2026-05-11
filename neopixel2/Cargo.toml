@@ -9,7 +9,7 @@ name = "neopixel2"
 path = "./src/bin/main.rs"
 
 [dependencies]
-esp-hal = { version = "~1.1.0", features = ["defmt", "esp32c3"] }
+esp-hal = { version = "~1.1.0", features = ["defmt", "esp32c3", "unstable"] }
 
 
 defmt                  = "1.0.1"
