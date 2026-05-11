@@ -9,8 +9,9 @@
 
 use defmt::info;
 use esp_hal::clock::CpuClock;
-use esp_hal::main;
 use esp_hal::delay::Delay;
+use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::main;
 use panic_rtt_target as _;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -29,12 +30,17 @@ fn main() -> ! {
     rtt_target::rtt_init_defmt!();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let _peripherals = esp_hal::init(config);
+    let peripherals = esp_hal::init(config);
+    let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
     let delay = Delay::new();
 
     loop {
-        info!("Hello world!");
-        delay.delay_millis(300);
+        led.set_low();
+        info!("LED ON");
+        delay.delay_millis(900);
+        led.set_high();
+        info!("LED OFF");
+        delay.delay_millis(100);
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
