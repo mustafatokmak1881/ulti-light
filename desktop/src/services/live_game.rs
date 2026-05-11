@@ -59,6 +59,8 @@ const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
 const STRIKE_DELTA_MIN: f64 = 2.0;
 const STRIKE_DELTA_MAX: f64 = 4000.0;
 const STRIKE_DEBOUNCE: Duration = Duration::from_millis(95);
+/// Miss Fortune yetenek LED’inden sonra gelen `ChampionStrike` (kılıç); hasar API’si çoğu kez **sonraki** poll’da artar.
+const MF_STRIKE_SUPPRESS_AFTER_ABILITY: Duration = Duration::from_millis(480);
 /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` iken fizik+büyü+gerçek toplam hasar (minyon dahil) eşiği.
 const STRIKE_TOTAL_DEALT_DELTA_MIN: f64 = 45.0;
 
@@ -344,6 +346,8 @@ struct GameMachine {
     /// Büyücü D (0) / F (1) kalan CD (yetenek CD’si ile aynı `ability_cooldown` ailesi).
     last_sum_cd: [f64; 2],
     last_summoner_led: [Option<Instant>; 2],
+    /// Miss Fortune Q/W/E/R LED tetiklendi — `ChampionStrike` kısa süre bastırılır.
+    last_miss_fortune_ability_led: Option<Instant>,
 }
 
 impl GameMachine {
@@ -551,6 +555,9 @@ impl GameMachine {
                         master_yi_timed,
                         miss_fortune_ability_leds: active_player_is_miss_fortune(json),
                     });
+                    if active_player_is_miss_fortune(json) {
+                        self.last_miss_fortune_ability_led = Some(now_t);
+                    }
                     if yi_mana_pick == Some(i) {
                         self.yi_mana_acc = 0.0;
                         self.yi_mana_acc_since = None;
@@ -597,11 +604,15 @@ impl GameMachine {
             return;
         }
         self.last_ability_led[2] = Some(now_t);
+        let mf_led = active_player_is_miss_fortune(json);
         out.push(GameplayEvent::AbilityCast {
             slot: AbilitySlot::E,
             master_yi_timed: false,
-            miss_fortune_ability_leds: active_player_is_miss_fortune(json),
+            miss_fortune_ability_leds: mf_led,
         });
+        if mf_led {
+            self.last_miss_fortune_ability_led = Some(now_t);
+        }
     }
 
     /// Büyücü D/F: kalan CD artışı (Flash ~300 sn; yeteneklerle aynı spike eşikleri).
@@ -637,6 +648,9 @@ impl GameMachine {
                 slot: SummonerSlot::from_index(i).unwrap(),
                 miss_fortune_ability_leds: mf_led,
             });
+            if mf_led {
+                self.last_miss_fortune_ability_led = Some(now_t);
+            }
         }
         self.last_sum_cd = cur;
     }
@@ -685,6 +699,13 @@ impl GameMachine {
 
     /// Şampiyona toplam hasar (fizik+büyü+gerçek) arttı → kılıç efekti.
     fn detect_champion_strike(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
+        if active_player_is_miss_fortune(json) {
+            if let Some(t) = self.last_miss_fortune_ability_led {
+                if Instant::now().duration_since(t) < MF_STRIKE_SUPPRESS_AFTER_ABILITY {
+                    return;
+                }
+            }
+        }
         let stats = match json
             .get("activePlayer")
             .and_then(|p| p.get("championStats"))
