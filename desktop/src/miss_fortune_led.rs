@@ -2,14 +2,12 @@
 //! Her yetenek **farklı animasyon tipi** (aynı “yağmur / rastgele” hissi yok):  
 //! - **Q:** çift **FLASH** (geniş → keskin vuruş) + uzun **SOLID** sönüm — dönüş / RNG yok.  
 //! - **W:** `NPX:BREATHENP` — halkada **nefes** (parlaklık üçgeni), Strut süresi boyunca.  
-//! - **E:** `NPX:CHASESNP` — **yumuşak kuyruklu** dönen komet (Make It Rain).  
+//! - **E:** `NPX:CHASESNPD` — kuyruklu dönüş **tam `ULTI_LIGHT_MF_E_MS` süresi** boyunca.  
 //! - **R:** `NPX:MFULT` — yumuşak **VOUT** koni + **deterministik ritimli** ateş akışı (RNG yağmur değil).  
 //! **R sonrası kuyruk:** ESP seri gelen `SOLID`/`CLEAR` ile uzun kanalı keser (`interruptible_ms`) → masaüstü `sleep`, sonra kuyruk.  
 //! **D** ince/hızlı (Flash hissi), **F** yeşil‑mint nabız (Heal / can dolması).  
+//! `take_led_generation` + `yield_now` (NPX satırları arasında).  
 //! **İnce ayar (isteğe bağlı env):** `ULTI_LIGHT_MF_W_MS`, `ULTI_LIGHT_MF_W_BREATHE_MS`, `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_E_CHASE_STEP_MS`, `ULTI_LIGHT_MF_ULT_MS`.
-
-/// Yuvarlak LED sayısı — `CHASESNP` süresini masaüstünde tahmin etmek için (`esp32c3-neopixel` ile aynı).
-const MF_LED_RING: u32 = 12;
 
 use std::time::Duration;
 
@@ -28,7 +26,7 @@ fn mf_w_rain_ms() -> u32 {
         .unwrap_or(4_000)
 }
 
-/// Make It Rain (E) — `NPX:RAIN` süresi (ms); oyunda alan **~3,5 sn** ile hizalı (**3500** varsayılan, `ULTI_LIGHT_MF_E_MS`).
+/// Make It Rain (E) — `CHASESNPD` süresi (ms); oyunda alan **~3,5 sn** ile hizalı (**3500** varsayılan, `ULTI_LIGHT_MF_E_MS`).
 fn mf_e_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_MS")
         .ok()
@@ -55,22 +53,13 @@ fn mf_w_breathe_period_ms() -> u32 {
         .unwrap_or(780)
 }
 
-/// Make It Rain — yumuşak chase adımı (ESP `CHASESNP` ile uyumlu).
+/// Make It Rain — yumuşak chase adımı (ESP `CHASESNPD` ile uyumlu).
 fn mf_e_chase_step_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_CHASE_STEP_MS")
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|&n| (28..=90).contains(&n))
         .unwrap_or(52)
-}
-
-/// Bir tam tur ≈ `MF_LED_RING * step_ms`; toplam süreye göre tur sayısı.
-fn mf_e_chase_loops(total_ms: u32) -> u16 {
-    let step = mf_e_chase_step_ms().max(1);
-    let cycle = MF_LED_RING.saturating_mul(step).max(1);
-    let n = (u64::from(total_ms).saturating_add(u64::from(cycle) - 1) / u64::from(cycle))
-        .clamp(1, 400);
-    n as u16
 }
 
 #[inline]
@@ -198,11 +187,10 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// E: Make It Rain — **yumuşak kuyruklu dönüş** (`CHASESNP`), RNG yağmur yok.
+/// E: Make It Rain — kuyruklu dönüş **yağmur süresi dolana kadar** (`CHASESNPD` = tam `mf_e_rain_ms()`).
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let total_ms = mf_e_rain_ms().clamp(600, 12_000);
     let step = mf_e_chase_step_ms();
-    let loops = mf_e_chase_loops(total_ms);
     if !npx(
         &serial,
         led_gen,
@@ -215,7 +203,7 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(
         &serial,
         led_gen,
-        &format!("NPX:CHASESNP:228,76,30,195,{step},{loops}"),
+        &format!("NPX:CHASESNPD:228,76,30,195,{step},{total_ms}"),
     )
     .await;
     let _ = npx(&serial, led_gen, "NPX:SOLID:44,14,8,68,155").await;

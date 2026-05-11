@@ -254,6 +254,50 @@ where
     false
 }
 
+/// `CHASESNP` ile aynı komet; **duvar saati** `total_ms` dolana kadar adım adım döner (tur sayısı tahmini yok).
+fn run_chase_soft_duration<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    _rx_drain: &mut F,
+    _acc: &mut LineAccumulator,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    step_ms: u16,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let step_ms_u32 = step_ms.max(12).min(220) as u32;
+    let total_ms = total_ms.clamp(80, 12_000);
+    let off = RGB8::new(0, 0, 0);
+    const TAIL: usize = 5;
+    let mut elapsed = 0u32;
+    let mut pos: usize = 0;
+
+    while elapsed < total_ms {
+        let i = pos % LED_COUNT;
+        let mut frame = [off; LED_COUNT];
+        for t in 0..TAIL {
+            let idx = (i + LED_COUNT - t) % LED_COUNT;
+            let w = chase_soft_tail_weight(t);
+            if w > 0 {
+                frame[idx] = scale_rgb(r, g, b, w, 255);
+            }
+        }
+        write_frame(led, &frame, brightness_level);
+        let wait = step_ms_u32.min(total_ms.saturating_sub(elapsed)).max(1);
+        blocking_ms(delay, wait);
+        elapsed += wait;
+        pos += 1;
+    }
+    false
+}
+
 /// Tek renk üzerinde üçgen parlaklık (nefes); süre ve periyot ms.
 fn run_breathe<W, F>(
     led: &mut W,
@@ -778,7 +822,35 @@ where
         }
         return;
     }
-    // Yumuşak kuyruklu dönüş — RX kesmesin diye `CHASESNP` (`allow_preempt = false`).
+    // Yumuşak kuyruklu dönüş — süre tabanlı (`CHASESNPD`) veya tur sayılı (`CHASESNP`); RX kesmesin.
+    if let Some(args) = rest.strip_prefix("CHASESNPD:") {
+        let mut it = args.split(',');
+        let (r, g, b, br, step_ms, total_ms) = (
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+            parse_u32(it.next().unwrap_or("")),
+        );
+        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(total_ms)) =
+            (r, g, b, br, step_ms, total_ms)
+        {
+            let _ = run_chase_soft_duration(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                r,
+                g,
+                b,
+                br,
+                step_ms,
+                total_ms,
+            );
+        }
+        return;
+    }
     if let Some(args) = rest.strip_prefix("CHASESNP:") {
         let mut it = args.split(',');
         let (r, g, b, br, step_ms, loops) = (
