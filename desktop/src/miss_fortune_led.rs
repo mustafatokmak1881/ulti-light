@@ -2,7 +2,7 @@
 //! **R (Bullet Time):** `NPX:MFULT:ms` — VOUT + yağmur ESP’de tek komutta (VOUT ile RAIN arasında `yield` yok; RAIN satırı kaybolmaz).  
 //! **R sonrası kuyruk:** ESP seri gelen `SOLID`/`CLEAR` ile yağmuru keser (`interruptible_ms`) → kanal süresi kadar **`sleep`**, sonra kuyruk.  
 //! **D** ince/hızlı (Flash hissi), **F** yeşil‑mint nabız (Heal / can dolması).  
-//! **W/E** uzun yağmur: `NPX:RAINNP:` (ESP’de RX ile kesilmez). Diğer: `RAIN` / `FLASH` / `VOUT`; `take_led_generation` + `yield_now`.
+//! **W/E** uzun yağmur: `NPX:RAINNP:` — isteğe bağlı **5. alan** yağmur paleti: `1=Q altın`, `2=W magenta`, `3=E pas-turuncu` (ESP `esp32c3-neopixel`; atlanırsa `warm_bullet`).
 
 use std::time::Duration;
 
@@ -129,65 +129,65 @@ async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Q: çift patlama + çok kısa koni + kısa yağmur; toplam süre `mf_q_total_ms`.
+/// Q: Double Up — altın beyaz patlama + turuncu isabet + **altın** yağmur paleti (`1`).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     let budget = mf_q_total_ms();
     let rain = (budget.saturating_sub(220)).clamp(80, 600);
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,255,240,255,18,14,2",
+        "NPX:FLASH:255,252,235,255,16,12,2",
     )
     .await
     {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,90,18,255,32,24,2").await;
-    let _ = npx(&serial, led_gen, "NPX:VOUT:255,200,70,255,8,1").await;
+    let _ = npx(&serial, led_gen, "NPX:FLASH:255,205,55,255,26,18,2").await;
+    let _ = npx(&serial, led_gen, "NPX:VOUT:255,228,90,255,8,1").await;
     let _ = npx(
         &serial,
         led_gen,
-        &format!("NPX:RAIN:{rain},255,10,36"),
+        &format!("NPX:RAIN:{rain},255,10,36,1"),
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:40,18,8,90,70").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:55,42,12,95,70").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// W: nabız + **~4 sn** yağmur (Strut aktif süresi wiki).
+/// W: Strut — **magenta / gül** nabız + uzun yağmur paleti `2`.
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let total = mf_w_rain_ms();
     const OPEN_MS: u32 = 90;
     const TAIL_MS: u32 = 200;
     let rain_ms = total.saturating_sub(OPEN_MS).saturating_sub(TAIL_MS).max(500);
-    if !npx(&serial, led_gen, "NPX:FLASH:255,50,25,255,22,18,2").await {
+    if !npx(&serial, led_gen, "NPX:FLASH:255,55,145,255,22,18,2").await {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,215,95,255,18,16,2").await;
+    let _ = npx(&serial, led_gen, "NPX:FLASH:255,140,205,255,18,14,2").await;
     let _ = npx(
         &serial,
         led_gen,
-        &format!("NPX:RAINNP:{rain_ms},252,12,56"),
+        &format!("NPX:RAINNP:{rain_ms},248,10,48,2"),
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:55,28,12,110,160").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:72,18,48,105,160").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// E: **tam `mf_e_rain_ms()`** yağmur + kısa turuncu sönüm (süre kırpılmaz).
+/// E: Make It Rain — **pas turuncu / kırmızımsı** alan yağmuru paleti `3`.
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let rain_ms = mf_e_rain_ms().clamp(600, 12_000);
-    let cmd = format!("NPX:RAINNP:{rain_ms},255,12,52");
+    let cmd = format!("NPX:RAINNP:{rain_ms},255,11,54,3");
     if !npx(&serial, led_gen, &cmd).await {
         return;
     }
     let _ = npx(
         &serial,
         led_gen,
-        "NPX:SOLID:200,85,28,210,160",
+        "NPX:SOLID:215,62,22,205,160",
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:42,16,6,85,130").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:48,14,8,85,130").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
@@ -202,6 +202,6 @@ async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
     if !led_visual_current(led_gen) {
         return;
     }
-    let _ = npx(&serial, led_gen, "NPX:SOLID:55,20,8,95,115").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:72,22,10,95,115").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }

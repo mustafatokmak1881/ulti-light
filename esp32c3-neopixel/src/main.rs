@@ -289,18 +289,89 @@ fn warm_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Bullet Time: ağırlıklı turuncu / altın / kırmızı-turuncu (oyundaki ult ateşine yakın).
+/// Miss Fortune Q (Double Up): parlak altın / limon — ikon ve zıplama vurgusu.
+#[inline]
+fn mf_q_rain_drop(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 42 {
+        RGB8::new(255, 245, 140)
+    } else if t < 72 {
+        RGB8::new(255, 210, 70)
+    } else if t < 90 {
+        RGB8::new(255, 165, 45)
+    } else {
+        RGB8::new(255, 255, 220)
+    }
+}
+
+/// Miss Fortune W (Strut): magenta / gül — saldırı hızı buff’ına yakın; turuncu yağmurdan net ayrılır.
+#[inline]
+fn mf_w_rain_drop(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 38 {
+        RGB8::new(255, 45, 130)
+    } else if t < 68 {
+        RGB8::new(255, 95, 175)
+    } else if t < 86 {
+        RGB8::new(235, 30, 110)
+    } else {
+        RGB8::new(255, 185, 215)
+    }
+}
+
+/// Miss Fortune E (Make It Rain): pas / koyu turuncu — yavaşlatma alanı (Q/W’den daha kırmızımsı).
+#[inline]
+fn mf_e_rain_drop(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 36 {
+        RGB8::new(255, 85, 28)
+    } else if t < 64 {
+        RGB8::new(220, 55, 22)
+    } else if t < 84 {
+        RGB8::new(255, 130, 48)
+    } else {
+        RGB8::new(190, 55, 38)
+    }
+}
+
+#[inline]
+fn rain_drop_rgb(palette: u8, mfult_fire: bool, rng: &mut XorShift) -> RGB8 {
+    if mfult_fire {
+        return mfult_fire_bullet(rng);
+    }
+    match palette {
+        1 => mf_q_rain_drop(rng),
+        2 => mf_w_rain_drop(rng),
+        3 => mf_e_rain_drop(rng),
+        _ => warm_bullet(rng),
+    }
+}
+
+#[inline]
+fn rain_mist_rgb(palette: u8, mfult_fire: bool) -> RGB8 {
+    if mfult_fire {
+        return RGB8::new(72, 28, 6);
+    }
+    match palette {
+        1 => RGB8::new(50, 42, 14),
+        2 => RGB8::new(46, 14, 30),
+        3 => RGB8::new(52, 22, 12),
+        _ => RGB8::new(38, 20, 8),
+    }
+}
+
+/// Bullet Time: yoğun **kırmızı-turuncu** koni ateşi — E’nin pas tonundan daha parlak ve keskin.
 #[inline]
 fn mfult_fire_bullet(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;
-    if t < 38 {
-        RGB8::new(255, 115, 18)
+    if t < 40 {
+        RGB8::new(255, 72, 8)
     } else if t < 68 {
-        RGB8::new(255, 85, 12)
+        RGB8::new(255, 105, 14)
     } else if t < 88 {
-        RGB8::new(255, 165, 35)
+        RGB8::new(255, 155, 28)
     } else {
-        RGB8::new(255, 210, 75)
+        RGB8::new(255, 195, 55)
     }
 }
 
@@ -324,6 +395,7 @@ fn add_px(a: RGB8, b: RGB8) -> RGB8 {
 
 /// Make It Rain: önceki kareyi sürükleyerek sönüm + “gökyüzü” ucundan düşen damlalar + ince sis.
 /// Süre **`delay` biriktirerek** ölçülür (`Instant` sapması yok); son %8’de hafif parlaklık düşüşü.
+/// `rain_palette`: 0 = `warm_bullet`; 1 = MF Q altın; 2 = MF W magenta; 3 = MF E pas-turuncu (`NPX:RAIN*` 5. alan).
 fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -334,6 +406,7 @@ fn run_rain<W, F>(
     tick_lo: u16,
     tick_hi: u16,
     mfult_fire_colors: bool,
+    rain_palette: u8,
     allow_preempt: bool,
 ) -> bool
 where
@@ -365,11 +438,7 @@ where
         if rng.next_u32() % 5 == 0 {
             for _ in 0..4 {
                 let j = (rng.next_u32() as usize) % LED_COUNT;
-                let mist = if mfult_fire_colors {
-                    RGB8::new(72, 28, 6)
-                } else {
-                    RGB8::new(38, 20, 8)
-                };
+                let mist = rain_mist_rgb(rain_palette, mfult_fire_colors);
                 frame[j] = add_px(frame[j], mist);
             }
         }
@@ -388,11 +457,7 @@ where
             } else {
                 (rng.next_u32() as usize) % LED_COUNT
             };
-            let c = if mfult_fire_colors {
-                mfult_fire_bullet(&mut rng)
-            } else {
-                warm_bullet(&mut rng)
-            };
+            let c = rain_drop_rgb(rain_palette, mfult_fire_colors, &mut rng);
             frame[i] = add_px(frame[i], c);
             let tail = RGB8::new(c.r * 3 / 10, c.g * 3 / 10, c.b * 3 / 10);
             let j = (i + 1) % LED_COUNT;
@@ -438,8 +503,8 @@ where
         rx_drain,
         acc,
         255,
-        118,
-        22,
+        72,
+        10,
         255,
         8,
         1,
@@ -455,6 +520,7 @@ where
         9,
         60,
         true,
+        0,
         false,
     )
 }
@@ -602,6 +668,7 @@ where
             parse_u16(it.next().unwrap_or("")),
             parse_u16(it.next().unwrap_or("")),
         );
+        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(3);
         if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
             let total = total.clamp(80, 12_000);
             let lo = lo.clamp(12, 200);
@@ -616,6 +683,7 @@ where
                 lo,
                 hi,
                 false,
+                palette,
                 false,
             );
         }
@@ -629,6 +697,7 @@ where
             parse_u16(it.next().unwrap_or("")),
             parse_u16(it.next().unwrap_or("")),
         );
+        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(3);
         if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
             let total = total.clamp(80, 12_000);
             let lo = lo.clamp(12, 200);
@@ -643,6 +712,7 @@ where
                 lo,
                 hi,
                 false,
+                palette,
                 true,
             );
         }
