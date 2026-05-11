@@ -1,6 +1,7 @@
 //! Miss Fortune Q/W/E/R ve **büyücü D/F** — süreler kabaca **oyun verisi** (Mobafire / LoL Wiki).  
 //! **R (Bullet Time):** `NPX:MFULT:ms` — ESP’de tek komutta kanal; masaüstü süre boyunca `sleep`, sonra kuyruk.  
-//! **Q / W:** Her biri **tek kısa FLASH** (yağmur / uzun efekt yok).  
+//! **Q:** Double Up — **üst üste iki çok kısa** altın `FLASH` (~60 ms altı).  
+//! **W:** Strut — **tek** ultra kısa magenta nabız.  
 //! **E:** `RAINNP` palet **3**, tam `ULTI_LIGHT_MF_E_MS`.  
 //! **İnce ayar (isteğe bağlı env):** `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_ULT_MS`.
 
@@ -111,26 +112,32 @@ async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Q: Double Up — **tek kısa** altın nabız.
+/// Q: Double Up — iki vuruş: açık altın → sıkı altın (strip tarafında ~40 ms civarı).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,218,58,232,18,12,1",
+        "NPX:FLASH:255,236,195,190,11,5,1",
     )
     .await
     {
         return;
     }
+    let _ = npx(
+        &serial,
+        led_gen,
+        "NPX:FLASH:255,188,38,218,9,4,1",
+    )
+    .await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// W: Strut — **tek kısa** magenta nabız (uzun yağmur yok).
+/// W: Strut — tek nabız; süre minimal (`on` + `off` ≤ ~14 ms).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,72,160,225,16,10,1",
+        "NPX:FLASH:255,70,158,195,8,5,1",
     )
     .await
     {
