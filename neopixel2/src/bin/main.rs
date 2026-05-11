@@ -13,7 +13,7 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::Rmt;
-use esp_smartled::{smartLedBuffer, SmartLedsAdapter};
+use esp_hal_smartled::{smartLedBuffer, SmartLedsAdapter};
 use smart_leds::{brightness, SmartLedsWrite, RGB8};
 use panic_rtt_target as _;
 
@@ -32,7 +32,7 @@ fn main() -> ! {
 
     rtt_target::rtt_init_defmt!();
 
-    let config = esp_hal::Config::ault().with_cpu_clock(CpuClock::max());
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
     let mut led = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
     let delay = Delay::new();
