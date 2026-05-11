@@ -417,6 +417,15 @@ impl GameMachine {
         self.last_mp = current_mp;
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
+        // Aynı örneklemde yetenek + şampiyona isabet birlikteyse MF LED iki kez üst üste biniyordu
+        // (kısa SOLID/FLASH + kılıç). Miss Fortune iken bu tick’te isabet olayını düşür.
+        if active_player_is_miss_fortune(json)
+            && out
+                .iter()
+                .any(|e| matches!(e, GameplayEvent::AbilityCast { .. }))
+        {
+            out.retain(|e| !matches!(e, GameplayEvent::ChampionStrike));
+        }
         out
     }
 
