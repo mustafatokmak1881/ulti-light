@@ -12,9 +12,9 @@ use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
-use esp_hal::Rmt;
-use esp_hal_smartled::{smartLedBuffer, SmartLedsAdapter};
-use smart_leds::{brightness, SmartLedsWrite, RGB8};
+//use esp_hal::Rmt;
+//use esp_hal_smartled::{smartLedBuffer, SmartLedsAdapter};
+//use smart_leds::{brightness, SmartLedsWrite, RGB8};
 use panic_rtt_target as _;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
