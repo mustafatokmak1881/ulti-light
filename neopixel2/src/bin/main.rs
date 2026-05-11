@@ -40,10 +40,10 @@ fn main() -> ! {
     loop {
         led.set_low();
         info!("LED ON");
-        delay.delay_millis(800);
+        delay.delay_millis(700);
         led.set_high();
         info!("LED OFF");
-        delay.delay_millis(200);
+        delay.delay_millis(300);
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
