@@ -196,6 +196,116 @@ where
 }
 
 #[inline]
+fn chase_soft_tail_weight(tail_idx: usize) -> u16 {
+    match tail_idx {
+        0 => 255,
+        1 => 168,
+        2 => 98,
+        3 => 44,
+        4 => 18,
+        _ => 0,
+    }
+}
+
+/// Geniş kuyruklu dönüş — tek piksel yerine yumuşak komet; `CHASE`’e göre daha “profesyonel”.
+fn run_chase_soft<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    step_ms: u16,
+    loops: u16,
+    allow_preempt: bool,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let off = RGB8::new(0, 0, 0);
+    let step_ms = step_ms.max(12).min(220);
+    let loops = loops.max(1).min(400);
+    const TAIL: usize = 5;
+    for _ in 0..loops {
+        for i in 0..LED_COUNT {
+            let mut frame = [off; LED_COUNT];
+            for t in 0..TAIL {
+                let idx = (i + LED_COUNT - t) % LED_COUNT;
+                let w = chase_soft_tail_weight(t);
+                if w > 0 {
+                    frame[idx] = scale_rgb(r, g, b, w, 255);
+                }
+            }
+            write_frame(led, &frame, brightness_level);
+            let slice = step_ms as u32;
+            if allow_preempt {
+                if interruptible_ms(delay, rx_drain, acc, slice) {
+                    return true;
+                }
+            } else {
+                blocking_ms(delay, slice);
+            }
+        }
+    }
+    false
+}
+
+/// Tek renk üzerinde üçgen parlaklık (nefes); süre ve periyot ms.
+fn run_breathe<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    r: u8,
+    g: u8,
+    b: u8,
+    brightness_level: u8,
+    period_ms: u32,
+    total_ms: u32,
+    allow_preempt: bool,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let period_ms = period_ms.max(200).min(8000);
+    let total_ms = total_ms.max(80).min(12_000);
+    const SLICE: u32 = 18;
+    let mut elapsed = 0u32;
+    while elapsed < total_ms {
+        let pos = elapsed % period_ms;
+        let half = period_ms / 2;
+        let level: u8 = if half == 0 {
+            255
+        } else if pos < half {
+            ((pos as u64 * 255 / half as u64).min(255)) as u8
+        } else {
+            let down = pos - half;
+            let span = period_ms.saturating_sub(half).max(1);
+            (255u32.saturating_sub((down as u32 * 255 / span).min(255))) as u8
+        };
+        let c = scale_rgb(r, g, b, level as u16, 255);
+        let frame = [c; LED_COUNT];
+        write_frame(led, &frame, brightness_level);
+        let wait = SLICE.min(total_ms.saturating_sub(elapsed)).max(1);
+        if allow_preempt {
+            if interruptible_ms(delay, rx_drain, acc, wait) {
+                return true;
+            }
+        } else {
+            blocking_ms(delay, wait);
+        }
+        elapsed += wait;
+    }
+    false
+}
+
+#[inline]
 fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
     if den == 0 {
         return RGB8::new(0, 0, 0);
@@ -482,7 +592,74 @@ where
     false
 }
 
-/// Miss Fortune R: kısa VOUT + tam süre yağmur — **tek NPX satırı** (masaüstünde yield arası yok).
+#[inline]
+fn mfult_stream_color(phase: u32, slot: u32) -> RGB8 {
+    let x = phase.wrapping_add(slot).wrapping_mul(19);
+    match (x % 6) as u8 {
+        0 => RGB8::new(255, 68, 8),
+        1 => RGB8::new(255, 98, 14),
+        2 => RGB8::new(255, 132, 24),
+        3 => RGB8::new(255, 162, 36),
+        4 => RGB8::new(255, 84, 12),
+        _ => RGB8::new(255, 52, 6),
+    }
+}
+
+/// Bullet Time gövdesi: RNG’siz, sabit ritimli ateş — yağmurdan farklı okunur.
+fn run_mfult_stream<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    _rx_drain: &mut F,
+    _acc: &mut LineAccumulator,
+    channel_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    let mut prev = [RGB8::new(0, 0, 0); LED_COUNT];
+    let mut spent = 0u32;
+    let mut phase = 0u32;
+    const TICK: u32 = 40;
+    let channel_ms = channel_ms.max(1);
+
+    while spent < channel_ms {
+        let pct = spent.saturating_mul(100) / channel_ms;
+        let br_scale: u16 = if pct > 92 {
+            ((100u32.saturating_sub(pct as u32)) * 255 / 8).max(55) as u16
+        } else {
+            255
+        };
+        let eff_br = ((255u16 * br_scale) / 255).max(10) as u8;
+
+        let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
+        for i in 0..LED_COUNT {
+            frame[i] = decay_px(prev[i]);
+        }
+
+        for slot in 0..3u32 {
+            let idx =
+                ((phase.wrapping_mul(5)).wrapping_add(slot.wrapping_mul(11)) % LED_COUNT as u32)
+                    as usize;
+            let c = mfult_stream_color(phase, slot);
+            frame[idx] = add_px(frame[idx], c);
+            let tail = RGB8::new(c.r * 2 / 5, c.g * 2 / 5, c.b * 2 / 5);
+            let j = (idx + 1) % LED_COUNT;
+            frame[j] = add_px(frame[j], tail);
+        }
+
+        prev = frame;
+        write_frame(led, &frame, eff_br);
+        let step = TICK.min(channel_ms.saturating_sub(spent)).max(1);
+        blocking_ms(delay, step);
+        spent += step;
+        phase = phase.wrapping_add(1);
+    }
+    false
+}
+
+/// Miss Fortune R: yumuşak VOUT + **deterministik** ateş akışı — **tek NPX satırı** (`MFULT`).
 fn run_mfult_channel<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -496,33 +673,21 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.clear_pending_build();
-    // RX ile kesme yok: host’un gönderdiği SOLID/CLEAR/Q satırları yağmuru kısaltamaz.
+    // RX ile kesme yok: host’un gönderdiği SOLID/CLEAR/Q satırları akışı kısaltamaz.
     let _ = run_vout_cone(
         led,
         delay,
         rx_drain,
         acc,
         255,
-        72,
-        10,
-        255,
-        8,
-        1,
+        92,
+        18,
+        238,
+        13,
+        2,
         false,
     );
-    run_rain(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        channel_ms,
-        255,
-        9,
-        60,
-        true,
-        0,
-        false,
-    )
+    run_mfult_stream(led, delay, rx_drain, acc, channel_ms)
 }
 
 fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
@@ -609,6 +774,65 @@ where
         {
             let _ = run_flash(
                 led, delay, rx_drain, acc, r, g, b, br, on_ms, off_ms, count,
+            );
+        }
+        return;
+    }
+    // Yumuşak kuyruklu dönüş — RX kesmesin diye `CHASESNP` (`allow_preempt = false`).
+    if let Some(args) = rest.strip_prefix("CHASESNP:") {
+        let mut it = args.split(',');
+        let (r, g, b, br, step_ms, loops) = (
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+            parse_u16(it.next().unwrap_or("")),
+        );
+        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(loops)) =
+            (r, g, b, br, step_ms, loops)
+        {
+            let _ = run_chase_soft(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                r,
+                g,
+                b,
+                br,
+                step_ms,
+                loops.max(1),
+                false,
+            );
+        }
+        return;
+    }
+    if let Some(args) = rest.strip_prefix("BREATHENP:") {
+        let mut it = args.split(',');
+        let (r, g, b, br, period_ms, total_ms) = (
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u8(it.next().unwrap_or("")),
+            parse_u32(it.next().unwrap_or("")),
+            parse_u32(it.next().unwrap_or("")),
+        );
+        if let (Some(r), Some(g), Some(b), Some(br), Some(period_ms), Some(total_ms)) =
+            (r, g, b, br, period_ms, total_ms)
+        {
+            let _ = run_breathe(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                r,
+                g,
+                b,
+                br,
+                period_ms,
+                total_ms,
+                false,
             );
         }
         return;
