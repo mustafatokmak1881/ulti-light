@@ -196,160 +196,6 @@ where
 }
 
 #[inline]
-fn chase_soft_tail_weight(tail_idx: usize) -> u16 {
-    match tail_idx {
-        0 => 255,
-        1 => 168,
-        2 => 98,
-        3 => 44,
-        4 => 18,
-        _ => 0,
-    }
-}
-
-/// Geniş kuyruklu dönüş — tek piksel yerine yumuşak komet; `CHASE`’e göre daha “profesyonel”.
-fn run_chase_soft<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    rx_drain: &mut F,
-    acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    loops: u16,
-    allow_preempt: bool,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let off = RGB8::new(0, 0, 0);
-    let step_ms = step_ms.max(12).min(220);
-    let loops = loops.max(1).min(400);
-    const TAIL: usize = 5;
-    for _ in 0..loops {
-        for i in 0..LED_COUNT {
-            let mut frame = [off; LED_COUNT];
-            for t in 0..TAIL {
-                let idx = (i + LED_COUNT - t) % LED_COUNT;
-                let w = chase_soft_tail_weight(t);
-                if w > 0 {
-                    frame[idx] = scale_rgb(r, g, b, w, 255);
-                }
-            }
-            write_frame(led, &frame, brightness_level);
-            let slice = step_ms as u32;
-            if allow_preempt {
-                if interruptible_ms(delay, rx_drain, acc, slice) {
-                    return true;
-                }
-            } else {
-                blocking_ms(delay, slice);
-            }
-        }
-    }
-    false
-}
-
-/// `CHASESNP` ile aynı komet; **duvar saati** `total_ms` dolana kadar adım adım döner (tur sayısı tahmini yok).
-fn run_chase_soft_duration<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    _rx_drain: &mut F,
-    _acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    total_ms: u32,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let step_ms_u32 = step_ms.max(12).min(220) as u32;
-    let total_ms = total_ms.clamp(80, 12_000);
-    let off = RGB8::new(0, 0, 0);
-    const TAIL: usize = 5;
-    let mut elapsed = 0u32;
-    let mut pos: usize = 0;
-
-    while elapsed < total_ms {
-        let i = pos % LED_COUNT;
-        let mut frame = [off; LED_COUNT];
-        for t in 0..TAIL {
-            let idx = (i + LED_COUNT - t) % LED_COUNT;
-            let w = chase_soft_tail_weight(t);
-            if w > 0 {
-                frame[idx] = scale_rgb(r, g, b, w, 255);
-            }
-        }
-        write_frame(led, &frame, brightness_level);
-        let wait = step_ms_u32.min(total_ms.saturating_sub(elapsed)).max(1);
-        blocking_ms(delay, wait);
-        elapsed += wait;
-        pos += 1;
-    }
-    false
-}
-
-/// Tek renk üzerinde üçgen parlaklık (nefes); süre ve periyot ms.
-fn run_breathe<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    rx_drain: &mut F,
-    acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    period_ms: u32,
-    total_ms: u32,
-    allow_preempt: bool,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let period_ms = period_ms.max(200).min(8000);
-    let total_ms = total_ms.max(80).min(12_000);
-    const SLICE: u32 = 18;
-    let mut elapsed = 0u32;
-    while elapsed < total_ms {
-        let pos = elapsed % period_ms;
-        let half = period_ms / 2;
-        let level: u8 = if half == 0 {
-            255
-        } else if pos < half {
-            ((pos as u64 * 255 / half as u64).min(255)) as u8
-        } else {
-            let down = pos - half;
-            let span = period_ms.saturating_sub(half).max(1);
-            (255u32.saturating_sub((down as u32 * 255 / span).min(255))) as u8
-        };
-        let c = scale_rgb(r, g, b, level as u16, 255);
-        let frame = [c; LED_COUNT];
-        write_frame(led, &frame, brightness_level);
-        let wait = SLICE.min(total_ms.saturating_sub(elapsed)).max(1);
-        if allow_preempt {
-            if interruptible_ms(delay, rx_drain, acc, wait) {
-                return true;
-            }
-        } else {
-            blocking_ms(delay, wait);
-        }
-        elapsed += wait;
-    }
-    false
-}
-
-#[inline]
 fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
     if den == 0 {
         return RGB8::new(0, 0, 0);
@@ -443,89 +289,18 @@ fn warm_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Miss Fortune Q (Double Up): parlak altın / limon — ikon ve zıplama vurgusu.
-#[inline]
-fn mf_q_rain_drop(rng: &mut XorShift) -> RGB8 {
-    let t = rng.next_u32() % 100;
-    if t < 42 {
-        RGB8::new(255, 245, 140)
-    } else if t < 72 {
-        RGB8::new(255, 210, 70)
-    } else if t < 90 {
-        RGB8::new(255, 165, 45)
-    } else {
-        RGB8::new(255, 255, 220)
-    }
-}
-
-/// Miss Fortune W (Strut): magenta / gül — saldırı hızı buff’ına yakın; turuncu yağmurdan net ayrılır.
-#[inline]
-fn mf_w_rain_drop(rng: &mut XorShift) -> RGB8 {
-    let t = rng.next_u32() % 100;
-    if t < 38 {
-        RGB8::new(255, 45, 130)
-    } else if t < 68 {
-        RGB8::new(255, 95, 175)
-    } else if t < 86 {
-        RGB8::new(235, 30, 110)
-    } else {
-        RGB8::new(255, 185, 215)
-    }
-}
-
-/// Miss Fortune E (Make It Rain): pas / koyu turuncu — yavaşlatma alanı (Q/W’den daha kırmızımsı).
-#[inline]
-fn mf_e_rain_drop(rng: &mut XorShift) -> RGB8 {
-    let t = rng.next_u32() % 100;
-    if t < 36 {
-        RGB8::new(255, 85, 28)
-    } else if t < 64 {
-        RGB8::new(220, 55, 22)
-    } else if t < 84 {
-        RGB8::new(255, 130, 48)
-    } else {
-        RGB8::new(190, 55, 38)
-    }
-}
-
-#[inline]
-fn rain_drop_rgb(palette: u8, mfult_fire: bool, rng: &mut XorShift) -> RGB8 {
-    if mfult_fire {
-        return mfult_fire_bullet(rng);
-    }
-    match palette {
-        1 => mf_q_rain_drop(rng),
-        2 => mf_w_rain_drop(rng),
-        3 => mf_e_rain_drop(rng),
-        _ => warm_bullet(rng),
-    }
-}
-
-#[inline]
-fn rain_mist_rgb(palette: u8, mfult_fire: bool) -> RGB8 {
-    if mfult_fire {
-        return RGB8::new(72, 28, 6);
-    }
-    match palette {
-        1 => RGB8::new(50, 42, 14),
-        2 => RGB8::new(46, 14, 30),
-        3 => RGB8::new(52, 22, 12),
-        _ => RGB8::new(38, 20, 8),
-    }
-}
-
-/// Bullet Time: yoğun **kırmızı-turuncu** koni ateşi — E’nin pas tonundan daha parlak ve keskin.
+/// Bullet Time: ağırlıklı turuncu / altın / kırmızı-turuncu (oyundaki ult ateşine yakın).
 #[inline]
 fn mfult_fire_bullet(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;
-    if t < 40 {
-        RGB8::new(255, 72, 8)
+    if t < 38 {
+        RGB8::new(255, 115, 18)
     } else if t < 68 {
-        RGB8::new(255, 105, 14)
+        RGB8::new(255, 85, 12)
     } else if t < 88 {
-        RGB8::new(255, 155, 28)
+        RGB8::new(255, 165, 35)
     } else {
-        RGB8::new(255, 195, 55)
+        RGB8::new(255, 210, 75)
     }
 }
 
@@ -549,7 +324,6 @@ fn add_px(a: RGB8, b: RGB8) -> RGB8 {
 
 /// Make It Rain: önceki kareyi sürükleyerek sönüm + “gökyüzü” ucundan düşen damlalar + ince sis.
 /// Süre **`delay` biriktirerek** ölçülür (`Instant` sapması yok); son %8’de hafif parlaklık düşüşü.
-/// `rain_palette`: 0 = `warm_bullet`; 1 = MF Q altın; 2 = MF W magenta; 3 = MF E pas-turuncu (`NPX:RAIN*` 5. alan).
 fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -560,7 +334,6 @@ fn run_rain<W, F>(
     tick_lo: u16,
     tick_hi: u16,
     mfult_fire_colors: bool,
-    rain_palette: u8,
     allow_preempt: bool,
 ) -> bool
 where
@@ -592,7 +365,11 @@ where
         if rng.next_u32() % 5 == 0 {
             for _ in 0..4 {
                 let j = (rng.next_u32() as usize) % LED_COUNT;
-                let mist = rain_mist_rgb(rain_palette, mfult_fire_colors);
+                let mist = if mfult_fire_colors {
+                    RGB8::new(72, 28, 6)
+                } else {
+                    RGB8::new(38, 20, 8)
+                };
                 frame[j] = add_px(frame[j], mist);
             }
         }
@@ -611,7 +388,11 @@ where
             } else {
                 (rng.next_u32() as usize) % LED_COUNT
             };
-            let c = rain_drop_rgb(rain_palette, mfult_fire_colors, &mut rng);
+            let c = if mfult_fire_colors {
+                mfult_fire_bullet(&mut rng)
+            } else {
+                warm_bullet(&mut rng)
+            };
             frame[i] = add_px(frame[i], c);
             let tail = RGB8::new(c.r * 3 / 10, c.g * 3 / 10, c.b * 3 / 10);
             let j = (i + 1) % LED_COUNT;
@@ -636,80 +417,7 @@ where
     false
 }
 
-#[inline]
-fn mfult_stream_color(phase: u32, slot: u32) -> RGB8 {
-    // Orta akışta ara sıra mavi parıltı; çoğunlukla sıcak turuncu (E pas tonundan farklı).
-    if slot == 1 && phase.wrapping_rem(15) == 0 {
-        return RGB8::new(70, 178, 255);
-    }
-    let mix = phase.wrapping_add(slot.wrapping_mul(23));
-    let x = mix.wrapping_mul(29);
-    match (x % 7) as u8 {
-        0 => RGB8::new(255, 125, 28),
-        1 => RGB8::new(255, 148, 42),
-        2 => RGB8::new(255, 95, 14),
-        3 => RGB8::new(255, 165, 52),
-        4 => RGB8::new(255, 110, 22),
-        5 => RGB8::new(255, 138, 35),
-        _ => RGB8::new(255, 82, 12),
-    }
-}
-
-/// Bullet Time gövdesi: RNG’siz, sabit ritimli ateş — yağmurdan farklı okunur.
-fn run_mfult_stream<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    _rx_drain: &mut F,
-    _acc: &mut LineAccumulator,
-    channel_ms: u32,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let mut prev = [RGB8::new(0, 0, 0); LED_COUNT];
-    let mut spent = 0u32;
-    let mut phase = 0u32;
-    const TICK: u32 = 40;
-    let channel_ms = channel_ms.max(1);
-
-    while spent < channel_ms {
-        let pct = spent.saturating_mul(100) / channel_ms;
-        let br_scale: u16 = if pct > 92 {
-            ((100u32.saturating_sub(pct as u32)) * 255 / 8).max(55) as u16
-        } else {
-            255
-        };
-        let eff_br = ((255u16 * br_scale) / 255).max(10) as u8;
-
-        let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
-        for i in 0..LED_COUNT {
-            frame[i] = decay_px(prev[i]);
-        }
-
-        for slot in 0..3u32 {
-            let idx =
-                ((phase.wrapping_mul(5)).wrapping_add(slot.wrapping_mul(11)) % LED_COUNT as u32)
-                    as usize;
-            let c = mfult_stream_color(phase, slot);
-            frame[idx] = add_px(frame[idx], c);
-            let tail = RGB8::new(c.r * 2 / 5, c.g * 2 / 5, c.b * 2 / 5);
-            let j = (idx + 1) % LED_COUNT;
-            frame[j] = add_px(frame[j], tail);
-        }
-
-        prev = frame;
-        write_frame(led, &frame, eff_br);
-        let step = TICK.min(channel_ms.saturating_sub(spent)).max(1);
-        blocking_ms(delay, step);
-        spent += step;
-        phase = phase.wrapping_add(1);
-    }
-    false
-}
-
-/// Miss Fortune R: yumuşak VOUT + **deterministik** ateş akışı — **tek NPX satırı** (`MFULT`).
+/// Miss Fortune R: kısa VOUT + tam süre yağmur — **tek NPX satırı** (masaüstünde yield arası yok).
 fn run_mfult_channel<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -723,21 +431,32 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.clear_pending_build();
-    // RX ile kesme yok: host’un gönderdiği SOLID/CLEAR/Q satırları akışı kısaltamaz.
+    // RX ile kesme yok: host’un gönderdiği SOLID/CLEAR/Q satırları yağmuru kısaltamaz.
     let _ = run_vout_cone(
         led,
         delay,
         rx_drain,
         acc,
         255,
-        132,
-        38,
-        235,
-        13,
-        2,
+        118,
+        22,
+        255,
+        8,
+        1,
         false,
     );
-    run_mfult_stream(led, delay, rx_drain, acc, channel_ms)
+    run_rain(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        channel_ms,
+        255,
+        9,
+        60,
+        true,
+        false,
+    )
 }
 
 fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
@@ -828,93 +547,6 @@ where
         }
         return;
     }
-    // Yumuşak kuyruklu dönüş — süre tabanlı (`CHASESNPD`) veya tur sayılı (`CHASESNP`); RX kesmesin.
-    if let Some(args) = rest.strip_prefix("CHASESNPD:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, total_ms) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(total_ms)) =
-            (r, g, b, br, step_ms, total_ms)
-        {
-            let _ = run_chase_soft_duration(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                step_ms,
-                total_ms,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("CHASESNP:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, loops) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(loops)) =
-            (r, g, b, br, step_ms, loops)
-        {
-            let _ = run_chase_soft(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                step_ms,
-                loops.max(1),
-                false,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("BREATHENP:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, period_ms, total_ms) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(period_ms), Some(total_ms)) =
-            (r, g, b, br, period_ms, total_ms)
-        {
-            let _ = run_breathe(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                period_ms,
-                total_ms,
-                false,
-            );
-        }
-        return;
-    }
     if let Some(args) = rest.strip_prefix("CHASE:") {
         let mut it = args.split(',');
         let (r, g, b, br, step_ms, loops) = (
@@ -970,7 +602,6 @@ where
             parse_u16(it.next().unwrap_or("")),
             parse_u16(it.next().unwrap_or("")),
         );
-        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(3);
         if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
             let total = total.clamp(80, 12_000);
             let lo = lo.clamp(12, 200);
@@ -985,7 +616,6 @@ where
                 lo,
                 hi,
                 false,
-                palette,
                 false,
             );
         }
@@ -999,7 +629,6 @@ where
             parse_u16(it.next().unwrap_or("")),
             parse_u16(it.next().unwrap_or("")),
         );
-        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(3);
         if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
             let total = total.clamp(80, 12_000);
             let lo = lo.clamp(12, 200);
@@ -1014,7 +643,6 @@ where
                 lo,
                 hi,
                 false,
-                palette,
                 true,
             );
         }
