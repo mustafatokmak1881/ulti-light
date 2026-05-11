@@ -3,7 +3,7 @@
 //! **D / F:** büyücü slotları — mevcut kısa efektler.  
 //! `take_led_generation` + `yield_now`.  
 //! **İnce ayar:** `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_E_CHASE_STEP_MS`, `ULTI_LIGHT_MF_ULT_MS`.  
-//! **Q / W:** Tek **`FLASH`** — fotoğraf flaşı gibi bir kez (`count = 1`). **E:** `NPX:CHASESNPD` — tam `ULTI_LIGHT_MF_E_MS`.
+//! **Q / W:** Tek **kısa `SOLID`** parlama (~6 ms) — `FLASH` gibi on+off iki faz değil; fotoğraf flaşı gibi tek “patlak”.
 
 use std::time::Duration;
 
@@ -121,12 +121,12 @@ async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Q: Double Up — xenon flaş hissi: sıcak beyaz, tek çevrim (`on` kısa, `off` kısa).
+/// Q — tek enstantane parlama (`FLASH` değil: uzun hissettiren on+off döngüsü yok).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,250,235,252,9,5,1",
+        "NPX:SOLID:255,242,220,198,6",
     )
     .await
     {
@@ -135,12 +135,12 @@ async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// W: Strut — tek pembe flaş patlaması (Q ile aynı süre siparişi).
+/// W — tek enstantane pembe parlama (ms strip üzerinde ≈6 ms).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:255,78,168,238,9,5,1",
+        "NPX:SOLID:255,70,168,188,6",
     )
     .await
     {
