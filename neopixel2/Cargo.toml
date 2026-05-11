@@ -18,6 +18,7 @@ esp-bootloader-esp-idf = { version = "0.5.0", features = ["defmt", "esp32c3"] }
 critical-section = "1.2.0"
 panic-rtt-target = { version = "0.2.0", features = ["defmt"] }
 rtt-target       = { version = "0.6.2", features = ["defmt"] }
+smart-leds = "0.4.0"
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
