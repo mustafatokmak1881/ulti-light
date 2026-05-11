@@ -413,20 +413,29 @@ impl GameMachine {
             if !ability_fired {
                 self.detect_basic_attack_damage(json, &mut out);
             }
-            self.detect_champion_strike(json, &mut out);
+            // Büyücü D/F önce: aynı örneklemde hasar artışı `ChampionStrike` üretirse MF LED iki kez
+            // (summoner görevi + kılıç) binmesin diye `last_miss_fortune_ability_led` güncel kalsın.
             self.detect_summoner_casts(json, summoner_spell_doc, &mut out);
+            self.detect_champion_strike(json, &mut out);
             self.last_cd = cds;
         }
 
         self.last_mp = current_mp;
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
-        // Aynı örneklemde yetenek + şampiyona isabet birlikteyse MF LED iki kez üst üste biniyordu
+        // Aynı örneklemde yetenek veya büyücü + şampiyona isabet birlikteyse MF LED iki kez üst üste biniyordu
         // (kısa SOLID/FLASH + kılıç). Miss Fortune iken bu tick’te isabet olayını düşür.
         if active_player_is_miss_fortune(json)
-            && out
-                .iter()
-                .any(|e| matches!(e, GameplayEvent::AbilityCast { .. }))
+            && out.iter().any(|e| {
+                matches!(e, GameplayEvent::AbilityCast { .. })
+                    || matches!(
+                        e,
+                        GameplayEvent::SummonerCast {
+                            miss_fortune_ability_leds: true,
+                            ..
+                        }
+                    )
+            })
         {
             out.retain(|e| !matches!(e, GameplayEvent::ChampionStrike));
         }
