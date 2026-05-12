@@ -47,16 +47,16 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
         }
         Milestone::LobbyOrQueueWaiting { .. } => {
             let _span = EffectSpan::begin("lcu_lobby_or_queue_waiting");
-            // Lobi / kuyruk: sıcak amber yavaş chase
+            // Lobi / kuyruk: sıcak amber — dönüş yok (CHASE kaldırıldı).
             let _ = take_led_generation(serial);
-            let _ = serial.send_line("NPX:CHASE:255,160,40,230,40,4");
+            let _ = serial.send_line("NPX:FLASH:255,160,40,230,32,28,2");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampSelectEntered => {
             let _span = EffectSpan::begin("lcu_champ_select_entered");
-            // Pick ekranı: mor-lavanta ambient
+            // Pick ekranı: mor-lavanta — dönüş yok.
             let _ = take_led_generation(serial);
-            let _ = serial.send_line("NPX:CHASE:160,100,255,210,45,3");
+            let _ = serial.send_line("NPX:FLASH:160,100,255,210,38,32,2");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampionLocked { champion_id } => {
@@ -67,7 +67,7 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
                 "NPX:FLASH:{r},{g},{b},245,55,55,3"
             ));
             let _ = serial.send_line(&format!(
-                "NPX:CHASE:{r},{g},{b},235,22,2"
+                "NPX:FLASH:{r},{g},{b},235,40,36,2"
             ));
             let _ = serial.send_line("NPX:CLEAR");
         }
@@ -75,7 +75,7 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             let _span = EffectSpan::begin("lcu_exited_match_to_client");
             // Maçtan çıkıp istemci / lobi: sakin teal–beyaz “eve dönüş”
             let _ = take_led_generation(serial);
-            let _ = serial.send_line("NPX:CHASE:50,190,215,215,32,4");
+            let _ = serial.send_line("NPX:FLASH:50,190,215,215,36,32,2");
             let _ = serial.send_line("NPX:FLASH:210,235,255,195,45,50,2");
             let _ = serial.send_line("NPX:SOLID:30,120,150,120,180");
             let _ = serial.send_line("NPX:CLEAR");
@@ -86,13 +86,13 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             if *won {
                 let _ = serial.send_line("NPX:SOLID:30,255,95,255,180");
                 let _ = serial.send_line("NPX:FLASH:255,245,80,245,38,34,4");
-                let _ = serial.send_line("NPX:CHASE:70,255,130,240,24,10");
+                let _ = serial.send_line("NPX:FLASH:70,255,130,240,32,28,2");
                 let _ = serial.send_line("NPX:FLASH:240,255,255,230,48,40,3");
                 let _ = serial.send_line("NPX:SOLID:40,200,100,200,420");
             } else {
                 let _ = serial.send_line("NPX:SOLID:90,40,120,245,220");
                 let _ = serial.send_line("NPX:FLASH:140,80,200,200,95,95,2");
-                let _ = serial.send_line("NPX:CHASE:60,55,110,175,38,6");
+                let _ = serial.send_line("NPX:FLASH:60,55,110,175,40,36,2");
                 let _ = serial.send_line("NPX:FLASH:40,50,95,150,120,130,2");
                 let _ = serial.send_line("NPX:SOLID:15,25,55,95,650");
             }

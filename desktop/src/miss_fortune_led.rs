@@ -1,195 +1,93 @@
-//! Miss Fortune Q/W/E/R ve **büyücü D/F** — süreler kabaca **oyun verisi** (Mobafire / LoL Wiki).  
-//! **R:** `NPX:MFULT`; masaüstü kanal süresi kadar bekleyip kuyruk.  
-//! **D / F:** büyücü slotları — mevcut kısa efektler.  
-//! `take_led_generation` + `yield_now`.  
-//! **İnce ayar:** `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_E_CHASE_STEP_MS`, `ULTI_LIGHT_MF_ULT_MS`.  
-//! **Q / W:** Tek **`FLASH`**, `count=1` — **Q** altın, **W** mor. **E** ~3 sn koyu göktaşı yağmuru (`ULTI_LIGHT_MF_E_MS`).
+//! Miss Fortune — **Q/W:** `NPX:BLIP` (nesil + `led_visual_current`: hızlı kesişim).  
+//! **E/R:** `RAINNP` uzun yağmur — **aynı turda async gecikmesinde nesil kaybolmasın** diye komut,
+//! `take_led_generation` sonrası **hemen senkron** `send_line` (E/R `npx` nesil filtresi yok).
+//! Süre: `ULTI_LIGHT_MF_E_MS` (varsayılan **~5.8 sn**), `ULTI_LIGHT_MF_ULT_MS` (varsayılan ~4.8 sn).
 
 use std::time::Duration;
 
 use tokio::task::yield_now;
 
 use crate::effect_log::EffectSpan;
-use crate::led_preempt::{led_visual_current, take_led_generation};
+use crate::led_preempt::{take_led_generation, led_visual_current};
 use crate::serial_link::AutoSerialPort;
-use crate::services::live_game::{AbilitySlot, SummonerSlot};
+use crate::services::live_game::AbilitySlot;
 
-/// Make It Rain (E) — `CHASESNPD` süresi (ms); oyunda alan **~3 sn** (`ULTI_LIGHT_MF_E_MS`).
 fn mf_e_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (2_500..=6_500).contains(&n))
-        .unwrap_or(3_000)
+        .filter(|&n| (2_500..=10_000).contains(&n))
+        .unwrap_or(5_800)
 }
 
-/// Bullet Time (R) kanal süresi — varsayılan **3 sn**; daha kısa env değerleri yok sayılır (ESP önlem kesmesi için masaüstü de aynı süre bekler).
 fn mf_ult_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_ULT_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (3_000..=8_000).contains(&n))
-        .unwrap_or(3_000)
+        .filter(|&n| (3_000..=10_000).contains(&n))
+        .unwrap_or(4_800)
 }
 
-/// Make It Rain — yumuşak chase adımı (ESP `CHASESNPD` ile uyumlu).
-fn mf_e_chase_step_ms() -> u32 {
-    std::env::var("ULTI_LIGHT_MF_E_CHASE_STEP_MS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .filter(|&n| (28..=90).contains(&n))
-        .unwrap_or(52)
-}
-
+/// Kısa efektler: nesil geçerli değilse gönderme (önceki uzun efekt iptal).
 #[inline]
 async fn npx(serial: &AutoSerialPort, led_gen: u64, line: &str) -> bool {
     if !led_visual_current(led_gen) {
         return false;
     }
     let ok = serial.send_line(line);
-    // Aynı poll içinde ardışık satırlar gönderilmesin; yeni yetenek CLEAR’ı araya sokabilsin.
     yield_now().await;
     ok
 }
 
-pub fn spawn_miss_fortune_summoner(serial: AutoSerialPort, slot: SummonerSlot) {
-    let led_gen = take_led_generation(&serial);
-    match slot {
-        SummonerSlot::D => {
-            tokio::spawn(async move { run_mf_summoner_d(serial, led_gen).await });
-        }
-        SummonerSlot::F => {
-            tokio::spawn(async move { run_mf_summoner_f(serial, led_gen).await });
-        }
-    }
-}
-
 pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
-    let led_gen = take_led_generation(&serial);
     match slot {
         AbilitySlot::Q => {
+            let led_gen = take_led_generation(&serial);
             tokio::spawn(async move { run_mf_q(serial, led_gen).await });
         }
         AbilitySlot::W => {
+            let led_gen = take_led_generation(&serial);
             tokio::spawn(async move { run_mf_w(serial, led_gen).await });
         }
-        AbilitySlot::E => {
-            tokio::spawn(async move { run_mf_e(serial, led_gen).await });
-        }
-        AbilitySlot::R => {
-            tokio::spawn(async move { run_mf_r(serial, led_gen).await });
-        }
+        AbilitySlot::E => spawn_mf_e_rain(serial),
+        AbilitySlot::R => spawn_mf_r_rain(serial),
     }
 }
 
-/// D yuvası (çoğunlukla Flash): çok kısa beyaz + **ince adım** CHASE + altın kıvılcım.
-async fn run_mf_summoner_d(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_summoner_d_flash_chase");
-    if !npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:255,255,255,255,12,8,1",
-    )
-    .await
-    {
-        return;
-    }
-    let _ = npx(&serial, led_gen, "NPX:FLASH:240,248,255,255,8,6,1").await;
-    let _ = npx(&serial, led_gen, "NPX:CHASE:255,255,255,255,3,2").await;
-    let _ = npx(&serial, led_gen, "NPX:FLASH:255,175,35,255,14,10,1").await;
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
-}
-
-/// F yuvası (çoğunlukla Heal): yumuşak **yeşil‑mint** nabız — can doluyor hissi.
-async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_summoner_f_heal_mint");
-    if !npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:110,255,175,200,22,18,2",
-    )
-    .await
-    {
-        return;
-    }
-    let _ = npx(&serial, led_gen, "NPX:SOLID:95,255,185,200,95").await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:150,255,215,235,130").await;
-    let _ = npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:210,255,235,245,32,28,2",
-    )
-    .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:45,95,70,100,110").await;
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
-}
-
-/// Q — Double Up: tek flaş (`FLASH` ×1), sıcak **altın / madeni para** tonu (W’deki soğuk morla zıt).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_q_double_up_flash");
-    if !npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:255,195,55,248,20,14,1",
-    )
-    .await
-    {
-        return;
-    }
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+    let _span = EffectSpan::begin("mf_q");
+    let _ = npx(&serial, led_gen, "NPX:BLIP:235,175,45,255,8").await;
 }
 
-/// W — Strut: tek flaş (`FLASH` ×1), **soğuk mor / eflatun** (Q altınından bariz ayrışır, MF hız buff hissi).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_w_strut_flash");
-    if !npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:165,85,255,242,20,14,1",
-    )
-    .await
-    {
-        return;
-    }
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+    let _span = EffectSpan::begin("mf_w");
+    let _ = npx(&serial, led_gen, "NPX:BLIP:155,55,205,255,8").await;
 }
 
-/// E: Make It Rain — **~3 sn** koyu göktaşı / ember yağmuru (`CHASESNPD` = `mf_e_rain_ms()`).
-async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_e_make_it_rain");
-    let total_ms = mf_e_rain_ms().clamp(600, 12_000);
-    let step = mf_e_chase_step_ms();
-    if !npx(
-        &serial,
-        led_gen,
-        "NPX:FLASH:118,32,8,130,26,20,1",
-    )
-    .await
-    {
-        return;
-    }
-    let _ = npx(
-        &serial,
-        led_gen,
-        &format!("NPX:CHASESNPD:88,22,6,218,{step},{total_ms}"),
-    )
-    .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:24,7,4,78,160").await;
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+fn spawn_mf_e_rain(serial: AutoSerialPort) {
+    let span = EffectSpan::begin("mf_e");
+    let _ = take_led_generation(&serial);
+    let ms = mf_e_rain_ms().clamp(3_500, 10_000);
+    let cmd = format!("NPX:RAINNP:{ms},218,14,32,4,0");
+    let _ = serial.send_line(&cmd);
+    let wait_ms = u64::from(ms).saturating_add(280);
+    tokio::spawn(async move {
+        let _span = span;
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+    });
 }
 
-/// R: Bullet Time — `MFULT` ile **tam `mf_ult_rain_ms()`** kanal yağmuru; ESP RX kesmesin diye süre dolana kadar satır gönderilmez.
-async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
-    let _span = EffectSpan::begin("mf_r_bullet_time");
-    let ms = mf_ult_rain_ms();
-    let cmd = format!("NPX:MFULT:{ms}");
-    if !npx(&serial, led_gen, &cmd).await {
-        return;
-    }
-    tokio::time::sleep(Duration::from_millis(u64::from(ms))).await;
-    if !led_visual_current(led_gen) {
-        return;
-    }
-    let _ = npx(&serial, led_gen, "NPX:SOLID:42,16,10,62,130").await;
-    let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
+fn spawn_mf_r_rain(serial: AutoSerialPort) {
+    let span = EffectSpan::begin("mf_r");
+    let _ = take_led_generation(&serial);
+    let ms = mf_ult_rain_ms().clamp(3_000, 10_000);
+    let cmd = format!("NPX:RAINNP:{ms},242,11,26,0,1");
+    let _ = serial.send_line(&cmd);
+    let wait_ms = u64::from(ms).saturating_add(200);
+    let serial = serial.clone();
+    tokio::spawn(async move {
+        let _span = span;
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        let _ = serial.send_line("NPX:CLEAR");
+    });
 }

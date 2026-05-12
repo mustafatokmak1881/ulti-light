@@ -1,5 +1,5 @@
 //! Ulti (R) için uzun süreli NPX “şov” — varsayılan süre `ULTI_LIGHT_ULT_THEATER_MS` (~5,2 sn).
-//! `run_dramatic_show` Master Yi Highlander gibi ölçülü süreler için de kullanılır.
+//! `run_dramatic_show` Master Yi Highlander gibi ölçülü süreler için de kullanılır. **Halkada dönen `CHASE` yok** (tam halka `FLASH` / `SOLID`).
 
 use std::time::Instant;
 
@@ -38,7 +38,7 @@ where
 
     if is_current() {
         let _ = serial.send_line("NPX:FLASH:255,255,255,255,70,45,4");
-        let _ = serial.send_line("NPX:CHASE:255,220,90,250,12,10");
+        let _ = serial.send_line("NPX:FLASH:255,220,90,250,28,24,2");
         let _ = serial.send_line("NPX:FLASH:255,200,40,240,38,32,3");
     }
     sleep(Duration::from_millis(260)).await;
@@ -52,14 +52,14 @@ where
 
         match wave % 7 {
             0 => {
-                let _ = serial.send_line("NPX:CHASE:255,190,40,248,16,14");
+                let _ = serial.send_line("NPX:FLASH:255,190,40,248,30,26,2");
             }
             1 => {
                 let _ = serial.send_line("NPX:FLASH:255,255,255,255,55,40,2");
                 let _ = serial.send_line("NPX:FLASH:200,120,255,230,45,35,2");
             }
             2 => {
-                let _ = serial.send_line("NPX:CHASE:120,80,255,235,18,12");
+                let _ = serial.send_line("NPX:FLASH:120,80,255,235,32,28,2");
             }
             3 => {
                 let _ = serial.send_line("NPX:FLASH:255,80,40,245,48,38,3");
@@ -69,7 +69,7 @@ where
                 let _ = serial.send_line("NPX:SOLID:255,230,130,210,140");
             }
             5 => {
-                let _ = serial.send_line("NPX:CHASE:40,200,255,242,14,11");
+                let _ = serial.send_line("NPX:FLASH:40,200,255,242,30,26,2");
             }
             _ => {
                 let _ = serial.send_line("NPX:FLASH:255,255,255,255,28,60,4");
@@ -82,7 +82,7 @@ where
     }
 
     if is_current() {
-        let _ = serial.send_line("NPX:CHASE:255,255,240,248,38,6");
+        let _ = serial.send_line("NPX:FLASH:255,255,240,248,42,38,2");
         let _ = serial.send_line("NPX:FLASH:255,255,255,255,70,85,2");
         let _ = serial.send_line("NPX:SOLID:40,35,55,140,200");
         let _ = serial.send_line("NPX:CLEAR");

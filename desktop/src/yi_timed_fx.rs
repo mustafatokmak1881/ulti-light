@@ -306,7 +306,7 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
 
         match ticks % 5 {
             0 => {
-                let _ = serial.send_line("NPX:CHASE:40,170,240,218,42,8");
+                let _ = serial.send_line("NPX:FLASH:40,170,240,218,38,34,2");
             }
             1 => {
                 let _ = serial.send_line("NPX:SOLID:20,110,185,205,240");
@@ -315,7 +315,7 @@ async fn run_yi_meditate_poll(serial: AutoSerialPort, generation: u64) {
                 let _ = serial.send_line("NPX:FLASH:140,230,255,200,52,72,2");
             }
             3 => {
-                let _ = serial.send_line("NPX:CHASE:55,155,235,212,52,9");
+                let _ = serial.send_line("NPX:FLASH:55,155,235,212,40,36,2");
             }
             _ => {
                 let _ = serial.send_line("NPX:SOLID:25,105,165,178,260");

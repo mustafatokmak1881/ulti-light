@@ -86,34 +86,17 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 miss_fortune_led::spawn_miss_fortune_ability(serial.clone(), slot);
             }
         }
-        GameplayEvent::SummonerCast {
-            slot,
-            miss_fortune_ability_leds,
-        } => {
+        GameplayEvent::SummonerCast { slot, .. } => {
             let c = slot.as_char();
             println!("[GAME] Büyücü {c} kullanıldı");
-            if miss_fortune_ability_leds {
-                miss_fortune_led::spawn_miss_fortune_summoner(serial.clone(), slot);
-            }
         }
         GameplayEvent::BasicAttack => {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
         GameplayEvent::ChampionStrike => {
-            let _span = EffectSpan::begin("game_champion_strike_blade");
-            // Gümüşi-beyaz kısa “kılıç” — **nesil alınmaz**; halkada `CHASE` (loops=1) bile uzun dönüş gibi göründüğü için yalnızca kısa `FLASH`.
-            // Tek tur `CHASE` (loops=1) bile halkada “uzun dönüş” gibi görünüyor; kısa çift flaş.
-            let _ = serial.send_line("NPX:FLASH:230,240,255,250,16,12,1");
-            let _ = serial.send_line("NPX:FLASH:200,215,245,235,14,12,1");
-            let _ = serial.send_line("NPX:CLEAR");
             println!("[GAME] Şampiyona isabet");
         }
         GameplayEvent::RecallStarted => {
-            let _span = EffectSpan::begin("game_recall_home_channel");
-            // Eve dönüş — nesil yok (Miss Fortune E/W gibi uzun efektlerle üst üste binmesin diye kuyrukta bekler).
-            let _ = serial.send_line("NPX:CHASE:130,215,255,235,26,5");
-            let _ = serial.send_line("NPX:FLASH:220,248,255,210,42,42,3");
-            let _ = serial.send_line("NPX:CLEAR");
             println!("[GAME] Recall");
         }
         GameplayEvent::Died => {

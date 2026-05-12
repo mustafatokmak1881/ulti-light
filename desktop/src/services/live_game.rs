@@ -139,7 +139,7 @@ pub enum GameplayEvent {
     HpRecovered { pct: u8 },
     ManaLow { pct: u8 },
     ManaRecovered { pct: u8 },
-    /// Büyücü D veya F kullanımı (CD yükselen kenar / sıçrama); NeoPixel yalnızca Miss Fortune iken `miss_fortune_ability_leds == true`.
+    /// Büyücü D veya F kullanımı (CD yükselen kenar / sıçrama); konsolda loglanır, NeoPixel yok.
     SummonerCast {
         slot: SummonerSlot,
         miss_fortune_ability_leds: bool,
@@ -496,6 +496,10 @@ impl GameMachine {
             None
         };
 
+        // Miss Fortune: aynı poll’da Q/W/E üçünün birden `fire` olması (API aynı karede hepsini sıçratır)
+        // üç ayrı LED olayı → hepsi yağmur gibi görünür; en büyük CD sıçraması tek kazanan.
+        let mut mf_qwe_winner: Option<(usize, f64)> = None;
+
         for i in 0..4 {
             if levels[i] == 0 {
                 self.last_cd[i] = cds[i];
@@ -548,29 +552,62 @@ impl GameMachine {
             }
 
             if fire {
-                let now_t = Instant::now();
-                let can_emit = self.last_ability_led[i]
-                    .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
-                    .unwrap_or(true);
-                if can_emit {
-                    self.last_ability_led[i] = Some(now_t);
-                    let master_yi_timed = match i {
+                if active_player_is_miss_fortune(json) && i <= 2 {
+                    let delta = now - prev;
+                    mf_qwe_winner = Some(match mf_qwe_winner {
+                        None => (i, delta),
+                        Some((wi, wd)) if delta > wd => (i, delta),
+                        Some(keep) => keep,
+                    });
+                } else {
+                    let now_t = Instant::now();
+                    let can_emit = self.last_ability_led[i]
+                        .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+                        .unwrap_or(true);
+                    if can_emit {
+                        self.last_ability_led[i] = Some(now_t);
+                        let master_yi_timed = match i {
+                            1 => is_master_yi_for_mana_infer(json) || yi_w_spell_suggests_meditate(json),
+                            3 => is_master_yi_for_mana_infer(json) || yi_r_spell_suggests_highlander(json),
+                            _ => false,
+                        };
+                        out.push(GameplayEvent::AbilityCast {
+                            slot: AbilitySlot::from_index(i).unwrap(),
+                            master_yi_timed,
+                            miss_fortune_ability_leds: active_player_is_miss_fortune(json),
+                        });
+                        if active_player_is_miss_fortune(json) {
+                            self.last_miss_fortune_ability_led = Some(now_t);
+                        }
+                        if yi_mana_pick == Some(i) {
+                            self.yi_mana_acc = 0.0;
+                            self.yi_mana_acc_since = None;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some((wi, _)) = mf_qwe_winner {
+            let now_t = Instant::now();
+            let can_emit = self.last_ability_led[wi]
+                .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+                .unwrap_or(true);
+            if can_emit {
+                self.last_ability_led[wi] = Some(now_t);
+                out.push(GameplayEvent::AbilityCast {
+                    slot: AbilitySlot::from_index(wi).unwrap(),
+                    master_yi_timed: match wi {
                         1 => is_master_yi_for_mana_infer(json) || yi_w_spell_suggests_meditate(json),
                         3 => is_master_yi_for_mana_infer(json) || yi_r_spell_suggests_highlander(json),
                         _ => false,
-                    };
-                    out.push(GameplayEvent::AbilityCast {
-                        slot: AbilitySlot::from_index(i).unwrap(),
-                        master_yi_timed,
-                        miss_fortune_ability_leds: active_player_is_miss_fortune(json),
-                    });
-                    if active_player_is_miss_fortune(json) {
-                        self.last_miss_fortune_ability_led = Some(now_t);
-                    }
-                    if yi_mana_pick == Some(i) {
-                        self.yi_mana_acc = 0.0;
-                        self.yi_mana_acc_since = None;
-                    }
+                    },
+                    miss_fortune_ability_leds: true,
+                });
+                self.last_miss_fortune_ability_led = Some(now_t);
+                if yi_mana_pick == Some(wi) {
+                    self.yi_mana_acc = 0.0;
+                    self.yi_mana_acc_since = None;
                 }
             }
         }

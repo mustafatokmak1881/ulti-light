@@ -37,6 +37,9 @@ pub fn tag_for_npx_rest(rest: &str) -> &'static str {
     if rest.eq_ignore_ascii_case("CLEAR") {
         return "npx_clear";
     }
+    if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("BLIP:") {
+        return "npx_blip";
+    }
     if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("SOLID:") {
         return "npx_solid";
     }
@@ -63,9 +66,6 @@ pub fn tag_for_npx_rest(rest: &str) -> &'static str {
     }
     if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("RAIN:") {
         return "npx_rain";
-    }
-    if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("MFULT:") {
-        return "npx_mfult_channel";
     }
     "npx_unknown"
 }
