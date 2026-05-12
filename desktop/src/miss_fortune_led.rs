@@ -3,7 +3,7 @@
 //! **D / F:** büyücü slotları — mevcut kısa efektler.  
 //! `take_led_generation` + `yield_now`.  
 //! **İnce ayar:** `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_E_CHASE_STEP_MS`, `ULTI_LIGHT_MF_ULT_MS`.  
-//! **Q / W:** Tek **kısa `SOLID`** parlama (~6 ms) — `FLASH` gibi on+off iki faz değil; fotoğraf flaşı gibi tek “patlak”.
+//! **Q / W:** Tek **`FLASH`**, `count=1` — bir yanıp sönme; **Q** sıcak altın (Double Up), **W** soğuk mor (Strut); renkler bilinçli zıt, E/R değişmez.
 
 use std::time::Duration;
 
@@ -124,13 +124,13 @@ async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// Q — tek enstantane parlama (`FLASH` değil: uzun hissettiren on+off döngüsü yok).
+/// Q — Double Up: tek flaş (`FLASH` ×1), sıcak **altın / madeni para** tonu (W’deki soğuk morla zıt).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     let _span = EffectSpan::begin("mf_q_double_up_flash");
     if !npx(
         &serial,
         led_gen,
-        "NPX:SOLID:255,242,220,198,6",
+        "NPX:FLASH:255,195,55,248,20,14,1",
     )
     .await
     {
@@ -139,13 +139,13 @@ async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// W — tek enstantane pembe parlama (ms strip üzerinde ≈6 ms).
+/// W — Strut: tek flaş (`FLASH` ×1), **soğuk mor / eflatun** (Q altınından bariz ayrışır, MF hız buff hissi).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let _span = EffectSpan::begin("mf_w_strut_flash");
     if !npx(
         &serial,
         led_gen,
-        "NPX:SOLID:255,70,168,188,6",
+        "NPX:FLASH:165,85,255,242,20,14,1",
     )
     .await
     {
