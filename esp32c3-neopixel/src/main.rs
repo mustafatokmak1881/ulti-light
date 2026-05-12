@@ -120,14 +120,37 @@ where
 {
     let on = [RGB8::new(r, g, b); LED_COUNT];
     let off = [RGB8::new(0, 0, 0); LED_COUNT];
+    // Kısa tek flaş: RX okumadan blokla — aksi halde `interruptible_ms` sırasında gelen satırlar
+    // (ör. CHASESNPD) `pending`’e düşüp flaş “iptal” hissi veya ardından uzun dönüş gibi görünür.
+    let total = on_ms as u32 + off_ms as u32;
+    let short_nonpreempt = count == 1 && total > 0 && total <= 120;
+    if short_nonpreempt {
+        // Flashtan hemen sonra oynanan uzun CHASESNPD / yağmur: bu karede bekleyen satırı düşür.
+        acc.clear_pending_build();
+    }
     for _ in 0..count {
         write_frame(led, &on, brightness_level);
-        if interruptible_ms(delay, rx_drain, acc, on_ms as u32) {
+        if short_nonpreempt {
+            blocking_ms(delay, on_ms as u32);
+        } else if interruptible_ms(delay, rx_drain, acc, on_ms as u32) {
             return true;
         }
         write_frame(led, &off, 255);
-        if interruptible_ms(delay, rx_drain, acc, off_ms as u32) {
+        if short_nonpreempt {
+            blocking_ms(delay, off_ms as u32);
+        } else if interruptible_ms(delay, rx_drain, acc, off_ms as u32) {
             return true;
+        }
+    }
+    if short_nonpreempt {
+        // Flashtan sonra USB’de biriken satırları **pending’e yazma** — yoksa `dispatch_line` döngüsü
+        // hemen ardından CHASESNPD çalıştırıyor (uzun dönüş).
+        let mut buf = [0u8; 128];
+        loop {
+            let n = rx_drain(&mut buf);
+            if n == 0 {
+                break;
+            }
         }
     }
     false

@@ -101,10 +101,10 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         }
         GameplayEvent::ChampionStrike => {
             let _span = EffectSpan::begin("game_champion_strike_blade");
-            // Gümüşi-beyaz kısa “kılıç” — **nesil alınmaz**: sık tetiklenir; MF uzun yağmur / ult
-            // görevinin `led_visual_current` ile kesilmesine ve ESP’de `RAIN` önlemesine yol açmaz.
-            let _ = serial.send_line("NPX:FLASH:230,240,255,250,22,18,2");
-            let _ = serial.send_line("NPX:CHASE:200,210,230,220,8,1");
+            // Gümüşi-beyaz kısa “kılıç” — **nesil alınmaz**; halkada `CHASE` (loops=1) bile uzun dönüş gibi göründüğü için yalnızca kısa `FLASH`.
+            // Tek tur `CHASE` (loops=1) bile halkada “uzun dönüş” gibi görünüyor; kısa çift flaş.
+            let _ = serial.send_line("NPX:FLASH:230,240,255,250,16,12,1");
+            let _ = serial.send_line("NPX:FLASH:200,215,245,235,14,12,1");
             let _ = serial.send_line("NPX:CLEAR");
             println!("[GAME] Şampiyona isabet");
         }
