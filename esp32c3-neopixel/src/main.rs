@@ -1049,11 +1049,6 @@ fn dispatch_line<W, F, Tx>(
     let Ok(s) = core::str::from_utf8(trimmed) else {
         return;
     };
-    // Aynı NPX satırının RX’te iki kez birikmesi (nadiren echo / çift çerçeve) `pending` ile ikinci kez oynatılmasın.
-    let mut last_line = [0u8; LINE_CAP];
-    let mut last_len = trimmed.len().min(LINE_CAP);
-    last_line[..last_len].copy_from_slice(&trimmed[..last_len]);
-
     handle_npx_line(s, led, delay, rx_drain, acc, tx);
     let mut guard = 0u8;
     while acc.has_pending && guard < 16 {
@@ -1065,10 +1060,6 @@ fn dispatch_line<W, F, Tx>(
             break;
         }
         tmp[..n].copy_from_slice(&acc.pending[..n]);
-        if n == last_len && tmp[..n] == last_line[..last_len] {
-            acc.has_pending = false;
-            continue;
-        }
         acc.has_pending = false;
         if tmp[..n].eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
             let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
@@ -1079,8 +1070,6 @@ fn dispatch_line<W, F, Tx>(
             continue;
         };
         handle_npx_line(p, led, delay, rx_drain, acc, tx);
-        last_len = n.min(LINE_CAP);
-        last_line[..last_len].copy_from_slice(&tmp[..last_len]);
     }
 }
 

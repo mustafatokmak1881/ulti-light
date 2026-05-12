@@ -83,16 +83,6 @@ impl AbilitySlot {
         }
     }
 
-    #[inline]
-    fn to_index(self) -> usize {
-        match self {
-            Self::Q => 0,
-            Self::W => 1,
-            Self::E => 2,
-            Self::R => 3,
-        }
-    }
-
     pub fn as_char(self) -> char {
         match self {
             Self::Q => 'Q',
@@ -404,15 +394,7 @@ impl GameMachine {
             let r_from_events =
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
-            let mark_ability_events = out.len();
-            let snap_last_ability_led = self.last_ability_led;
             self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
-            self.collapse_miss_fortune_ability_leds_same_sample(
-                &mut out,
-                mark_ability_events,
-                snap_last_ability_led,
-                &cds,
-            );
             let e_led_this_tick = out.iter().any(|e| {
                 matches!(
                     e,
@@ -458,66 +440,6 @@ impl GameMachine {
             out.retain(|e| !matches!(e, GameplayEvent::ChampionStrike));
         }
         out
-    }
-
-    /// Aynı örneklemde iki slot birden (çoğunlukla gecikmeli CD + ortak `mana_lost` ipucu) `AbilityCast`
-    /// üretebiliyordu — örn. W kısa flaş ardından yanlış E yağmuru. Miss Fortune LED’leri için **tek** olay:
-    /// `cooldown` artışı en büyük slot kalır; eşitlikte düşük slot (Q→W→E→R) önceliklidir.
-    fn collapse_miss_fortune_ability_leds_same_sample(
-        &mut self,
-        out: &mut Vec<GameplayEvent>,
-        mark: usize,
-        snap_last_ability_led: [Option<Instant>; 4],
-        curr_cd: &[f64; 4],
-    ) {
-        let prev_cd = self.last_cd;
-        let hits: Vec<(usize, usize)> = out
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i >= mark)
-            .filter_map(|(i, e)| match e {
-                GameplayEvent::AbilityCast {
-                    slot,
-                    miss_fortune_ability_leds: true,
-                    ..
-                } => Some((i, slot.to_index())),
-                _ => None,
-            })
-            .collect();
-        if hits.len() <= 1 {
-            return;
-        }
-
-        const D_EPS: f64 = 1e-5;
-        let best_delta = hits
-            .iter()
-            .map(|(_, si)| curr_cd[*si] - prev_cd[*si])
-            .max_by(|a, b| a.total_cmp(b))
-            .unwrap_or(0.0);
-
-        let near_best: Vec<(usize, usize)> = hits
-            .iter()
-            .copied()
-            .filter(|(_, si)| {
-                let d = curr_cd[*si] - prev_cd[*si];
-                (d - best_delta).abs() <= D_EPS
-            })
-            .collect();
-
-        let (winner_idx, _) = *near_best
-            .iter()
-            .min_by_key(|(_, si)| *si)
-            .expect("near_best non-empty when hits non-empty");
-
-        let mut remove: Vec<(usize, usize)> = hits
-            .into_iter()
-            .filter(|(ev, _)| *ev != winner_idx)
-            .collect();
-        remove.sort_unstable_by_key(|(ev, _)| *ev);
-        for (ev_idx, si) in remove.into_iter().rev() {
-            out.remove(ev_idx);
-            self.last_ability_led[si] = snap_last_ability_led[si];
-        }
     }
 
     fn detect_recall_snapshot_edges(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
