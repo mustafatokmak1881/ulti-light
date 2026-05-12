@@ -1,7 +1,9 @@
 #![no_std]
 #![no_main]
 
+mod effect_log;
 mod host_protocol;
+use effect_log::{tag_for_npx_rest, EffectTrace};
 use esp_backtrace as _;
 use esp_println::println;
 use esp_hal::{
@@ -739,6 +741,7 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
+    let _trace = EffectTrace::start("boot_usb_power_on_demo");
     run_chase_boot(led, delay, 140, 10, 255, 230, 38, 1);
     let off = [RGB8::new(0, 0, 0); LED_COUNT];
     let on = [RGB8::new(155, 155, 25); LED_COUNT];
@@ -784,6 +787,8 @@ where
     let Some(rest) = line.strip_prefix("NPX:") else {
         return;
     };
+    let tag = tag_for_npx_rest(rest);
+    let _trace = EffectTrace::start(tag);
     if rest.eq_ignore_ascii_case("CLEAR") {
         clear_leds(led);
         return;
@@ -1049,10 +1054,12 @@ fn dispatch_line<W, F, Tx>(
     let Ok(s) = core::str::from_utf8(trimmed) else {
         return;
     };
+    println!("[EFFECT] esp route host_primary_line");
     handle_npx_line(s, led, delay, rx_drain, acc, tx);
     let mut guard = 0u8;
     while acc.has_pending && guard < 16 {
         guard = guard.saturating_add(1);
+        println!("[EFFECT] esp route deferred_pending_line idx={guard}");
         let n = acc.pending_len;
         let mut tmp = [0u8; LINE_CAP];
         if n == 0 || n > LINE_CAP {

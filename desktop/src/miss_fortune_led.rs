@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::task::yield_now;
 
+use crate::effect_log::EffectSpan;
 use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
 use crate::services::live_game::{AbilitySlot, SummonerSlot};
@@ -83,6 +84,7 @@ pub fn spawn_miss_fortune_ability(serial: AutoSerialPort, slot: AbilitySlot) {
 
 /// D yuvası (çoğunlukla Flash): çok kısa beyaz + **ince adım** CHASE + altın kıvılcım.
 async fn run_mf_summoner_d(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_summoner_d_flash_chase");
     if !npx(
         &serial,
         led_gen,
@@ -100,6 +102,7 @@ async fn run_mf_summoner_d(serial: AutoSerialPort, led_gen: u64) {
 
 /// F yuvası (çoğunlukla Heal): yumuşak **yeşil‑mint** nabız — can doluyor hissi.
 async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_summoner_f_heal_mint");
     if !npx(
         &serial,
         led_gen,
@@ -123,6 +126,7 @@ async fn run_mf_summoner_f(serial: AutoSerialPort, led_gen: u64) {
 
 /// Q — tek enstantane parlama (`FLASH` değil: uzun hissettiren on+off döngüsü yok).
 async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_q_double_up_flash");
     if !npx(
         &serial,
         led_gen,
@@ -137,6 +141,7 @@ async fn run_mf_q(serial: AutoSerialPort, led_gen: u64) {
 
 /// W — tek enstantane pembe parlama (ms strip üzerinde ≈6 ms).
 async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_w_strut_flash");
     if !npx(
         &serial,
         led_gen,
@@ -151,6 +156,7 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
 
 /// E: Make It Rain — kuyruklu dönüş **yağmur süresi dolana kadar** (`CHASESNPD` = tam `mf_e_rain_ms()`).
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_e_make_it_rain");
     let total_ms = mf_e_rain_ms().clamp(600, 12_000);
     let step = mf_e_chase_step_ms();
     if !npx(
@@ -174,6 +180,7 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
 
 /// R: Bullet Time — `MFULT` ile **tam `mf_ult_rain_ms()`** kanal yağmuru; ESP RX kesmesin diye süre dolana kadar satır gönderilmez.
 async fn run_mf_r(serial: AutoSerialPort, led_gen: u64) {
+    let _span = EffectSpan::begin("mf_r_bullet_time");
     let ms = mf_ult_rain_ms();
     let cmd = format!("NPX:MFULT:{ms}");
     if !npx(&serial, led_gen, &cmd).await {

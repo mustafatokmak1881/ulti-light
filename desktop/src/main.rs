@@ -1,5 +1,6 @@
 //! LoL → konsol + ESP32-C3 NeoPixel: LCU (WebSocket) kilometre taşları; maç içi (2999) yetenek / can / mana.
 
+mod effect_log;
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
@@ -7,6 +8,7 @@ mod miss_fortune_led;
 mod serial_link;
 mod services;
 
+use effect_log::EffectSpan;
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use led_preempt::{led_visual_current, take_led_generation};
@@ -98,6 +100,7 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             println!("[GAME] Oto atış (fiziksel hasar)");
         }
         GameplayEvent::ChampionStrike => {
+            let _span = EffectSpan::begin("game_champion_strike_blade");
             // Gümüşi-beyaz kısa “kılıç” — **nesil alınmaz**: sık tetiklenir; MF uzun yağmur / ult
             // görevinin `led_visual_current` ile kesilmesine ve ESP’de `RAIN` önlemesine yol açmaz.
             let _ = serial.send_line("NPX:FLASH:230,240,255,250,22,18,2");
@@ -106,6 +109,7 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
             println!("[GAME] Şampiyona isabet");
         }
         GameplayEvent::RecallStarted => {
+            let _span = EffectSpan::begin("game_recall_home_channel");
             // Eve dönüş — nesil yok (Miss Fortune E/W gibi uzun efektlerle üst üste binmesin diye kuyrukta bekler).
             let _ = serial.send_line("NPX:CHASE:130,215,255,235,26,5");
             let _ = serial.send_line("NPX:FLASH:220,248,255,210,42,42,3");
@@ -130,6 +134,7 @@ fn send_death_heartbeat_led(serial: &AutoSerialPort) {
     let serial = serial.clone();
 
     tokio::spawn(async move {
+        let _span = EffectSpan::begin("game_death_heartbeat");
         if led_visual_current(death_gen) {
             // Çok net kırmızı: tam satürasyon + max `br`; süre göze çarpacak kadar uzun.
             let _ = serial.send_line("NPX:SOLID:255,0,0,255,820");

@@ -1,5 +1,6 @@
 //! LCU kilometre taşları → NPX satırları (şampiyon kimliğine göre vurgu renkleri).
 
+use crate::effect_log::EffectSpan;
 use crate::led::Milestone;
 use crate::led_preempt::take_led_generation;
 use crate::serial_link::AutoSerialPort;
@@ -37,6 +38,7 @@ fn champion_accent_rgb(id: u64) -> (u8, u8, u8) {
 pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
     match ms {
         Milestone::LeagueClientReady => {
+            let _span = EffectSpan::begin("lcu_league_client_ready");
             // İstemci hazır: kısa mavi-cyan nabız
             let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:FLASH:40,160,255,220,70,70,2");
@@ -44,18 +46,21 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::LobbyOrQueueWaiting { .. } => {
+            let _span = EffectSpan::begin("lcu_lobby_or_queue_waiting");
             // Lobi / kuyruk: sıcak amber yavaş chase
             let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:255,160,40,230,40,4");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampSelectEntered => {
+            let _span = EffectSpan::begin("lcu_champ_select_entered");
             // Pick ekranı: mor-lavanta ambient
             let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:160,100,255,210,45,3");
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ChampionLocked { champion_id } => {
+            let _span = EffectSpan::begin("lcu_champion_locked");
             let _ = take_led_generation(serial);
             let (r, g, b) = champion_accent_rgb(*champion_id);
             let _ = serial.send_line(&format!(
@@ -67,6 +72,7 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::ExitedMatchToClient { .. } => {
+            let _span = EffectSpan::begin("lcu_exited_match_to_client");
             // Maçtan çıkıp istemci / lobi: sakin teal–beyaz “eve dönüş”
             let _ = take_led_generation(serial);
             let _ = serial.send_line("NPX:CHASE:50,190,215,215,32,4");
@@ -75,6 +81,7 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
             let _ = serial.send_line("NPX:CLEAR");
         }
         Milestone::MatchOutcome { won } => {
+            let _span = EffectSpan::begin("lcu_match_outcome");
             let _ = take_led_generation(serial);
             if *won {
                 let _ = serial.send_line("NPX:SOLID:30,255,95,255,180");
