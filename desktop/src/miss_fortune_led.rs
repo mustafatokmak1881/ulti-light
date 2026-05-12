@@ -3,7 +3,7 @@
 //! **D / F:** büyücü slotları — mevcut kısa efektler.  
 //! `take_led_generation` + `yield_now`.  
 //! **İnce ayar:** `ULTI_LIGHT_MF_E_MS`, `ULTI_LIGHT_MF_E_CHASE_STEP_MS`, `ULTI_LIGHT_MF_ULT_MS`.  
-//! **Q / W:** Tek **`FLASH`**, `count=1` — bir yanıp sönme; **Q** sıcak altın (Double Up), **W** soğuk mor (Strut); renkler bilinçli zıt, E/R değişmez.
+//! **Q / W:** Tek **`FLASH`**, `count=1` — **Q** altın, **W** mor. **E** ~3 sn koyu göktaşı yağmuru (`ULTI_LIGHT_MF_E_MS`).
 
 use std::time::Duration;
 
@@ -14,13 +14,13 @@ use crate::led_preempt::{led_visual_current, take_led_generation};
 use crate::serial_link::AutoSerialPort;
 use crate::services::live_game::{AbilitySlot, SummonerSlot};
 
-/// Make It Rain (E) — `CHASESNPD` süresi (ms); oyunda alan **~3,5 sn** ile hizalı (**3500** varsayılan, `ULTI_LIGHT_MF_E_MS`).
+/// Make It Rain (E) — `CHASESNPD` süresi (ms); oyunda alan **~3 sn** (`ULTI_LIGHT_MF_E_MS`).
 fn mf_e_rain_ms() -> u32 {
     std::env::var("ULTI_LIGHT_MF_E_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .filter(|&n| (800..=6_500).contains(&n))
-        .unwrap_or(3_500)
+        .filter(|&n| (2_500..=6_500).contains(&n))
+        .unwrap_or(3_000)
 }
 
 /// Bullet Time (R) kanal süresi — varsayılan **3 sn**; daha kısa env değerleri yok sayılır (ESP önlem kesmesi için masaüstü de aynı süre bekler).
@@ -154,7 +154,7 @@ async fn run_mf_w(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
-/// E: Make It Rain — kuyruklu dönüş **yağmur süresi dolana kadar** (`CHASESNPD` = tam `mf_e_rain_ms()`).
+/// E: Make It Rain — **~3 sn** koyu göktaşı / ember yağmuru (`CHASESNPD` = `mf_e_rain_ms()`).
 async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let _span = EffectSpan::begin("mf_e_make_it_rain");
     let total_ms = mf_e_rain_ms().clamp(600, 12_000);
@@ -162,7 +162,7 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     if !npx(
         &serial,
         led_gen,
-        "NPX:FLASH:198,68,36,105,68,40,1",
+        "NPX:FLASH:118,32,8,130,26,20,1",
     )
     .await
     {
@@ -171,10 +171,10 @@ async fn run_mf_e(serial: AutoSerialPort, led_gen: u64) {
     let _ = npx(
         &serial,
         led_gen,
-        &format!("NPX:CHASESNPD:228,76,30,195,{step},{total_ms}"),
+        &format!("NPX:CHASESNPD:88,22,6,218,{step},{total_ms}"),
     )
     .await;
-    let _ = npx(&serial, led_gen, "NPX:SOLID:44,14,8,68,155").await;
+    let _ = npx(&serial, led_gen, "NPX:SOLID:24,7,4,78,160").await;
     let _ = npx(&serial, led_gen, "NPX:CLEAR").await;
 }
 
