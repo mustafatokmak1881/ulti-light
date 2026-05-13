@@ -2,17 +2,10 @@
 #![no_main]
 
 use esp_backtrace as _;
-use esp_hal::{
-    clock::CpuClock,
-    delay::Delay,
-    main,
-    rmt::Rmt,
-    time::Rate
-};
+use esp_hal::{clock::CpuClock, delay::Delay, main, rmt::Rmt, time::Rate};
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use esp_println::println;
 use smart_leds::{SmartLedsWrite, RGB8};
-
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -24,24 +17,24 @@ fn main() -> ! {
 
     // 1. RMT ve Buffer hazırlığı (Sadece 1 LED için)
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
-    let mut rmt_buffer = smart_led_buffer!(1);
+    let mut rmt_buffer = smart_led_buffer!(3);
 
     // 2. LED'i GPIO8'e bağla
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
 
-    println!("Tek LED yakiliyor...");
+
+    let arr = [
+        RGB8::new(20, 20, 20),
+        RGB8::new(10, 200, 0),
+        RGB8::new(100, 100, 30),
+    ];
 
     loop {
-        // Sadece Kırmızı yak
-        led.write([RGB8::new(255, 0, 0)].iter().cloned()).unwrap();
-        delay.delay_millis(50);
+        // arr zaten bir dizi olduğu için direkt içindeki
+        // tüm renkleri tek seferde basabiliriz.
+        // Bu komut: "arr içindeki her şeyi sırayla LED'lere gönder" demek.
+        led.write(arr.iter().cloned()).unwrap();
 
-        // Sadece Yeşil yak
-        led.write([RGB8::new(0, 255, 0)].iter().cloned()).unwrap();
-        delay.delay_millis(50);
-
-        // Sadece Mavi yak
-        led.write([RGB8::new(0, 0, 255)].iter().cloned()).unwrap();
-        delay.delay_millis(50);
+        delay.delay_millis(500);
     }
 }
