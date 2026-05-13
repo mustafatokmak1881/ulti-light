@@ -1,30 +1,47 @@
 #![no_std]
 #![no_main]
 
-mod effect_log;
-mod host_protocol;
-use effect_log::{tag_for_npx_rest, EffectTrace};
 use esp_backtrace as _;
-use esp_println::println;
 use esp_hal::{
     clock::CpuClock,
     delay::Delay,
     main,
     rmt::Rmt,
-    time::{Duration, Instant, Rate},
-    usb_serial_jtag::UsbSerialJtag,
+    time::Rate
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
-use smart_leds::{brightness, RGB8, SmartLedsWrite};
-use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
+use esp_println::println;
+use smart_leds::{SmartLedsWrite, RGB8};
+
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 #[main]
 fn main() -> ! {
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    let peripherals = esp_hal::init(config);
     let delay = Delay::new();
-    loop{
-        println!("Test {}", "test");
-        delay.delay_millis(1000);
+
+    // 1. RMT ve Buffer hazırlığı (Sadece 1 LED için)
+    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
+    let mut rmt_buffer = smart_led_buffer!(1);
+
+    // 2. LED'i GPIO8'e bağla
+    let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
+
+    println!("Tek LED yakiliyor...");
+
+    loop {
+        // Sadece Kırmızı yak
+        led.write([RGB8::new(255, 0, 0)].iter().cloned()).unwrap();
+        delay.delay_millis(500);
+
+        // Sadece Yeşil yak
+        led.write([RGB8::new(0, 255, 0)].iter().cloned()).unwrap();
+        delay.delay_millis(500);
+
+        // Sadece Mavi yak
+        led.write([RGB8::new(0, 0, 255)].iter().cloned()).unwrap();
+        delay.delay_millis(500);
     }
 }
