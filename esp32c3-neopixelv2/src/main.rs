@@ -1,9 +1,12 @@
 #![no_std]
 #![no_main]
 
+mod legends;
+
 use esp_backtrace as _;
 use esp_hal::{clock::CpuClock, delay::Delay, main, rmt::Rmt, time::Rate};
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
+use esp_println::println;
 use smart_leds::{brightness, SmartLedsWrite, RGB8};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -66,5 +69,9 @@ fn main() -> ! {
         led.write(brightness(led_effect2.iter().cloned(), led_parlakligi))
             .unwrap();
         delay.delay_millis(200);
+
+        let test = &legends::missfortune::test();
+        println!("Result: {}", test);
+        delay.delay_millis(1000);
     }
 }
