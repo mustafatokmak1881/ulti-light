@@ -17,24 +17,48 @@ fn main() -> ! {
 
     // 1. RMT ve Buffer hazırlığı (Sadece 1 LED için)
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
-    let mut rmt_buffer = smart_led_buffer!(3);
+    let mut rmt_buffer = smart_led_buffer!(12);
 
     // 2. LED'i GPIO8'e bağla
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
 
-
-    let arr = [
-        RGB8::new(20, 20, 20),
+    let arr1 = [
+        RGB8::new(122, 12, 0),
+        RGB8::new(0, 0, 0),
         RGB8::new(10, 200, 0),
+        RGB8::new(0, 0, 0),
         RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+        RGB8::new(10, 200, 0),
+        RGB8::new(0, 0, 0),
+        RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+        RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+    ];
+
+    let arr2 = [
+        RGB8::new(0, 0, 0),
+        RGB8::new(10, 200, 0),
+        RGB8::new(0, 0, 0),
+        RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+        RGB8::new(10, 200, 0),
+        RGB8::new(0, 0, 0),
+        RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+        RGB8::new(100, 100, 30),
+        RGB8::new(0, 0, 0),
+        RGB8::new(122, 12, 0),
     ];
 
     loop {
         // arr zaten bir dizi olduğu için direkt içindeki
         // tüm renkleri tek seferde basabiliriz.
         // Bu komut: "arr içindeki her şeyi sırayla LED'lere gönder" demek.
-        led.write(arr.iter().cloned()).unwrap();
-
+        led.write(arr1.iter().cloned()).unwrap();
         delay.delay_millis(500);
+        led.write(arr2.iter().cloned()).unwrap();
+        dela.delay_millis(500);
     }
 }
