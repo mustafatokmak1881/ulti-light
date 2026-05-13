@@ -22,7 +22,7 @@ fn main() -> ! {
     // 2. LED'i GPIO8'e bağla
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
 
-    let arr1 = [
+    let led_effect1 = [
         RGB8::new(122, 12, 0),
         RGB8::new(0, 0, 0),
         RGB8::new(10, 200, 0),
@@ -37,7 +37,7 @@ fn main() -> ! {
         RGB8::new(0, 0, 0),
     ];
 
-    let arr2 = [
+    let led_effect2 = [
         RGB8::new(0, 0, 0),
         RGB8::new(10, 200, 0),
         RGB8::new(0, 0, 0),
@@ -56,9 +56,9 @@ fn main() -> ! {
         // arr zaten bir dizi olduğu için direkt içindeki
         // tüm renkleri tek seferde basabiliriz.
         // Bu komut: "arr içindeki her şeyi sırayla LED'lere gönder" demek.
-        led.write(arr1.iter().cloned()).unwrap();
+        led.write(led_effect1.iter().cloned()).unwrap();
         delay.delay_millis(500);
-        led.write(arr2.iter().cloned()).unwrap();
-        dela.delay_millis(500);
+        led.write(led_effect2.iter().cloned()).unwrap();
+        delay.delay_millis(500);
     }
 }
