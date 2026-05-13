@@ -34,14 +34,14 @@ fn main() -> ! {
     loop {
         // Sadece Kırmızı yak
         led.write([RGB8::new(255, 0, 0)].iter().cloned()).unwrap();
-        delay.delay_millis(500);
+        delay.delay_millis(50);
 
         // Sadece Yeşil yak
         led.write([RGB8::new(0, 255, 0)].iter().cloned()).unwrap();
-        delay.delay_millis(500);
+        delay.delay_millis(50);
 
         // Sadece Mavi yak
         led.write([RGB8::new(0, 0, 255)].iter().cloned()).unwrap();
-        delay.delay_millis(500);
+        delay.delay_millis(50);
     }
 }
