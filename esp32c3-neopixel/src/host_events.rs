@@ -1,4 +1,6 @@
-use crate::constants::{MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_R_RAIN_MS};
+use crate::constants::{
+    MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_Q_ALPHA_STRIKE_MS, YI_R_RAIN_MS,
+};
 use crate::death_effect::run_death_heartbeat;
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
@@ -39,7 +41,7 @@ pub fn handle_host_event<W, F, Tx>(
         let t0 = Instant::now();
         match raw {
             b'Q' => {
-                let _ = run_yi_alpha_strike(led, delay, rx_drain, acc);
+                let _ = run_yi_alpha_strike(led, delay, rx_drain, acc, YI_Q_ALPHA_STRIKE_MS);
                 log_slot_duration_ms("YiQ", t0);
             }
             b'W' => {

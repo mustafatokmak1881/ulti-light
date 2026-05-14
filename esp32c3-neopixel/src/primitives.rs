@@ -117,12 +117,13 @@ where
     false
 }
 
-/// Master Yi **Alpha Strike** — ardışık yeşil yanıp sönüşler (sıçrama vurgusu).
+/// Master Yi **Alpha Strike** — `total_ms` boyunca yeşil yanıp sönüş (LoL’deki süre sabitine yaklaşır).
 pub fn run_yi_alpha_strike<W, F>(
     led: &mut W,
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
     W: SmartLedsWrite,
@@ -130,41 +131,37 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        40,
-        255,
-        112,
-        255,
-        48,
-        22,
-        4,
-    ) {
-        clear_leds(led);
-        return true;
-    }
-    if interruptible_ms(delay, rx_drain, acc, 22) {
-        clear_leds(led);
-        return true;
-    }
-    if run_flash(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        55,
-        235,
-        95,
-        255,
-        38,
-        20,
-        3,
-    ) {
-        clear_leds(led);
-        return true;
+    let total_ms = total_ms.max(1);
+    let on_base: u32 = 50;
+    let off_base: u32 = 72;
+    let bright = [RGB8::new(38, 255, 108); crate::constants::LED_COUNT];
+    let ping = [RGB8::new(55, 245, 92); crate::constants::LED_COUNT];
+    let mut spent: u32 = 0;
+    let mut phase: u32 = 0;
+    while spent < total_ms {
+        let rem = total_ms - spent;
+        let chunk = if phase % 2 == 0 {
+            on_base.min(rem)
+        } else {
+            off_base.min(rem)
+        };
+        if phase % 2 == 0 {
+            let on_i = phase / 2;
+            let br = (236u8).saturating_add((on_i % 4) as u8 * 5).min(255);
+            if on_i % 3 == 1 {
+                write_frame(led, &ping, br);
+            } else {
+                write_frame(led, &bright, br);
+            }
+        } else {
+            clear_leds(led);
+        }
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+        phase = phase.wrapping_add(1);
     }
     clear_leds(led);
     let mut buf = [0u8; 128];
