@@ -16,6 +16,24 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+use crate::services::champions::{
+    champion_led_for_active,
+    champions_needs_led_theme,
+    cooldown::{abilities_cds_unreliable, other_slots_stable_for_qwe},
+    master_yi::{
+        has_alpha_strike_q, has_wuju_style_e, is_master_yi_for_mana_infer,
+        yi_infer_mana_spell_slot, yi_wuju_e_mana_fallback,
+    },
+    miss_fortune::{
+        active_player_is_miss_fortune, mf_pick_best_qwe_candidate, other_slots_stable_for_mf_qwe,
+        MF_MISS_FORTUNE_R_MANA_DROP_MIN, MF_R_CD_DELTA_MIN, MF_R_CD_PREV_READY_MAX,
+    },
+    ChampionLedVisual, THEMED_POST_ABILITY_STRIKE_SUPPRESS,
+};
+use crate::services::champions::helpers::{
+    active_player_champion_name, live_player_row_matches_active,
+};
+
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const PLAYER_SUMMONER_SPELLS: &str = "https://127.0.0.1:2999/liveclientdata/playersummonerspells";
 const ABILITY_KEYS: [&str; 4] = ["Q", "W", "E", "R"];
@@ -32,23 +50,12 @@ const QWE_SPIKE_NOW_MIN: f64 = 0.28;
 /// Q/W/E: API CD ~0 iken mana düşümü (diğer slotların CD’si bu tick’te sıçramadan).
 const QWE_MANA_DROP_MIN: f64 = 38.0;
 const QWE_MANA_DROP_MAX: f64 = 118.0;
-/// Q/W/E mana ipucunda “diğer slot CD’si bu tick’te sıçramadı” toleransı (saniye).
-const OTHER_SLOT_CD_STABLE_EPS: f64 = 0.04;
 /// Q/W/E mana ipucu: API’de CD hâlâ çok küçük kabulü (Live Client bazen bir tick geciktirir).
 const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
 /// E slotu için mana ipucu alt sınırı (Q/W’den düşük maliyetli E’ler; örn. Master Yi Wuju ~50).
 const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 /// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı (genel şampiyonlar).
 const R_MANA_DROP_MIN: f64 = 90.0;
-/// Miss Fortune **Bullet Time** ~100 mana; **Make It Rain** üst seviye ~90. `> 100.5` tek tick’te 100 mana düşümünde R’yi kaçırıp E sıçraması kalıyordu.
-const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 98.0;
-/// MF: önceki poll’da R hazırsa ve bu poll’da CD **belirgin** sıçradıysa R + QWE temizlik.
-const MF_R_CD_PREV_READY_MAX: f64 = 1.8;
-/// Hazır R’de `≈0.1→≈0.2` API gürültüsü küçük Δ ile QWE adayları siliniyordu; gerçek R tek örneklemde çok daha büyük Δ verir.
-const MF_R_CD_DELTA_MIN: f64 = 2.0;
-/// MF Double Up bazen küçük Δ / düşük `now` ile gelir; ana `spike_qwe` Q’yu kaçırabiliyordu.
-const MF_Q_SPIKE_DELTA_MIN: f64 = 0.12;
-const MF_Q_SPIKE_NOW_MIN: f64 = 0.22;
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
@@ -67,8 +74,8 @@ const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
 const STRIKE_DELTA_MIN: f64 = 2.0;
 const STRIKE_DELTA_MAX: f64 = 4000.0;
 const STRIKE_DEBOUNCE: Duration = Duration::from_millis(95);
-/// Miss Fortune yetenek LED’inden sonra gelen `ChampionStrike` (kılıç); hasar API’si çoğu kez **sonraki** poll’da artar.
-const MF_STRIKE_SUPPRESS_AFTER_ABILITY: Duration = Duration::from_millis(480);
+/// Themali MF/Yi LED’inden sonra **`ChampionStrike`** — `crate::services::champions::THEMED_POST_ABILITY_STRIKE_SUPPRESS`
+/// kullanılıyor (`update` içi).
 /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` iken fizik+büyü+gerçek toplam hasar (minyon dahil) eşiği.
 const STRIKE_TOTAL_DEALT_DELTA_MIN: f64 = 45.0;
 
@@ -88,6 +95,16 @@ impl AbilitySlot {
             2 => Some(Self::E),
             3 => Some(Self::R),
             _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Self::Q => 0,
+            Self::W => 1,
+            Self::E => 2,
+            Self::R => 3,
         }
     }
 
@@ -130,8 +147,8 @@ impl SummonerSlot {
 pub enum GameplayEvent {
     AbilityCast {
         slot: AbilitySlot,
-        /// Maç içi Q/W/E/R: yalnızca Miss Fortune iken seri `Q`/`W`/`E`/`R` gönderilir.
-        miss_fortune_ability_leds: bool,
+        /// Maç içi themali NeoPixel: MF `Q`…`R`, Master Yi `YQ`…`YR`; `None` ise sadece konsol.
+        champion_led: ChampionLedVisual,
     },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
     BasicAttack,
@@ -147,7 +164,7 @@ pub enum GameplayEvent {
     /// Büyücü D veya F kullanımı (CD yükselen kenar / sıçrama); konsolda loglanır, NeoPixel yok.
     SummonerCast {
         slot: SummonerSlot,
-        miss_fortune_ability_leds: bool,
+        champion_led: ChampionLedVisual,
     },
 }
 
@@ -325,83 +342,6 @@ fn mp_pct_delta_signed(a: u8, b: u8) -> i32 {
     i32::from(a) - i32::from(b)
 }
 
-/// Miss Fortune: aynı poll’da birden fazla Q/W/E `fire` — domine önce; yoksa tek **hazır→CD** veya net **max Δ**.
-fn mf_pick_best_qwe_candidate(
-    cands: &[(usize, f64, bool)],
-    mana_lost: f64,
-    use_mana_for_tie: bool,
-) -> Option<(usize, f64, bool)> {
-    if cands.is_empty() {
-        return None;
-    }
-    // Kabaca MF Q/W/E mana (orta seviye; yalnızca Δ eşitliğinde ve net ayrışmada).
-    const HINT_COST: [f64; 3] = [55.0, 38.0, 88.0];
-    const UNIQUE_MAX_GAP: f64 = 0.02;
-    let edged: Vec<(usize, f64, bool)> = cands.iter().filter(|c| c.2).copied().collect();
-    let pool: &[(usize, f64, bool)] = if !edged.is_empty() {
-        edged.as_slice()
-    } else {
-        cands
-    };
-    if pool.len() == 1 {
-        return Some(pool[0]);
-    }
-    let undominated: Vec<(usize, f64, bool)> = pool
-        .iter()
-        .copied()
-        .filter(|&c| {
-            !pool.iter().any(|&o| {
-                o != c && mf_qwe_strictly_prefers(o, c, mana_lost, use_mana_for_tie, &HINT_COST)
-            })
-        })
-        .collect();
-    if undominated.len() == 1 {
-        return Some(undominated[0]);
-    }
-    let edge_only: Vec<(usize, f64, bool)> = undominated.iter().filter(|c| c.2).copied().collect();
-    if edge_only.len() == 1 {
-        return Some(edge_only[0]);
-    }
-    let mut sorted = undominated;
-    sorted.sort_by(|a, b| {
-        b.1.partial_cmp(&a.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.cmp(&b.0))
-    });
-    if sorted.len() >= 2 && sorted[0].1 > sorted[1].1 + UNIQUE_MAX_GAP {
-        return Some(sorted[0]);
-    }
-    None
-}
-
-/// `a` b’ye göre **kesin** tercih mi (eşitlikte hayır — varsayılan slot yok).
-fn mf_qwe_strictly_prefers(
-    a: (usize, f64, bool),
-    b: (usize, f64, bool),
-    mana_lost: f64,
-    use_mana_for_tie: bool,
-    cost: &[f64; 3],
-) -> bool {
-    const D_EPS: f64 = 1e-3;
-    const M_MATCH: f64 = 12.0;
-    if a.1 > b.1 + D_EPS {
-        return true;
-    }
-    if b.1 > a.1 + D_EPS {
-        return false;
-    }
-    if use_mana_for_tie && mana_lost >= 15.0 {
-        let (Some(&ca), Some(&cb)) = (cost.get(a.0), cost.get(b.0)) else {
-            return false;
-        };
-        let ea = (mana_lost - ca).abs();
-        let eb = (mana_lost - cb).abs();
-        if (ea - eb).abs() > M_MATCH {
-            return ea < eb;
-        }
-    }
-    false
-}
 
 #[derive(Default)]
 struct GameMachine {
@@ -436,8 +376,8 @@ struct GameMachine {
     /// Büyücü D (0) / F (1) kalan CD (yetenek CD’si ile aynı `ability_cooldown` ailesi).
     last_sum_cd: [f64; 2],
     last_summoner_led: [Option<Instant>; 2],
-    /// Miss Fortune Q/W/E/R LED tetiklendi — `ChampionStrike` kısa süre bastırılır.
-    last_miss_fortune_ability_led: Option<Instant>,
+    /// Themali yetenek LED (MF / Master Yi) tetiklendi — `ChampionStrike` kısa süre bastırılır.
+    last_themed_champion_ability_led_at: Option<Instant>,
 }
 
 impl GameMachine {
@@ -504,7 +444,7 @@ impl GameMachine {
                 self.detect_basic_attack_damage(json, &mut out);
             }
             // Büyücü D/F önce: aynı örneklemde hasar artışı `ChampionStrike` üretirse MF LED iki kez
-            // (summoner görevi + kılıç) binmesin diye `last_miss_fortune_ability_led` güncel kalsın.
+            // (summoner görevi + kılıç) binmesin diye `last_themed_champion_ability_led_at` güncel kalsın.
             self.detect_summoner_casts(json, summoner_spell_doc, &mut out);
             self.detect_champion_strike(json, &mut out);
             self.last_cd = cds;
@@ -513,20 +453,20 @@ impl GameMachine {
         self.last_mp = current_mp;
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
-        // Aynı örneklemde yetenek veya büyücü + şampiyona isabet birlikteyse MF LED iki kez üst üste biniyordu
-        // (kısa SOLID/FLASH + kılıç). Miss Fortune iken bu tick’te isabet olayını düşür.
-        if active_player_is_miss_fortune(json)
-            && out.iter().any(|e| {
-                matches!(e, GameplayEvent::AbilityCast { .. })
-                    || matches!(
-                        e,
-                        GameplayEvent::SummonerCast {
-                            miss_fortune_ability_leds: true,
-                            ..
-                        }
-                    )
-            })
-        {
+        // Aynı örneklemde hem themali yetenek hem kılıç aynı tick’te — LED çift tepki / MF+Yi bastırması.
+        if out.iter().any(|e| {
+            match e {
+                GameplayEvent::AbilityCast {
+                    champion_led: l,
+                    ..
+                } => champions_needs_led_theme(*l),
+                GameplayEvent::SummonerCast {
+                    champion_led: l,
+                    ..
+                } => champions_needs_led_theme(*l),
+                _ => false,
+            }
+        }) {
             out.retain(|e| !matches!(e, GameplayEvent::ChampionStrike));
         }
         out
@@ -586,6 +526,8 @@ impl GameMachine {
             None
         };
 
+        let champ_led = champion_led_for_active(json);
+
         // Miss Fortune: aynı poll’da Q/W/E birden `fire` → aday listesi; `mf_pick_best_qwe_candidate` yalnızca net tek kazanan varsa seçer.
         let mf_r_cd_tick = active_player_is_miss_fortune(json)
             && levels[3] > 0
@@ -611,14 +553,8 @@ impl GameMachine {
                 && prev <= QWE_SPIKE_PREV_MAX
                 && (now - prev) >= QWE_SPIKE_DELTA_MIN
                 && now >= QWE_SPIKE_NOW_MIN;
-            let spike_mf_double_up = active_player_is_miss_fortune(json)
-                && i == 0
-                && prev <= QWE_SPIKE_PREV_MAX
-                && (now - prev) >= MF_Q_SPIKE_DELTA_MIN
-                && now >= MF_Q_SPIKE_NOW_MIN;
 
-            let mut fire =
-                edge_ready_to_cd || spike_generic || spike_qwe || spike_mf_double_up;
+            let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
 
             if i <= 2 && levels[i] > 0 && use_mana_drop_hints && !yi_mana_path {
                 let mana_min = if i == 2 {
@@ -699,10 +635,10 @@ impl GameMachine {
                         self.last_ability_led[i] = Some(now_t);
                         out.push(GameplayEvent::AbilityCast {
                             slot: AbilitySlot::from_index(i).unwrap(),
-                            miss_fortune_ability_leds: active_player_is_miss_fortune(json),
+                            champion_led: champ_led,
                         });
-                        if active_player_is_miss_fortune(json) {
-                            self.last_miss_fortune_ability_led = Some(now_t);
+                        if champions_needs_led_theme(champ_led) {
+                            self.last_themed_champion_ability_led_at = Some(now_t);
                         }
                         if yi_mana_pick == Some(i) {
                             self.yi_mana_acc = 0.0;
@@ -757,9 +693,9 @@ impl GameMachine {
                 self.last_ability_led[wi] = Some(now_t);
                 out.push(GameplayEvent::AbilityCast {
                     slot: AbilitySlot::from_index(wi).unwrap(),
-                    miss_fortune_ability_leds: true,
+                    champion_led: ChampionLedVisual::MissFortune,
                 });
-                self.last_miss_fortune_ability_led = Some(now_t);
+                self.last_themed_champion_ability_led_at = Some(now_t);
                 if yi_mana_pick == Some(wi) {
                     self.yi_mana_acc = 0.0;
                     self.yi_mana_acc_since = None;
@@ -805,13 +741,13 @@ impl GameMachine {
             return;
         }
         self.last_ability_led[2] = Some(now_t);
-        let mf_led = active_player_is_miss_fortune(json);
+        let themed = champion_led_for_active(json);
         out.push(GameplayEvent::AbilityCast {
             slot: AbilitySlot::E,
-            miss_fortune_ability_leds: mf_led,
+            champion_led: themed,
         });
-        if mf_led {
-            self.last_miss_fortune_ability_led = Some(now_t);
+        if champions_needs_led_theme(themed) {
+            self.last_themed_champion_ability_led_at = Some(now_t);
         }
     }
 
@@ -823,7 +759,7 @@ impl GameMachine {
         out: &mut Vec<GameplayEvent>,
     ) {
         let cur = read_summoner_spell_cds(json, summoner_spell_doc);
-        let mf_led = active_player_is_miss_fortune(json);
+        let themed = champion_led_for_active(json);
 
         for i in 0..2 {
             let prev = self.last_sum_cd[i];
@@ -846,10 +782,10 @@ impl GameMachine {
             self.last_summoner_led[i] = Some(now_t);
             out.push(GameplayEvent::SummonerCast {
                 slot: SummonerSlot::from_index(i).unwrap(),
-                miss_fortune_ability_leds: mf_led,
+                champion_led: themed,
             });
-            if mf_led {
-                self.last_miss_fortune_ability_led = Some(now_t);
+            if champions_needs_led_theme(themed) {
+                self.last_themed_champion_ability_led_at = Some(now_t);
             }
         }
         self.last_sum_cd = cur;
@@ -899,9 +835,10 @@ impl GameMachine {
 
     /// Şampiyona toplam hasar (fizik+büyü+gerçek) arttı → kılıç efekti.
     fn detect_champion_strike(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
-        if active_player_is_miss_fortune(json) {
-            if let Some(t) = self.last_miss_fortune_ability_led {
-                if Instant::now().duration_since(t) < MF_STRIKE_SUPPRESS_AFTER_ABILITY {
+        let led = champion_led_for_active(json);
+        if champions_needs_led_theme(led) {
+            if let Some(t) = self.last_themed_champion_ability_led_at {
+                if Instant::now().duration_since(t) < THEMED_POST_ABILITY_STRIKE_SUPPRESS {
                     return;
                 }
             }
@@ -1268,287 +1205,6 @@ fn recall_signal_truthy(v: &Value) -> bool {
     }
 }
 
-fn live_player_row_matches_active(pl: &Value, ap: &Value) -> bool {
-    let me_keys = [
-        ap.get("riotIdGameName").and_then(|v| v.as_str()),
-        ap.get("summonerName").and_then(|v| v.as_str()),
-        ap.get("riotId").and_then(|v| v.as_str()),
-    ];
-    let pl_keys = [
-        pl.get("riotIdGameName").and_then(|v| v.as_str()),
-        pl.get("summonerName").and_then(|v| v.as_str()),
-        pl.get("riotId").and_then(|v| v.as_str()),
-    ];
-    for mk in me_keys.iter().flatten() {
-        for pk in pl_keys.iter().flatten() {
-            if mk == pk {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn active_player_champion_name<'a>(json: &'a Value) -> Option<&'a str> {
-    let ap = json.get("activePlayer")?;
-    if let Some(n) = ap.get("championName").and_then(|v| v.as_str()) {
-        if !n.trim().is_empty() {
-            return Some(n);
-        }
-    }
-    let arr = json.get("allPlayers")?.as_array()?;
-    for pl in arr {
-        if live_player_row_matches_active(pl, ap) {
-            return pl.get("championName").and_then(|c| c.as_str());
-        }
-    }
-    None
-}
-
-/// Live Client `championName` boş olabildiği için yetenek `id` ile de doğrulanır.
-fn active_player_is_miss_fortune(json: &Value) -> bool {
-    if let Some(n) = active_player_champion_name(json) {
-        if is_miss_fortune_champion_name(n) {
-            return true;
-        }
-    }
-    abilities_suggest_miss_fortune(json)
-}
-
-fn is_miss_fortune_champion_name(name: &str) -> bool {
-    let t = name.trim().to_ascii_lowercase();
-    t == "miss fortune"
-        || t == "missfortune"
-        || t.contains("miss fortune")
-        || t.contains("missfortune")
-        // Bazı yerelleştirmeler / kısaltmalar
-        || (t.contains("miss") && t.contains("fortune"))
-}
-
-const MF_ABILITY_IDS: [&str; 6] = [
-    "MissFortuneRicochetShot",
-    "MissFortuneDoubleUp",
-    "MissFortuneViciousStrikes",
-    "MissFortuneImpureShots",
-    "MissFortuneScatterShot",
-    "MissFortuneBulletTime",
-];
-
-fn abilities_suggest_miss_fortune(json: &Value) -> bool {
-    for key in ABILITY_KEYS {
-        let Some(id) = ability_block(json, key)
-            .and_then(|b| b.get("id"))
-            .and_then(|v| v.as_str())
-        else {
-            continue;
-        };
-        if MF_ABILITY_IDS
-            .iter()
-            .any(|m| id.eq_ignore_ascii_case(m))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn ability_block<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
-    let m = json.get("activePlayer")?.get("abilities")?.as_object()?;
-    m.get(slot).or_else(|| m.get(&slot.to_ascii_lowercase()))
-}
-
-fn has_alpha_strike_q(json: &Value) -> bool {
-    ability_block(json, "Q")
-        .and_then(|q| q.get("id"))
-        .and_then(|v| v.as_str())
-        .is_some_and(|id| id.eq_ignore_ascii_case("AlphaStrike"))
-}
-
-fn is_master_yi(json: &Value) -> bool {
-    let Some(name) = active_player_champion_name(json) else {
-        return false;
-    };
-    let t = name.trim().to_ascii_lowercase();
-    t == "master yi"
-        || t == "masteryi"
-        || t.contains("master yi")
-        // Locale (örn. Türkçe "Usta Yi", İspanyolca "Maestro Yi")
-        || t.contains("usta yi")
-        || t.contains("maestro yi")
-}
-
-fn has_wuju_style_e(json: &Value) -> bool {
-    json.get("activePlayer")
-        .and_then(|p| p.get("abilities"))
-        .and_then(|a| a.get("E"))
-        .and_then(|e| e.get("id"))
-        .and_then(|v| v.as_str())
-        .is_some_and(|id| id.eq_ignore_ascii_case("WujuStyle"))
-}
-
-/// Swiftplay’de `championName` boş olabiliyor; E `id` / Q AlphaStrike ile Yi doğrulanır.
-fn is_master_yi_for_mana_infer(json: &Value) -> bool {
-    is_master_yi(json) || has_wuju_style_e(json) || has_alpha_strike_q(json)
-}
-
-/// `abilities` içinde CD alanı yoksa tüm okunan CD’ler 0 kalır (Swiftplay vb.).
-fn abilities_cds_unreliable(levels: &[u64; 4], cds: &[f64; 4]) -> bool {
-    let mut any_leveled = false;
-    for i in 0..4 {
-        if levels[i] == 0 {
-            continue;
-        }
-        any_leveled = true;
-        if cds[i] > 0.02 {
-            return false;
-        }
-    }
-    any_leveled
-}
-
-fn yi_q_mana_cost(level: u64) -> Option<f64> {
-    if level == 0 {
-        return None;
-    }
-    let idx = (level as usize).saturating_sub(1).min(4);
-    Some([50_f64, 55., 60., 65., 70.][idx])
-}
-
-/// Küçük öncelik = daha önce seçilir (50 mana: E > W; Q1 seviyesinde Q > E > W).
-fn yi_slot_tie_priority(slot: usize, levels: &[u64; 4], mana_lost: f64) -> i32 {
-    let near50 = (mana_lost - 50.0).abs() <= 14.0;
-    if levels[0] == 1 && near50 {
-        return match slot {
-            0 => 0,
-            2 => 1,
-            1 => 2,
-            _ => 9,
-        };
-    }
-    if near50 {
-        return match slot {
-            2 => 0,
-            1 => 1,
-            0 => 2,
-            3 => 3,
-            _ => 9,
-        };
-    }
-    match slot {
-        0 => 0,
-        2 => 1,
-        1 => 2,
-        3 => 3,
-        _ => 9,
-    }
-}
-
-/// CD okunamadığında Master Yi için tek yetenek: mana düşümü + bilinen maliyetler.
-fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usize> {
-    if mana_lost < 4.0 {
-        return None;
-    }
-    #[derive(Clone, Copy)]
-    struct Hit {
-        slot: usize,
-        cost: f64,
-    }
-    let mut hits: Vec<Hit> = Vec::new();
-    if levels[3] > 0 {
-        let c = 100.0;
-        if (mana_lost - c).abs() <= 12.0 {
-            hits.push(Hit { slot: 3, cost: c });
-        }
-    }
-    if let Some(c) = yi_q_mana_cost(levels[0]) {
-        let tol = if levels[0] == 1 { 7.0 } else { 4.0 };
-        if (mana_lost - c).abs() <= tol {
-            hits.push(Hit { slot: 0, cost: c });
-        }
-    }
-    if levels[1] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
-        hits.push(Hit { slot: 1, cost: 50.0 });
-    }
-    if levels[2] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
-        hits.push(Hit { slot: 2, cost: 50.0 });
-    }
-    if hits.is_empty() {
-        return None;
-    }
-    hits.sort_by(|a, b| {
-        let da = (mana_lost - a.cost).abs();
-        let db = (mana_lost - b.cost).abs();
-        da.partial_cmp(&db)
-            .unwrap()
-            .then_with(|| {
-                yi_slot_tie_priority(a.slot, levels, mana_lost)
-                    .cmp(&yi_slot_tie_priority(b.slot, levels, mana_lost))
-            })
-    });
-    Some(hits[0].slot)
-}
-
-/// `yi_infer` boş dönerse: ~50 mana kümeleri (W/E); R ve yüksek seviye Q ile çakışmayı elem.
-fn yi_wuju_e_mana_fallback(mana: f64, levels: &[u64; 4]) -> Option<usize> {
-    if levels[2] == 0 {
-        return None;
-    }
-    if mana < 24.0 || mana > 72.0 {
-        return None;
-    }
-    if levels[3] > 0 && (mana - 100.0).abs() <= 22.0 {
-        return None;
-    }
-    if let Some(qc) = yi_q_mana_cost(levels[0]) {
-        if levels[0] >= 2 && (mana - qc).abs() <= 8.0 {
-            return None;
-        }
-    }
-    Some(2)
-}
-
-fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
-    let eps = OTHER_SLOT_CD_STABLE_EPS;
-    match slot {
-        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
-        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
-        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
-        _ => false,
-    }
-}
-
-#[inline]
-fn slot_cd_not_spiking(i: usize, last_cd: &[f64; 4], cds: &[f64; 4], eps: f64) -> bool {
-    cds[i] <= last_cd[i] + eps
-}
-
-/// MF: R sıfır-civarı gürültüsü `slot_cd_not_spiking(3,…)` ile Q mana ipucunu kırıyordu (`0→~0.15`). Ult sıçraması `Δ≥MF_R_CD_DELTA_MIN` ise hâlâ “stabile” değildir.
-fn slot_r_neighbor_stable_for_mf_qwe(last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
-    let d = cds[3] - last_cd[3];
-    d < MF_R_CD_DELTA_MIN || slot_cd_not_spiking(3, last_cd, cds, OTHER_SLOT_CD_STABLE_EPS)
-}
-
-fn other_slots_stable_for_mf_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
-    let eps = OTHER_SLOT_CD_STABLE_EPS;
-    match slot {
-        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
-        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
-        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
-        _ => false,
-    }
-}
 
 /// Oto atış ipucu: Riot bazen yalnızca birini doldurur; varsa en büyük değeri kullan.
 fn max_physical_damage_stats(stats: &Value) -> Option<f64> {

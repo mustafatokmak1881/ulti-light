@@ -1,10 +1,10 @@
-use crate::constants::{MF_E_RAIN_MS, MF_R_RAIN_MS};
+use crate::constants::{MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_R_RAIN_MS};
 use crate::death_effect::run_death_heartbeat;
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use crate::lcu_effect::run_lcu_milestone;
 use crate::led_io::clear_leds;
-use crate::primitives::run_blip;
+use crate::primitives::{run_blip, run_yi_alpha_strike};
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
 use esp_hal::time::Instant;
@@ -30,7 +30,59 @@ pub fn handle_host_event<W, F, Tx>(
     F: FnMut(&mut [u8]) -> usize,
     Tx: embedded_io::Write,
 {
-    if trimmed.is_empty() || trimmed.len() != 1 {
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.len() == 2 && (trimmed[0] == b'Y' || trimmed[0] == b'y') {
+        let raw = ascii_upper_byte(trimmed[1]);
+        let _trace = EffectTrace::start("yi");
+        let t0 = Instant::now();
+        match raw {
+            b'Q' => {
+                let _ = run_yi_alpha_strike(led, delay, rx_drain, acc);
+                log_slot_duration_ms("YiQ", t0);
+            }
+            b'W' => {
+                let _ = run_blip(led, delay, rx_drain, acc, 30, 170, 150, 240, 12);
+                log_slot_duration_ms("YiW", t0);
+            }
+            b'E' => {
+                let _ = run_rain(
+                    led,
+                    delay,
+                    rx_drain,
+                    acc,
+                    YI_E_RAIN_MS,
+                    208,
+                    14,
+                    55,
+                    false,
+                    30,
+                    false,
+                );
+                log_slot_duration_ms("YiE", t0);
+            }
+            b'R' => {
+                let _ = run_rain(
+                    led,
+                    delay,
+                    rx_drain,
+                    acc,
+                    YI_R_RAIN_MS,
+                    246,
+                    28,
+                    102,
+                    false,
+                    31,
+                    false,
+                );
+                log_slot_duration_ms("YiR", t0);
+            }
+            _ => {}
+        }
+        return;
+    }
+    if trimmed.len() != 1 {
         return;
     }
     let raw = trimmed[0];

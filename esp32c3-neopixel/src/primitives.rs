@@ -116,3 +116,64 @@ where
     }
     false
 }
+
+/// Master Yi **Alpha Strike** — ardışık yeşil yanıp sönüşler (sıçrama vurgusu).
+pub fn run_yi_alpha_strike<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        40,
+        255,
+        112,
+        255,
+        48,
+        22,
+        4,
+    ) {
+        clear_leds(led);
+        return true;
+    }
+    if interruptible_ms(delay, rx_drain, acc, 22) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        55,
+        235,
+        95,
+        255,
+        38,
+        20,
+        3,
+    ) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    let mut buf = [0u8; 128];
+    loop {
+        let n = rx_drain(&mut buf);
+        if n == 0 {
+            break;
+        }
+        acc.push_bytes(&buf[..n]);
+    }
+    false
+}

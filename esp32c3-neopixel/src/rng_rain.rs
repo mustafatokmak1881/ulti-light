@@ -70,6 +70,38 @@ pub fn mfult_fire_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
+/// Master Yi **E** — çimen / wuju yeşili.
+#[inline]
+pub fn yi_e_grass_drop(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 38 {
+        RGB8::new(40, 255, 95)
+    } else if t < 68 {
+        RGB8::new(25, 210, 88)
+    } else if t < 88 {
+        RGB8::new(70, 235, 120)
+    } else {
+        RGB8::new(15, 165, 72)
+    }
+}
+
+/// Master Yi **R** — altın‑yeşil Highlander izi.
+#[inline]
+pub fn yi_r_gold_green_drop(rng: &mut XorShift) -> RGB8 {
+    let t = rng.next_u32() % 100;
+    if t < 32 {
+        RGB8::new(255, 215, 55)
+    } else if t < 58 {
+        RGB8::new(200, 255, 70)
+    } else if t < 78 {
+        RGB8::new(120, 255, 90)
+    } else if t < 92 {
+        RGB8::new(255, 190, 40)
+    } else {
+        RGB8::new(90, 220, 100)
+    }
+}
+
 #[inline]
 pub fn rain_drop_rgb(palette: u8, mfult_fire: bool, rng: &mut XorShift) -> RGB8 {
     if mfult_fire {
@@ -78,6 +110,8 @@ pub fn rain_drop_rgb(palette: u8, mfult_fire: bool, rng: &mut XorShift) -> RGB8 
     match palette {
         3 => mf_e_rain_drop(rng),
         4 => mf_e_rain_fire_mix_drop(rng),
+        30 => yi_e_grass_drop(rng),
+        31 => yi_r_gold_green_drop(rng),
         _ => warm_bullet(rng),
     }
 }
@@ -90,6 +124,8 @@ pub fn rain_mist_rgb(palette: u8, mfult_fire: bool) -> RGB8 {
     match palette {
         3 => RGB8::new(52, 22, 12),
         4 => RGB8::new(38, 8, 52),
+        30 => RGB8::new(6, 42, 18),
+        31 => RGB8::new(48, 62, 10),
         _ => RGB8::new(38, 20, 8),
     }
 }

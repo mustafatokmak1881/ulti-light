@@ -1,4 +1,4 @@
-//! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) tek bayt seri (`Q`…`R`, `A`, `B`, `D`).
+//! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) **`Q`**… **`R`** veya (**Master Yi**) **`YQ`**… **`YR`**, **`A`, `B`, `D`**.
 //!
 //! Açılışta kısa Q/W/E/R seri testi varsayılan açık (`c` + harf **tek kuyruk paketi**). Maçta
 //! çakışma istemiyorsan **`ULTI_LIGHT_DEV_KEYS=0`** ile kapat.
@@ -13,6 +13,7 @@ use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use led_preempt::take_led_generation_with_line;
 use serial_link::AutoSerialPort;
+use services::champions::themed_ability_wire_line;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
 use std::env;
 use std::error::Error;
@@ -105,29 +106,17 @@ fn log_milestone(ms: &Milestone) {
     }
 }
 
-fn ability_wire_line(slot: AbilitySlot) -> &'static str {
-    match slot {
-        AbilitySlot::Q => "Q",
-        AbilitySlot::W => "W",
-        AbilitySlot::E => "E",
-        AbilitySlot::R => "R",
-    }
-}
-
 fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
     match ge {
-        GameplayEvent::AbilityCast {
-            slot,
-            miss_fortune_ability_leds,
-        } => {
+        GameplayEvent::AbilityCast { slot, champion_led } => {
             let c = slot.as_char();
             if slot == AbilitySlot::R {
                 println!("[GAME] Ulti (R) kullanıldı");
             } else {
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
-            if miss_fortune_ability_leds {
-                let _ = serial.send_line(ability_wire_line(slot));
+            if let Some(line) = themed_ability_wire_line(champion_led, slot.index()) {
+                let _ = serial.send_line(line);
             }
         }
         GameplayEvent::SummonerCast { slot, .. } => {

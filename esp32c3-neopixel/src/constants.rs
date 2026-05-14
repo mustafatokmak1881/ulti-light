@@ -2,7 +2,12 @@
 pub const LED_COUNT: usize = 12;
 pub const USB_SAFE_MAX_BRIGHTNESS: u8 = 100;
 
-/// Miss Fortune **E — Make It Rain**: yavaşlama/hasar alanı zeminde ~**2 s** (LoL wiki / yetenek verisi).
+/// Miss Fortune **E — Make It Rain**.
 pub const MF_E_RAIN_MS: u32 = 2000;
-/// Miss Fortune **R — Bullet Time**: tam kanal ~**3 s** (14–18 dalga, ~3 s pencere).
+/// Miss Fortune **R — Bullet Time**.
 pub const MF_R_RAIN_MS: u32 = 3000;
+
+/// Master Yi — Wuju / çimen yeşili (yakın süre MF E ile).
+pub const YI_E_RAIN_MS: u32 = 1900;
+/// Yi **R Highlander**: altın‑yeşil akış (~MF R süresi ile).
+pub const YI_R_RAIN_MS: u32 = 2800;
