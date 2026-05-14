@@ -4,6 +4,7 @@
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
+//! - **Miss Fortune Q/W/E:** Live Client tek poll’da **birden fazla slot CD’sini** güncelleyebilir; tek LED için kazanan seçilir (beraberlikte düşük slot Q öncelikli). **E vs R:** R “mana ipucu” eşiği MF **E** maliyeti (~90–100) ile çakışmaması için MF’de `MF_MISS_FORTUNE_R_MANA_DROP_MIN` (100.5) kullanılır.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 //! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
@@ -39,8 +40,10 @@ const OTHER_SLOT_CD_STABLE_EPS: f64 = 0.04;
 const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
 /// E slotu için mana ipucu alt sınırı (Q/W’den düşük maliyetli E’ler; örn. Master Yi Wuju ~50).
 const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
-/// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı.
+/// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı (genel şampiyonlar).
 const R_MANA_DROP_MIN: f64 = 90.0;
+/// Miss Fortune **Bullet Time** maliyeti 100; **Make It Rain** üst seviye ~90–100 mana — `R_MANA_DROP_MIN` E’yi R sanıyordu.
+const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 100.5;
 /// MF Bullet Time LED’i: kanal bitince R kalan CD sıçraması veya olay akışı iptali.
 const MF_R_LED_CLEAR_CD_PREV_MAX: f64 = 4.5;
 const MF_R_LED_CLEAR_CD_NOW_MIN: f64 = 5.5;
@@ -522,7 +525,7 @@ impl GameMachine {
         // Miss Fortune: aynı poll’da Q/W/E üçünün birden `fire` olması (API aynı karede hepsini sıçratır)
         // üç ayrı LED olayı → hepsi yağmur gibi görünür. Yalnızca `max(delta)` kullanırsak E basılınca Q’nun
         // daha büyük sahte sıçraması kazanabiliyor; önce **hazır→CD kenarı** (`edge_ready_to_cd`), sonra
-        // delta, sonra eşikte **daha yüksek slot** (E>W>Q) ile kır.
+        // delta, sonra **yakın delta**da düşük slot (Q>W>E) — yüksek slot önceliği Q’yu E sanıyordu.
         let mut mf_qwe_winner: Option<(usize, f64, bool)> = None;
 
         for i in 0..4 {
@@ -561,9 +564,14 @@ impl GameMachine {
 
             if i == 3 && levels[3] > 0 {
                 let pr = self.last_cd[3];
+                let r_mana_floor = if active_player_is_miss_fortune(json) {
+                    MF_MISS_FORTUNE_R_MANA_DROP_MIN
+                } else {
+                    R_MANA_DROP_MIN
+                };
                 if use_mana_drop_hints
                     && pr <= CD_EPS
-                    && (self.last_mp - current_mp) > R_MANA_DROP_MIN
+                    && (self.last_mp - current_mp) > r_mana_floor
                 {
                     fire = true;
                 }
@@ -592,7 +600,9 @@ impl GameMachine {
                             } else if wd > delta + 0.02 {
                                 false
                             } else {
-                                i > wi
+                                // Yakın delta: API aynı tick’te birden fazla Q/W/E CD’si sıçratır; yüksek index (E)
+                                // önceliği Q basımını “E” diye logluyordu → düşük slot (Q>W>E) tercih.
+                                i < wi
                             };
                             if pick_i {
                                 (i, delta, edge)
