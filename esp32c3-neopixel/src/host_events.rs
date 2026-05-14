@@ -7,7 +7,15 @@ use crate::led_io::clear_leds;
 use crate::primitives::run_blip;
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
+use esp_hal::time::Instant;
+use esp_println::println;
 use smart_leds::{RGB8, SmartLedsWrite};
+
+#[inline]
+fn log_slot_duration_ms(label: &str, started: Instant) {
+    let ms = started.elapsed().as_millis();
+    println!("[neopixel] {} {} ms", label, ms);
+}
 
 pub fn handle_host_event<W, F, Tx>(
     trimmed: &[u8],
@@ -40,12 +48,17 @@ pub fn handle_host_event<W, F, Tx>(
 
     match ascii_upper_byte(raw) {
         b'Q' => {
+            let t0 = Instant::now();
             let _ = run_blip(led, delay, rx_drain, acc, 0, 255, 40, 255, 8);
+            log_slot_duration_ms("Q", t0);
         }
         b'W' => {
+            let t0 = Instant::now();
             let _ = run_blip(led, delay, rx_drain, acc, 0, 90, 255, 255, 8);
+            log_slot_duration_ms("W", t0);
         }
         b'E' => {
+            let t0 = Instant::now();
             let _ = run_rain(
                 led,
                 delay,
@@ -59,8 +72,10 @@ pub fn handle_host_event<W, F, Tx>(
                 4,
                 true,
             );
+            log_slot_duration_ms("E", t0);
         }
         b'R' => {
+            let t0 = Instant::now();
             let _ = run_rain(
                 led,
                 delay,
@@ -74,6 +89,7 @@ pub fn handle_host_event<W, F, Tx>(
                 0,
                 true,
             );
+            log_slot_duration_ms("R", t0);
         }
         b'A' => {
             let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6);
