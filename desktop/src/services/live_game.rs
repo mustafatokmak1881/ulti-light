@@ -4,7 +4,7 @@
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
-//! - **Miss Fortune Q/W/E:** Aynı poll’da birden fazla `fire` ise aday listesi; **kenar (hazır→CD)**, sonra **en büyük Δ**, sonra **mana düşümüne yakın tipik maliyet** ile tek kazanan. **R** aynı tick’te yayımlandıysa QWE adayları iptal. **E vs R:** `MF_MISS_FORTUNE_R_MANA_DROP_MIN` (100.5).
+//! - **Miss Fortune Q/W/E:** Aynı poll’da birden fazla `fire` ise aday listesi; **kenar (hazır→CD)**, sonra **en büyük Δ**, sonra (yeterince ayrışırsa) **mana düşümüne yakın tipik maliyet**. Hâlâ birden fazla aday eşitse **hiçbiri seçilmez** (Q’ya zorla düşme yok). **R** aynı tick’te `fire` veya **R CD anlamlı yükseldiyse** (`MF_R_CD_*`) QWE adayları iptal. **E vs R:** `mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN` (~98) iken QWE mana ipucu kapalı; aynı eşikte E için yalnızca hazır→CD (sıçrama yok); R mana `>=` eşik.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 //! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
@@ -40,8 +40,11 @@ const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
 const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 /// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı (genel şampiyonlar).
 const R_MANA_DROP_MIN: f64 = 90.0;
-/// Miss Fortune **Bullet Time** maliyeti 100; **Make It Rain** üst seviye ~90–100 mana — `R_MANA_DROP_MIN` E’yi R sanıyordu.
-const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 100.5;
+/// Miss Fortune **Bullet Time** ~100 mana; **Make It Rain** üst seviye ~90. `> 100.5` tek tick’te 100 mana düşümünde R’yi kaçırıp E sıçraması kalıyordu.
+const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 98.0;
+/// MF: R CD bu kadar yükseldi ve önceki örneklemde “hazıra yakınsa” aynı tick’te QWE adaylarını iptal et (R poll gecikmesi).
+const MF_R_CD_PREV_READY_MAX: f64 = 1.8;
+const MF_R_CD_DELTA_MIN: f64 = 0.12;
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
@@ -318,14 +321,16 @@ fn mp_pct_delta_signed(a: u8, b: u8) -> i32 {
     i32::from(a) - i32::from(b)
 }
 
-/// Miss Fortune: aynı poll’da birden fazla Q/W/E `fire` — tek aday; önce `edge`, sonra Δ, sonra mana düşümüne yakın tipik maliyet.
+/// Miss Fortune: aynı poll’da birden fazla Q/W/E `fire` — yalnızca **katı sıralamada** tek birinciyi seç; yoksa `None`.
 fn mf_pick_best_qwe_candidate(
     cands: &[(usize, f64, bool)],
     mana_lost: f64,
     use_mana_for_tie: bool,
-) -> (usize, f64, bool) {
-    debug_assert!(!cands.is_empty());
-    // Kabaca MF Q/W/E mana (orta seviye; yalnızca Δ eşitliğinde ipucu).
+) -> Option<(usize, f64, bool)> {
+    if cands.is_empty() {
+        return None;
+    }
+    // Kabaca MF Q/W/E mana (orta seviye; yalnızca Δ eşitliğinde ve net ayrışmada).
     const HINT_COST: [f64; 3] = [55.0, 38.0, 88.0];
     let edged: Vec<(usize, f64, bool)> = cands.iter().filter(|c| c.2).copied().collect();
     let pool: &[(usize, f64, bool)] = if !edged.is_empty() {
@@ -333,16 +338,23 @@ fn mf_pick_best_qwe_candidate(
     } else {
         cands
     };
-    let mut best = pool[0];
-    for &c in pool.iter().skip(1) {
-        if mf_qwe_candidate_beats(c, best, mana_lost, use_mana_for_tie, &HINT_COST) {
-            best = c;
-        }
+    if pool.len() == 1 {
+        return Some(pool[0]);
     }
-    best
+    let undominated: Vec<(usize, f64, bool)> = pool
+        .iter()
+        .copied()
+        .filter(|&c| {
+            !pool.iter().any(|&o| {
+                o != c && mf_qwe_strictly_prefers(o, c, mana_lost, use_mana_for_tie, &HINT_COST)
+            })
+        })
+        .collect();
+    (undominated.len() == 1).then(|| undominated[0])
 }
 
-fn mf_qwe_candidate_beats(
+/// `a` b’ye göre **kesin** tercih mi (eşitlikte hayır — varsayılan slot yok).
+fn mf_qwe_strictly_prefers(
     a: (usize, f64, bool),
     b: (usize, f64, bool),
     mana_lost: f64,
@@ -358,15 +370,16 @@ fn mf_qwe_candidate_beats(
         return false;
     }
     if use_mana_for_tie && mana_lost >= 15.0 {
-        let ca = cost.get(a.0).copied().unwrap_or(50.0);
-        let cb = cost.get(b.0).copied().unwrap_or(50.0);
+        let (Some(&ca), Some(&cb)) = (cost.get(a.0), cost.get(b.0)) else {
+            return false;
+        };
         let ea = (mana_lost - ca).abs();
         let eb = (mana_lost - cb).abs();
         if (ea - eb).abs() > M_MATCH {
             return ea < eb;
         }
     }
-    a.0 < b.0
+    false
 }
 
 #[derive(Default)]
@@ -552,9 +565,13 @@ impl GameMachine {
             None
         };
 
-        // Miss Fortune: aynı poll’da Q/W/E birden `fire` → aday listesi; `mf_pick_best_qwe_candidate` tek kazanan.
+        // Miss Fortune: aynı poll’da Q/W/E birden `fire` → aday listesi; `mf_pick_best_qwe_candidate` yalnızca net tek kazanan varsa seçer.
+        let mf_r_cd_tick = active_player_is_miss_fortune(json)
+            && levels[3] > 0
+            && self.last_cd[3] <= MF_R_CD_PREV_READY_MAX
+            && (cds[3] - self.last_cd[3]) >= MF_R_CD_DELTA_MIN;
         let mut mf_qwe_cands: Vec<(usize, f64, bool)> = Vec::new();
-        let mut mf_qwe_clear_for_r = false;
+        let mut mf_qwe_clear_for_r = mf_r_cd_tick;
 
         for i in 0..4 {
             if levels[i] == 0 {
@@ -587,7 +604,10 @@ impl GameMachine {
                     && mana_lost >= mana_min
                     && mana_lost <= QWE_MANA_DROP_MAX
                     && other_slots_stable_for_qwe(i, &self.last_cd, &cds);
-                fire |= qwe_mana_hint;
+                // MF R ~100 mana: aynı tick’te E (yüksek mana) ipucu R sanılıyordu.
+                let mf_mana_looks_like_r = active_player_is_miss_fortune(json)
+                    && mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN;
+                fire |= qwe_mana_hint && !mf_mana_looks_like_r;
             }
 
             if i == 3 && levels[3] > 0 {
@@ -599,11 +619,12 @@ impl GameMachine {
                 };
                 if use_mana_drop_hints
                     && pr <= CD_EPS
-                    && (self.last_mp - current_mp) > r_mana_floor
+                    && (self.last_mp - current_mp) >= r_mana_floor
                 {
                     fire = true;
                 }
                 fire |= r_from_events;
+                fire |= mf_r_cd_tick;
             }
 
             if let Some(only) = yi_mana_pick {
@@ -612,7 +633,22 @@ impl GameMachine {
                 fire = mana_fire || fire;
             }
 
+            // MF: ~R mana düşümünde E sıçraması API gecikmesinde R’den önce geliyor; yalnızca gerçek hazır→CD kenarı.
+            if active_player_is_miss_fortune(json)
+                && i == 2
+                && use_mana_drop_hints
+                && !yi_mana_path
+                && mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN
+                && !edge_ready_to_cd
+            {
+                fire = false;
+            }
+
             if fire {
+                if active_player_is_miss_fortune(json) && i == 3 {
+                    // R `can_emit` false olsa da QWE kazananı basılmasın (debounce + E mana-ipucu).
+                    mf_qwe_clear_for_r = true;
+                }
                 if active_player_is_miss_fortune(json) && i <= 2 {
                     mf_qwe_cands.push((i, now - prev, edge_ready_to_cd));
                 } else {
@@ -621,9 +657,6 @@ impl GameMachine {
                         .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
                         .unwrap_or(true);
                     if can_emit {
-                        if active_player_is_miss_fortune(json) && i == 3 {
-                            mf_qwe_clear_for_r = true;
-                        }
                         self.last_ability_led[i] = Some(now_t);
                         out.push(GameplayEvent::AbilityCast {
                             slot: AbilitySlot::from_index(i).unwrap(),
@@ -648,11 +681,11 @@ impl GameMachine {
 
         let mf_qwe_winner: Option<(usize, f64, bool)> =
             if active_player_is_miss_fortune(json) && !mf_qwe_cands.is_empty() {
-                Some(mf_pick_best_qwe_candidate(
+                mf_pick_best_qwe_candidate(
                     &mf_qwe_cands,
                     mana_lost,
                     use_mana_drop_hints && !yi_mana_path,
-                ))
+                )
             } else {
                 None
             };
@@ -661,12 +694,18 @@ impl GameMachine {
             && active_player_is_miss_fortune(json)
             && mf_qwe_same_tick_fire_count > 1
         {
-            if let Some((wi, wd, we)) = mf_qwe_winner {
-                let slot_ch = ['Q', 'W', 'E'][wi];
-                println!(
-                    "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçilen={} (ΔCD={:.3}, hazır→CD kenarı={})",
-                    mf_qwe_same_tick_fire_count, slot_ch, wd, we
-                );
+            match mf_qwe_winner {
+                Some((wi, wd, we)) => {
+                    let slot_ch = ['Q', 'W', 'E'][wi];
+                    println!(
+                        "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçilen={} (ΔCD={:.3}, hazır→CD kenarı={})",
+                        mf_qwe_same_tick_fire_count, slot_ch, wd, we
+                    );
+                }
+                None => println!(
+                    "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçim yok (eşikler eşit, varsayılan yok)",
+                    mf_qwe_same_tick_fire_count
+                ),
             }
         }
 
