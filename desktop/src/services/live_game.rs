@@ -4,7 +4,7 @@
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
-//! - **Miss Fortune Q/W/E:** Aynı poll’da birden fazla `fire` ise aday listesi; **kenar (hazır→CD)**, sonra **en büyük Δ**, sonra (yeterince ayrışırsa) **mana düşümüne yakın tipik maliyet**. Hâlâ birden fazla aday eşitse **hiçbiri seçilmez** (Q’ya zorla düşme yok). **R** aynı tick’te `fire` veya **R CD anlamlı yükseldiyse** (`MF_R_CD_*`) QWE adayları iptal. **E vs R:** `mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN` (~98) iken QWE mana ipucu kapalı; aynı eşikte E için yalnızca hazır→CD (sıçrama yok); R mana `>=` eşik.
+//! - **Miss Fortune Q/W/E:** Aynı poll’da birden fazla `fire` ise aday listesi; **kenar (hazır→CD)**, sonra **en büyük Δ**, sonra (yeterince ayrışırsa) **mana düşümüne yakın tipik maliyet**. Hâlâ birden fazla aday eşitse **hiçbiri seçilmez**. **MF R olay-akışı + sürekli `Events` güncellenmesinde** küçük R CD gürültüsü ile sahte ulti oluşması kökünü kesmek için olay-ipucunu **ΔR CD ≥ `MF_R_CD_DELTA_MIN`** ile birlikte kullanıyoruz (`r_hint` tek başına QWE listesi silmeye yetmez). **E vs R:** `mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN` (~98) ile QWE mana/E sıçrama; R mana/CD ayrı.
 //! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
 //!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
 //! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
@@ -42,9 +42,13 @@ const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 const R_MANA_DROP_MIN: f64 = 90.0;
 /// Miss Fortune **Bullet Time** ~100 mana; **Make It Rain** üst seviye ~90. `> 100.5` tek tick’te 100 mana düşümünde R’yi kaçırıp E sıçraması kalıyordu.
 const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 98.0;
-/// MF: R CD bu kadar yükseldi ve önceki örneklemde “hazıra yakınsa” aynı tick’te QWE adaylarını iptal et (R poll gecikmesi).
+/// MF: önceki poll’da R hazırsa ve bu poll’da CD **belirgin** sıçradıysa R + QWE temizlik.
 const MF_R_CD_PREV_READY_MAX: f64 = 1.8;
-const MF_R_CD_DELTA_MIN: f64 = 0.12;
+/// Hazır R’de `≈0.1→≈0.2` API gürültüsü küçük Δ ile QWE adayları siliniyordu; gerçek R tek örneklemde çok daha büyük Δ verir.
+const MF_R_CD_DELTA_MIN: f64 = 2.0;
+/// MF Double Up bazen küçük Δ / düşük `now` ile gelir; ana `spike_qwe` Q’yu kaçırabiliyordu.
+const MF_Q_SPIKE_DELTA_MIN: f64 = 0.12;
+const MF_Q_SPIKE_NOW_MIN: f64 = 0.22;
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
@@ -321,7 +325,7 @@ fn mp_pct_delta_signed(a: u8, b: u8) -> i32 {
     i32::from(a) - i32::from(b)
 }
 
-/// Miss Fortune: aynı poll’da birden fazla Q/W/E `fire` — yalnızca **katı sıralamada** tek birinciyi seç; yoksa `None`.
+/// Miss Fortune: aynı poll’da birden fazla Q/W/E `fire` — domine önce; yoksa tek **hazır→CD** veya net **max Δ**.
 fn mf_pick_best_qwe_candidate(
     cands: &[(usize, f64, bool)],
     mana_lost: f64,
@@ -332,6 +336,7 @@ fn mf_pick_best_qwe_candidate(
     }
     // Kabaca MF Q/W/E mana (orta seviye; yalnızca Δ eşitliğinde ve net ayrışmada).
     const HINT_COST: [f64; 3] = [55.0, 38.0, 88.0];
+    const UNIQUE_MAX_GAP: f64 = 0.02;
     let edged: Vec<(usize, f64, bool)> = cands.iter().filter(|c| c.2).copied().collect();
     let pool: &[(usize, f64, bool)] = if !edged.is_empty() {
         edged.as_slice()
@@ -350,7 +355,23 @@ fn mf_pick_best_qwe_candidate(
             })
         })
         .collect();
-    (undominated.len() == 1).then(|| undominated[0])
+    if undominated.len() == 1 {
+        return Some(undominated[0]);
+    }
+    let edge_only: Vec<(usize, f64, bool)> = undominated.iter().filter(|c| c.2).copied().collect();
+    if edge_only.len() == 1 {
+        return Some(edge_only[0]);
+    }
+    let mut sorted = undominated;
+    sorted.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    if sorted.len() >= 2 && sorted[0].1 > sorted[1].1 + UNIQUE_MAX_GAP {
+        return Some(sorted[0]);
+    }
+    None
 }
 
 /// `a` b’ye göre **kesin** tercih mi (eşitlikte hayır — varsayılan slot yok).
@@ -590,8 +611,14 @@ impl GameMachine {
                 && prev <= QWE_SPIKE_PREV_MAX
                 && (now - prev) >= QWE_SPIKE_DELTA_MIN
                 && now >= QWE_SPIKE_NOW_MIN;
+            let spike_mf_double_up = active_player_is_miss_fortune(json)
+                && i == 0
+                && prev <= QWE_SPIKE_PREV_MAX
+                && (now - prev) >= MF_Q_SPIKE_DELTA_MIN
+                && now >= MF_Q_SPIKE_NOW_MIN;
 
-            let mut fire = edge_ready_to_cd || spike_generic || spike_qwe;
+            let mut fire =
+                edge_ready_to_cd || spike_generic || spike_qwe || spike_mf_double_up;
 
             if i <= 2 && levels[i] > 0 && use_mana_drop_hints && !yi_mana_path {
                 let mana_min = if i == 2 {
@@ -599,11 +626,16 @@ impl GameMachine {
                 } else {
                     QWE_MANA_DROP_MIN
                 };
+                let others_ok = if active_player_is_miss_fortune(json) {
+                    other_slots_stable_for_mf_qwe(i, &self.last_cd, &cds)
+                } else {
+                    other_slots_stable_for_qwe(i, &self.last_cd, &cds)
+                };
                 let qwe_mana_hint = prev <= CD_EPS * 1.5
                     && now <= QWE_MANA_CD_NOW_MAX
                     && mana_lost >= mana_min
                     && mana_lost <= QWE_MANA_DROP_MAX
-                    && other_slots_stable_for_qwe(i, &self.last_cd, &cds);
+                    && others_ok;
                 // MF R ~100 mana: aynı tick’te E (yüksek mana) ipucu R sanılıyordu.
                 let mf_mana_looks_like_r = active_player_is_miss_fortune(json)
                     && mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN;
@@ -612,6 +644,7 @@ impl GameMachine {
 
             if i == 3 && levels[3] > 0 {
                 let pr = self.last_cd[3];
+                let nr = cds[3];
                 let r_mana_floor = if active_player_is_miss_fortune(json) {
                     MF_MISS_FORTUNE_R_MANA_DROP_MIN
                 } else {
@@ -623,7 +656,13 @@ impl GameMachine {
                 {
                     fire = true;
                 }
-                fire |= r_from_events;
+                // MF: yeni Events her tick’te; R sıfırdayken küçük gürültü `nr> eps` ulti sanıyor → QWE adayları silinirdi.
+                let r_ev_hint = if active_player_is_miss_fortune(json) {
+                    r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
+                } else {
+                    r_from_events
+                };
+                fire |= r_ev_hint;
                 fire |= mf_r_cd_tick;
             }
 
@@ -1487,6 +1526,28 @@ fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -
 #[inline]
 fn slot_cd_not_spiking(i: usize, last_cd: &[f64; 4], cds: &[f64; 4], eps: f64) -> bool {
     cds[i] <= last_cd[i] + eps
+}
+
+/// MF: R sıfır-civarı gürültüsü `slot_cd_not_spiking(3,…)` ile Q mana ipucunu kırıyordu (`0→~0.15`). Ult sıçraması `Δ≥MF_R_CD_DELTA_MIN` ise hâlâ “stabile” değildir.
+fn slot_r_neighbor_stable_for_mf_qwe(last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
+    let d = cds[3] - last_cd[3];
+    d < MF_R_CD_DELTA_MIN || slot_cd_not_spiking(3, last_cd, cds, OTHER_SLOT_CD_STABLE_EPS)
+}
+
+fn other_slots_stable_for_mf_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
+    let eps = OTHER_SLOT_CD_STABLE_EPS;
+    match slot {
+        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
+            && slot_cd_not_spiking(2, last_cd, cds, eps)
+            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
+        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
+            && slot_cd_not_spiking(2, last_cd, cds, eps)
+            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
+        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
+            && slot_cd_not_spiking(1, last_cd, cds, eps)
+            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
+        _ => false,
+    }
 }
 
 /// Oto atış ipucu: Riot bazen yalnızca birini doldurur; varsa en büyük değeri kullan.
