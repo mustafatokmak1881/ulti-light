@@ -109,11 +109,6 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 let _ = serial.send_line(ability_wire_line(slot));
             }
         }
-        GameplayEvent::MissFortuneBulletTimeLedEnd => {
-            println!("[GAME] MF Bullet Time bitti / kesildi → LED söndür");
-            let _ = take_led_generation(serial);
-            let _ = serial.send_line("c");
-        }
         GameplayEvent::SummonerCast { slot, .. } => {
             let c = slot.as_char();
             println!("[GAME] Büyücü {c} kullanıldı");

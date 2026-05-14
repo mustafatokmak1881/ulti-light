@@ -70,7 +70,7 @@ pub fn handle_host_event<W, F, Tx>(
                 32,
                 false,
                 4,
-                true,
+                false,
             );
             log_slot_duration_ms("E", t0);
         }
@@ -87,7 +87,7 @@ pub fn handle_host_event<W, F, Tx>(
                 26,
                 true,
                 0,
-                true,
+                false,
             );
             log_slot_duration_ms("R", t0);
         }

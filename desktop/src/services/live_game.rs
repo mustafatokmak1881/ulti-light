@@ -1,6 +1,6 @@
 //! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`).
 //!
-//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları).
+//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları). MF Q/W/E **aynı tick’te birden fazla aday** olduğunda belirsizlik uyarısı: **`ULTI_LIGHT_UNCERTAIN_ABILITY_LOG=1`** → `[ABILITY-UNCERTAIN]`.
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
@@ -12,8 +12,6 @@
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
-//! - **Miss Fortune R (Bullet Time):** Kanal erken kesilince veya bittiğinde `abilities.R` CD sıçraması ve/veya olay akışı ipucu → `MissFortuneBulletTimeLedEnd` (host `c`, LED söner).
-
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -44,12 +42,6 @@ const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 const R_MANA_DROP_MIN: f64 = 90.0;
 /// Miss Fortune **Bullet Time** maliyeti 100; **Make It Rain** üst seviye ~90–100 mana — `R_MANA_DROP_MIN` E’yi R sanıyordu.
 const MF_MISS_FORTUNE_R_MANA_DROP_MIN: f64 = 100.5;
-/// MF Bullet Time LED’i: kanal bitince R kalan CD sıçraması veya olay akışı iptali.
-const MF_R_LED_CLEAR_CD_PREV_MAX: f64 = 4.5;
-const MF_R_LED_CLEAR_CD_NOW_MIN: f64 = 5.5;
-const MF_R_LED_CLEAR_CD_STEP_MIN: f64 = 2.5;
-const MF_R_LED_CLEAR_ARM_DEBOUNCE: Duration = Duration::from_millis(90);
-const MF_R_LED_TRACK_MAX: Duration = Duration::from_millis(4300);
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
@@ -150,8 +142,6 @@ pub enum GameplayEvent {
         slot: SummonerSlot,
         miss_fortune_ability_leds: bool,
     },
-    /// Miss Fortune **R (Bullet Time)** kanalı bitti veya erken kesildi — NeoPixel’deki R yağmurunu `c` ile söndür.
-    MissFortuneBulletTimeLedEnd,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +182,12 @@ impl GameDiffSnapshot {
 
 fn game_diff_log_enabled() -> bool {
     std::env::var("ULTI_LIGHT_GAME_DIFF_LOG").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+}
+
+fn uncertain_ability_log_enabled() -> bool {
+    std::env::var("ULTI_LIGHT_UNCERTAIN_ABILITY_LOG")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 fn hash_json_str(s: &str) -> u64 {
@@ -356,11 +352,6 @@ struct GameMachine {
     last_summoner_led: [Option<Instant>; 2],
     /// Miss Fortune Q/W/E/R LED tetiklendi — `ChampionStrike` kısa süre bastırılır.
     last_miss_fortune_ability_led: Option<Instant>,
-    /// MF R LED yağmuru açıkken Live Client’tan kanal bitişi izlenir (iptal veya tamamlanma).
-    mf_r_led_channel_track: bool,
-    mf_r_channel_arm_since: Option<Instant>,
-    /// Bu tick’te olay akışında MF Bullet Time durması ipucu.
-    mf_r_cancel_hint_from_events: bool,
 }
 
 impl GameMachine {
@@ -408,19 +399,6 @@ impl GameMachine {
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
             self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
-            if out.iter().any(|e| {
-                matches!(
-                    e,
-                    GameplayEvent::AbilityCast {
-                        slot: AbilitySlot::R,
-                        miss_fortune_ability_leds: true,
-                    }
-                )
-            }) {
-                self.mf_r_led_channel_track = true;
-                self.mf_r_channel_arm_since = Some(Instant::now());
-            }
-            self.detect_mf_r_channel_led_clear(json, cds, &mut out);
             let e_led_this_tick = out.iter().any(|e| {
                 matches!(
                     e,
@@ -527,6 +505,7 @@ impl GameMachine {
         // daha büyük sahte sıçraması kazanabiliyor; önce **hazır→CD kenarı** (`edge_ready_to_cd`), sonra
         // delta, sonra **yakın delta**da düşük slot (Q>W>E) — yüksek slot önceliği Q’yu E sanıyordu.
         let mut mf_qwe_winner: Option<(usize, f64, bool)> = None;
+        let mut mf_qwe_same_tick_fire_count: u8 = 0;
 
         for i in 0..4 {
             if levels[i] == 0 {
@@ -586,6 +565,7 @@ impl GameMachine {
 
             if fire {
                 if active_player_is_miss_fortune(json) && i <= 2 {
+                    mf_qwe_same_tick_fire_count = mf_qwe_same_tick_fire_count.saturating_add(1);
                     let delta = now - prev;
                     let edge = edge_ready_to_cd;
                     mf_qwe_winner = Some(match mf_qwe_winner {
@@ -631,6 +611,19 @@ impl GameMachine {
                         }
                     }
                 }
+            }
+        }
+
+        if uncertain_ability_log_enabled()
+            && active_player_is_miss_fortune(json)
+            && mf_qwe_same_tick_fire_count > 1
+        {
+            if let Some((wi, wd, we)) = mf_qwe_winner {
+                let slot_ch = ['Q', 'W', 'E'][wi];
+                println!(
+                    "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçilen={} (ΔCD={:.3}, hazır→CD kenarı={})",
+                    mf_qwe_same_tick_fire_count, slot_ch, wd, we
+                );
             }
         }
 
@@ -857,81 +850,6 @@ impl GameMachine {
         self.last_champion_strike_led = Some(Instant::now());
         out.push(GameplayEvent::ChampionStrike);
     }
-
-    /// MF R yağmurunu: olay akışı veya `abilities.R` CD sıçraması ile erken bitir → host `c`.
-    fn detect_mf_r_channel_led_clear(
-        &mut self,
-        json: &Value,
-        cds: [f64; 4],
-        out: &mut Vec<GameplayEvent>,
-    ) {
-        if !self.mf_r_led_channel_track {
-            return;
-        }
-        if !active_player_is_miss_fortune(json) {
-            self.mf_r_led_channel_track = false;
-            self.mf_r_channel_arm_since = None;
-            return;
-        }
-        let Some(t0) = self.mf_r_channel_arm_since else {
-            self.mf_r_led_channel_track = false;
-            return;
-        };
-        let elapsed = t0.elapsed();
-        if elapsed > MF_R_LED_TRACK_MAX {
-            self.mf_r_led_channel_track = false;
-            self.mf_r_channel_arm_since = None;
-            return;
-        }
-
-        let mut fire_clear = self.mf_r_cancel_hint_from_events;
-        if !fire_clear && elapsed >= MF_R_LED_CLEAR_ARM_DEBOUNCE {
-            let pr = self.last_cd[3];
-            let nr = cds[3];
-            if nr >= MF_R_LED_CLEAR_CD_NOW_MIN
-                && pr <= MF_R_LED_CLEAR_CD_PREV_MAX
-                && (nr - pr) >= MF_R_LED_CLEAR_CD_STEP_MIN
-            {
-                fire_clear = true;
-            }
-        }
-
-        if fire_clear {
-            out.push(GameplayEvent::MissFortuneBulletTimeLedEnd);
-            self.mf_r_led_channel_track = false;
-            self.mf_r_channel_arm_since = None;
-        }
-    }
-}
-
-/// Olay metninde MF Bullet Time’ın durması / iptali (yerelleştirme ve alan adı farklarına toleranslı).
-fn event_feed_suggests_mf_bullet_time_stopped(ev: &Value, json: &Value) -> bool {
-    let Ok(s) = serde_json::to_string(ev) else {
-        return false;
-    };
-    let l = s.to_ascii_lowercase();
-    if !(l.contains("bullettime")
-        || l.contains("bullet_time")
-        || l.contains("misfortunebullettime"))
-    {
-        return false;
-    }
-    if !(l.contains("cancel")
-        || l.contains("interrupt")
-        || l.contains("stopped")
-        || l.contains("stopcast")
-        || (l.contains("channel") && l.contains("end")))
-    {
-        return false;
-    }
-    if l.contains("recall") {
-        return false;
-    }
-    let aliases = active_aliases_for_match(json);
-    l.contains("missfortune")
-        || l.contains("miss_fortune")
-        || serialized_event_maybe_has_active_aliases(ev, &aliases)
-        || ev.as_object().map(|m| m.len()).unwrap_or(99) <= 12
 }
 
 /// Recall olayları + R ipucu: `prev_cursor`’dan büyük tüm kayıtlar recall için taranır; `last_event_id` listenin global max EventID’sine çıkarılır.
@@ -942,7 +860,6 @@ fn process_event_feed_for_r_and_recall(
     cds: &[f64; 4],
     out: &mut Vec<GameplayEvent>,
 ) -> bool {
-    machine.mf_r_cancel_hint_from_events = false;
     let Some(events) = json.get("events").and_then(|e| e.get("Events")).and_then(|v| v.as_array())
     else {
         return false;
@@ -973,9 +890,6 @@ fn process_event_feed_for_r_and_recall(
         }
         if recall_game_event_maybe_local(ev, json) {
             machine.try_emit_recall(out);
-        }
-        if event_feed_suggests_mf_bullet_time_stopped(ev, json) {
-            machine.mf_r_cancel_hint_from_events = true;
         }
     }
     let last_id = events
