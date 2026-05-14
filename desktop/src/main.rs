@@ -3,6 +3,7 @@
 //! Açılışta kısa Q/W/E/R seri testi varsayılan açık (`c` + harf **tek kuyruk paketi**). Maçta
 //! çakışma istemiyorsan **`ULTI_LIGHT_DEV_KEYS=0`** ile kapat.
 
+mod champion_names;
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
@@ -91,7 +92,11 @@ fn log_milestone(ms: &Milestone) {
             println!("[NEOPIXEL] Şampiyon seçim ekranı");
         }
         Milestone::ChampionLocked { champion_id } => {
-            println!("[NEOPIXEL] Karakteriniz seçildi (championId={champion_id})");
+            if let Some(name) = champion_names::known_champion_display_name(*champion_id) {
+                println!("[NEOPIXEL] Karakteriniz seçildi ({name})");
+            } else {
+                println!("[NEOPIXEL] Karakteriniz seçildi (championId={champion_id})");
+            }
         }
         Milestone::ExitedMatchToClient { from_phase } => {
             println!("[NEOPIXEL] Maçtan çıkıldı (önceki faz: {from_phase})");
