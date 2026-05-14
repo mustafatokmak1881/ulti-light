@@ -11,7 +11,7 @@ use esp_hal::{
     delay::Delay,
     main,
     rmt::Rmt,
-    time::{Duration, Instant, Rate},
+    time::{Rate},
     usb_serial_jtag::UsbSerialJtag,
 };
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
@@ -20,7 +20,7 @@ use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 const LED_COUNT: usize = 12;
-const USB_SAFE_MAX_BRIGHTNESS: u8 = 48;
+const USB_SAFE_MAX_BRIGHTNESS: u8 = 100;
 
 #[inline]
 fn usb_safe(level: u8) -> u8 {
@@ -187,34 +187,7 @@ fn run_blip<W, F>(
     }
 }
 
-/// USB açılış testi (RX yok): bloklayıcı.
-fn run_chase_boot<W>(
-    led: &mut W,
-    delay: &Delay,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    loops: u8,
-) where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-{
-    let off = RGB8::new(0, 0, 0);
-    let head = RGB8::new(r, g, b);
-    let mut frame = [off; LED_COUNT];
-    for _ in 0..loops {
-        for i in 0..LED_COUNT {
-            frame.fill(off);
-            frame[i] = head;
-            frame[(i + LED_COUNT - 1) % LED_COUNT] = RGB8::new(r / 2, g / 2, b / 2);
-            frame[(i + LED_COUNT - 2) % LED_COUNT] = RGB8::new(r / 4, g / 4, b / 4);
-            write_frame(led, &frame, brightness_level);
-            delay.delay_millis(step_ms as u32);
-        }
-    }
-}
+
 
 fn run_chase<W, F>(
     led: &mut W,
@@ -662,34 +635,9 @@ where
     false
 }
 
-fn run_usb_startup_effect<W>(led: &mut W, delay: &Delay)
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-{
-    let _trace = EffectTrace::start("boot_usb_power_on_demo");
-    run_chase_boot(led, delay, 140, 10, 255, 230, 38, 1);
-    let off = [RGB8::new(0, 0, 0); LED_COUNT];
-    let on = [RGB8::new(155, 155, 25); LED_COUNT];
-    for _ in 0..2 {
-        let _ = led.write(brightness(on.iter().cloned(), usb_safe(20)));
-        delay.delay_millis(45);
-        let _ = led.write(off.iter().cloned());
-        delay.delay_millis(70);
-    }
-    run_solid_boot(led, delay, 40, 220, 80, 30, 120);
-    clear_leds(led);
-}
 
-fn run_solid_boot<W>(led: &mut W, delay: &Delay, r: u8, g: u8, b: u8, br: u8, hold_ms: u16)
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-{
-    let frame = [RGB8::new(r, g, b); LED_COUNT];
-    write_frame(led, &frame, br);
-    delay.delay_millis(hold_ms as u32);
-}
+
+
 
 fn parse_u8(s: &str) -> Option<u8> {
     s.parse::<u8>().ok()
@@ -1023,8 +971,8 @@ fn main() -> ! {
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(LED_COUNT);
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
-    clear_leds(&mut led);
-    run_usb_startup_effect(&mut led, &delay);
+    //clear_leds(&mut led);
+    //run_usb_startup_effect(&mut led, &delay);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
@@ -1067,7 +1015,6 @@ fn main() -> ! {
             }
         }
 
-        let spin = Instant::now();
-        while spin.elapsed() < Duration::from_millis(10) {}
+        delay.delay_millis(10);
     }
 }
