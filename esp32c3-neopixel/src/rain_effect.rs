@@ -2,7 +2,7 @@ use crate::constants::LED_COUNT;
 use crate::host_protocol::LineAccumulator;
 use crate::led_io::{clear_leds, write_frame};
 use crate::rng_rain::{XorShift, add_px, decay_px, rain_drop_rgb, rain_mist_rgb};
-use crate::timing::{blocking_ms, interruptible_ms};
+use crate::timing::{blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
@@ -73,7 +73,7 @@ where
                 return true;
             }
         } else {
-            blocking_ms(delay, tick_this);
+            blocking_ms_drain_rx(delay, rx_drain, acc, tick_this);
         }
         spent += tick_this;
     }

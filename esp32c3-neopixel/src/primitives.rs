@@ -48,7 +48,8 @@ where
     let total = on_ms as u32 + off_ms as u32;
     let short_nonpreempt = count == 1 && total > 0 && total <= 120;
     if short_nonpreempt {
-        acc.clear_pending_build();
+        // `clear_pending_build` kısa milestone’da tüm RX FIFO’sunu siliyordu (E sonrası bekleyen `R` vb.).
+        acc.reset_line_buffer_only();
     }
     for _ in 0..count {
         write_frame(led, &on, brightness_level);
@@ -71,6 +72,7 @@ where
             if n == 0 {
                 break;
             }
+            acc.push_bytes(&buf[..n]);
         }
     }
     false
@@ -93,7 +95,9 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    acc.clear_pending_build();
+    // Yarım satırı temizle; tam satır FIFO’sunu silme — yağmur sonrası kuyrukta `R`/`c`/milestone varken
+    // bir `A` blip’i tüm bekleyen komutları yok ediyordu.
+    acc.reset_line_buffer_only();
     let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
     write_frame(led, &frame, br);
     let ms = (on_ms as u32).clamp(3, 14);

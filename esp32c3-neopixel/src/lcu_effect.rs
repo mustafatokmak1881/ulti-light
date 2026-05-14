@@ -1,5 +1,4 @@
 use crate::host_protocol::LineAccumulator;
-use crate::led_io::clear_leds;
 use crate::primitives::{run_flash, run_solid};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
@@ -53,5 +52,4 @@ pub fn run_lcu_milestone<W, F>(
         }
         _ => {}
     }
-    clear_leds(led);
 }

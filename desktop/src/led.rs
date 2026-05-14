@@ -45,13 +45,26 @@ impl LedTracker {
     pub fn on_lcu_event(&mut self, ev: &LcuEvent) -> Vec<Milestone> {
         match ev.uri.as_str() {
             "/lol-gameflow/v1/session" => self.on_gameflow(&ev.data),
-            "/lol-champ-select/v1/session" => match self.on_champ_select(&ev.data) {
-                Some(m) => vec![m],
-                None => Vec::new(),
-            },
+            "/lol-champ-select/v1/session" => {
+                if self.should_ignore_champ_select_during_match() {
+                    return Vec::new();
+                }
+                match self.on_champ_select(&ev.data) {
+                    Some(m) => vec![m],
+                    None => Vec::new(),
+                }
+            }
             "/lol-end-of-game/v1/eog-stats-block" => self.on_eog_stats(&ev.data),
             _ => Vec::new(),
         }
+    }
+
+    /// Maç / oyun akışı sırasında şamp seçimi REST’i gecikmeli veya kirli gelebilir; yanlış `ChampionLocked` → `c`+`3` kesmesin.
+    fn should_ignore_champ_select_during_match(&self) -> bool {
+        matches!(
+            self.last_gameflow_phase.as_str(),
+            "GameStart" | "InProgress" | "EndOfGame" | "PreEndOfGame" | "WaitingForStats"
+        )
     }
 
     fn on_eog_stats(&mut self, data: &Value) -> Vec<Milestone> {
@@ -90,12 +103,17 @@ impl LedTracker {
             .and_then(|p| p.as_str())
             .unwrap_or("");
 
+        // Boş faz: LCU ara güncellemelerinde yanlış "istemciye dönüş" (c+4) tetiklenmesin; son fazı koru.
+        if phase.is_empty() {
+            return out;
+        }
+
         let prev = self.last_gameflow_phase.clone();
         let prev_in_match = matches!(
             prev.as_str(),
             "GameStart" | "InProgress" | "EndOfGame" | "PreEndOfGame" | "WaitingForStats"
         );
-        let now_client_nav = matches!(phase, "Lobby" | "None") || phase.is_empty();
+        let now_client_nav = matches!(phase, "Lobby" | "None");
         if prev_in_match && now_client_nav && !prev.is_empty() {
             out.push(Milestone::ExitedMatchToClient {
                 from_phase: prev,
@@ -119,18 +137,29 @@ impl LedTracker {
         let now_cs = phase == "ChampSelect";
         if now_cs && !self.in_champ_select {
             self.in_champ_select = true;
+            self.last_local_champion_id = 0;
             out.push(Milestone::ChampSelectEntered);
-        } else if !now_cs {
+        } else if !now_cs && self.in_champ_select {
             self.in_champ_select = false;
-        }
-
-        if phase != "ChampSelect" {
             self.last_local_champion_id = 0;
         }
 
         self.last_gameflow_phase = phase.to_string();
 
         out
+    }
+
+    /// `GameStart` / `InProgress` iken LCU kilometre taşı LED’i (`0`…`6`) seriye gönderme — E/R yağmuru ile
+    /// çakışıp kısa flaş + sönüm yaratıyordu. EOG sonucu (`5`/`6`) yine gönderilir.
+    pub fn should_skip_milestone_led_serial(&self, ms: &Milestone) -> bool {
+        let live = matches!(
+            self.last_gameflow_phase.as_str(),
+            "GameStart" | "InProgress"
+        );
+        if !live {
+            return false;
+        }
+        !matches!(ms, Milestone::MatchOutcome { .. })
     }
 
     fn on_champ_select(&mut self, data: &Value) -> Option<Milestone> {

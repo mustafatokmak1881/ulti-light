@@ -580,9 +580,9 @@ impl GameMachine {
                             } else if wd > delta + 0.02 {
                                 false
                             } else {
-                                // Yakın delta: API aynı tick’te birden fazla Q/W/E CD’si sıçratır; yüksek index (E)
-                                // önceliği Q basımını “E” diye logluyordu → düşük slot (Q>W>E) tercih.
-                                i < wi
+                                // Yakın delta: API aynı tick’te birden fazla Q/W/E CD’si sıçratır; düşük index (Q)
+                                // önceliği E/R basımında “Q basıldı” yanlışını artırıyordu — yüksek slot (E>W>Q) tercih.
+                                i > wi
                             };
                             if pick_i {
                                 (i, delta, edge)
@@ -597,6 +597,11 @@ impl GameMachine {
                         .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
                         .unwrap_or(true);
                     if can_emit {
+                        // R bu tick’te gerçekten yayımlandıysa Q/W/E birleşik kazananını iptal et — aksi halde
+                        // aynı poll’da hem R hem mf_qwe_winner (çoğu kez Q) iki olay üretilip sonda Q loglanıyordu.
+                        if active_player_is_miss_fortune(json) && i == 3 {
+                            mf_qwe_winner = None;
+                        }
                         self.last_ability_led[i] = Some(now_t);
                         out.push(GameplayEvent::AbilityCast {
                             slot: AbilitySlot::from_index(i).unwrap(),

@@ -1,7 +1,7 @@
 //! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) tek bayt seri (`Q`…`R`, `A`, `B`, `D`).
 //!
-//! Açılışta kısa Q/W/E/R seri testi (ESP’ye `c` + harf) varsayılan açık. Maç sırasında aynı porta
-//! yazdığı için çakışma istemiyorsan **`ULTI_LIGHT_DEV_KEYS=0`** ile kapat.
+//! Açılışta kısa Q/W/E/R seri testi varsayılan açık (`c` + harf **tek kuyruk paketi**). Maçta
+//! çakışma istemiyorsan **`ULTI_LIGHT_DEV_KEYS=0`** ile kapat.
 
 mod lcu_led_effects;
 mod led;
@@ -11,7 +11,7 @@ mod services;
 
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
-use led_preempt::take_led_generation;
+use led_preempt::take_led_generation_with_line;
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
 use std::env;
@@ -51,8 +51,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if i > 0 {
                     tokio::time::sleep(Duration::from_secs(5)).await;
                 }
-                let _ = take_led_generation(&serial);
-                let _ = serial.send_line(key);
+                let _ = take_led_generation_with_line(&serial, key);
                 println!("[DEV] Simüle maç içi yetenek: {key}");
             }
         });
@@ -63,7 +62,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             m = lcu_rx.recv() => {
                 let Some(ev) = m else { break };
                 for ms in tracker.on_lcu_event(&ev) {
-                    send_milestone_led(&serial, &ms);
+                    if !tracker.should_skip_milestone_led_serial(&ms) {
+                        send_milestone_led(&serial, &ms);
+                    }
                     log_milestone(&ms);
                 }
             }
@@ -146,8 +147,7 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
         }
         GameplayEvent::Died => {
             println!("[GAME] Karakter öldü");
-            let _ = take_led_generation(serial);
-            let _ = serial.send_line("D");
+            let _ = take_led_generation_with_line(serial, "D");
         }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
         GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),

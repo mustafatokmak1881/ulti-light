@@ -1,8 +1,12 @@
 //! ESP32-C3 (USB-serial) ile konuşma: port seçimi, el sıkışma, satır gönderimi.
 //!
 //! Sabit port: `ULTI_LIGHT_PORT` veya `cargo run -- /dev/cu...`
+//!
+//! Tüm TX tek **kuyruk + yazıcı iş parçacığı** üzerinden: `tokio::select!` ile LCU ve oyun
+//! aynı anda `send_line` çağırsa bile satırlar USB’ye gönderim sırasında birbirine karışmaz.
 
 use std::io::{self, Read};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,48 +16,71 @@ use serialport::{available_ports, SerialPortType};
 const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
+const SERIAL_TX_QUEUE_CAP: usize = 512;
 
 #[derive(Clone)]
 pub struct AutoSerialPort {
-    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    tx: SyncSender<Vec<u8>>,
 }
 
 impl AutoSerialPort {
     pub fn start() -> Self {
         let inner = Arc::new(Mutex::new(None));
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         thread::spawn({
             let inner = inner.clone();
             move || reconnect_loop(inner)
         });
         spawn_drain_rx(inner.clone());
-        Self { inner }
+        spawn_serial_writer(inner, rx);
+        Self { tx }
     }
 
-    /// Bağlı değilse veya I/O hatasında `false`; hata durumunda port sıfırlanır.
+    fn enqueue(&self, payload: Vec<u8>) -> bool {
+        self.tx.try_send(payload).is_ok()
+    }
+
+    /// Kuyruk doluysa `false` (yüksek burst; `ULTI_LIGHT_GAME_POLL_MS` ile oyna).
     pub fn send_line(&self, line: &str) -> bool {
-        self.with_port(|port| {
-            port.write_all(line.as_bytes())?;
-            port.write_all(b"\r\n")?;
-            port.flush()
-        })
+        let mut v = Vec::with_capacity(line.len() + 2);
+        v.extend_from_slice(line.as_bytes());
+        v.extend_from_slice(b"\r\n");
+        self.enqueue(v)
     }
 
-    fn with_port(&self, op: impl FnOnce(&mut dyn serialport::SerialPort) -> io::Result<()>) -> bool {
-        let mut guard = match self.inner.lock() {
-            Ok(g) => g,
-            Err(_) => return false,
-        };
-        let Some(port) = guard.as_mut() else {
-            return false;
-        };
-        match op(&mut **port) {
-            Ok(()) => true,
-            Err(_) => {
+    /// Birden çok satır tek USB `write_all` olarak (tek kuyruk girdisi).
+    pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
+        if lines.is_empty() {
+            return true;
+        }
+        let cap: usize = lines.iter().map(|s| s.len() + 2).sum();
+        let mut v = Vec::with_capacity(cap);
+        for line in lines {
+            v.extend_from_slice(line.as_bytes());
+            v.extend_from_slice(b"\r\n");
+        }
+        self.enqueue(v)
+    }
+}
+
+fn spawn_serial_writer(
+    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    rx: mpsc::Receiver<Vec<u8>>,
+) {
+    thread::spawn(move || {
+        while let Ok(payload) = rx.recv() {
+            let mut guard = match inner.lock() {
+                Ok(g) => g,
+                Err(_) => continue,
+            };
+            let Some(port) = guard.as_mut() else {
+                continue;
+            };
+            if port.write_all(&payload).is_err() || port.flush().is_err() {
                 *guard = None;
-                false
             }
         }
-    }
+    });
 }
 
 fn forced_port_from_env_or_argv() -> Option<String> {

@@ -1,4 +1,6 @@
 pub const LINE_CAP: usize = 192;
+/// Tam satır kuyruğu: tek `pending` yerine FIFO — aynı `drain` içinde `A\nc\n` gibi dizilerde son satır bir öncekini silmez.
+pub const LINE_QUEUE_CAP: usize = 16;
 
 #[inline]
 pub fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
@@ -32,9 +34,10 @@ pub fn ascii_upper_byte(b: u8) -> u8 {
 pub struct LineAccumulator {
     line: [u8; LINE_CAP],
     len: usize,
-    pub pending: [u8; LINE_CAP],
-    pub pending_len: usize,
-    pub has_pending: bool,
+    q_lines: [[u8; LINE_CAP]; LINE_QUEUE_CAP],
+    q_lens: [usize; LINE_QUEUE_CAP],
+    q_head: usize,
+    q_count: usize,
 }
 
 impl LineAccumulator {
@@ -42,13 +45,55 @@ impl LineAccumulator {
         Self {
             line: [0; LINE_CAP],
             len: 0,
-            pending: [0; LINE_CAP],
-            pending_len: 0,
-            has_pending: false,
+            q_lines: [[0; LINE_CAP]; LINE_QUEUE_CAP],
+            q_lens: [0; LINE_QUEUE_CAP],
+            q_head: 0,
+            q_count: 0,
         }
     }
 
-    /// Tek bayt (ana döngüyle aynı kurallar). Tam satır gelince `pending` dolar.
+    fn enqueue_completed_line(&mut self, trimmed: &[u8]) {
+        if trimmed.is_empty() {
+            return;
+        }
+        let n = trimmed.len().min(LINE_CAP);
+        while self.q_count >= LINE_QUEUE_CAP {
+            self.drop_oldest_line();
+        }
+        let tail = (self.q_head + self.q_count) % LINE_QUEUE_CAP;
+        self.q_lines[tail][..n].copy_from_slice(&trimmed[..n]);
+        self.q_lens[tail] = n;
+        self.q_count += 1;
+    }
+
+    fn drop_oldest_line(&mut self) {
+        if self.q_count == 0 {
+            return;
+        }
+        self.q_head = (self.q_head + 1) % LINE_QUEUE_CAP;
+        self.q_count -= 1;
+    }
+
+    /// Tamamlanmış satır kuyruğunda bekleyen var mı (animasyon kes / milestone vb.).
+    #[inline]
+    pub fn has_pending_line(&self) -> bool {
+        self.q_count > 0
+    }
+
+    /// Kuyruğun başındaki tam satırı kopyalayıp çıkar; yoksa `None`.
+    pub fn pop_front_line(&mut self, out: &mut [u8; LINE_CAP]) -> Option<usize> {
+        if self.q_count == 0 {
+            return None;
+        }
+        let slot = self.q_head;
+        let n = self.q_lens[slot];
+        out[..n].copy_from_slice(&self.q_lines[slot][..n]);
+        self.q_head = (self.q_head + 1) % LINE_QUEUE_CAP;
+        self.q_count -= 1;
+        Some(n)
+    }
+
+    /// Tek bayt (ana döngüyle aynı kurallar). Tam satır gelince FIFO’ya eklenir.
     pub fn push_byte(&mut self, byte: u8) {
         match byte {
             b'\r' => {}
@@ -56,13 +101,11 @@ impl LineAccumulator {
                 if self.len == 0 {
                     return;
                 }
-                let trimmed = trim_ascii_ws(&self.line[..self.len]);
-                if !trimmed.is_empty() {
-                    let n = trimmed.len().min(LINE_CAP);
-                    self.pending[..n].copy_from_slice(&trimmed[..n]);
-                    self.pending_len = n;
-                    self.has_pending = true;
-                }
+                let nline = self.len;
+                let mut scratch = [0u8; LINE_CAP];
+                scratch[..nline].copy_from_slice(&self.line[..nline]);
+                let trimmed = trim_ascii_ws(&scratch[..nline]);
+                self.enqueue_completed_line(trimmed);
                 self.len = 0;
             }
             _ => {
@@ -82,14 +125,14 @@ impl LineAccumulator {
         }
     }
 
-    /// Uzun `RAIN` öncesi: eski `pending`/yarım satır kaldıysa ilk `interruptible_ms` yanlışlıkla “kesildi” sanır.
+    /// Bekleyen tam satırlar + yarım satır tamponunu sıfırla.
     pub fn clear_pending_build(&mut self) {
-        self.has_pending = false;
-        self.pending_len = 0;
+        self.q_count = 0;
+        self.q_head = 0;
         self.len = 0;
     }
 
-    /// Tamamlanmış `pending` satırını koruyarak yalnızca yarım satır tamponunu sıfırla (yağmur başında).
+    /// Tamamlanmış kuyruk korunur; yalnızca yarım satır tamponunu sıfırla (yağmur başında).
     pub fn reset_line_buffer_only(&mut self) {
         self.len = 0;
     }
