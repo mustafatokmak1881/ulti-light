@@ -80,6 +80,18 @@ impl LineAccumulator {
         self.q_count > 0
     }
 
+    /// Kuyruğun başındaki tam satırı çıkarmadan kopyalar.
+    #[must_use]
+    pub fn peek_front_line(&self, out: &mut [u8; LINE_CAP]) -> Option<usize> {
+        if self.q_count == 0 {
+            return None;
+        }
+        let slot = self.q_head;
+        let n = self.q_lens[slot];
+        out[..n].copy_from_slice(&self.q_lines[slot][..n]);
+        Some(n)
+    }
+
     /// Kuyruğun başındaki tam satırı kopyalayıp çıkar; yoksa `None`.
     pub fn pop_front_line(&mut self, out: &mut [u8; LINE_CAP]) -> Option<usize> {
         if self.q_count == 0 {

@@ -1,6 +1,7 @@
 //! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`). **LCU değil** — yetenekler **`127.0.0.1:2999/liveclientdata/allgamedata`** CD/mana/olaylarından çıkarılır.
 //!
 //! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları). MF Q/W/E **aynı tick’te birden fazla aday** olduğunda belirsizlik uyarısı: **`ULTI_LIGHT_UNCERTAIN_ABILITY_LOG=1`** → `[ABILITY-UNCERTAIN]`.
+//! - Şampiyon tema LED’i (`themed_ability_wire_line`) seriye yazıldığı anda **`spawn_gameplay_event_feed`** içi HTTP **süre dolana kadar durur** (`ability_serial_led_hold`); çakışmayı keser. Kapatmak için **`ULTI_LIGHT_GAME_POLL_HOLD_OFF=1`**.
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
@@ -13,6 +14,7 @@
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -67,6 +69,8 @@ const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
 const AA_DEBOUNCE: Duration = Duration::from_millis(170);
 /// Aynı skill için tekrar LED tetiklerini filtrele.
 const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
+/// Yi **Meditate (W)**: kanal süresince mana sürekli azalır → aynı slotta mana‑path tekrar `fire`; seri iki `YW` ve uzun görünüm.
+const YI_W_LED_DEBOUNCE: Duration = Duration::from_millis(4400);
 const RECALL_LED_DEBOUNCE: Duration = Duration::from_millis(2500);
 /// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
 const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
@@ -78,6 +82,15 @@ const STRIKE_DEBOUNCE: Duration = Duration::from_millis(95);
 /// kullanılıyor (`update` içi).
 /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` iken fizik+büyü+gerçek toplam hasar (minyon dahil) eşiği.
 const STRIKE_TOTAL_DEALT_DELTA_MIN: f64 = 45.0;
+
+#[inline]
+fn ability_emit_debounce(champion_led: ChampionLedVisual, slot_index: usize) -> Duration {
+    if champion_led == ChampionLedVisual::MasterYi && slot_index == 1 {
+        YI_W_LED_DEBOUNCE
+    } else {
+        ABILITY_DEBOUNCE
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbilitySlot {
@@ -628,8 +641,9 @@ impl GameMachine {
                     mf_qwe_cands.push((i, now - prev, edge_ready_to_cd));
                 } else {
                     let now_t = Instant::now();
+                    let debounce = ability_emit_debounce(champ_led, i);
                     let can_emit = self.last_ability_led[i]
-                        .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
+                        .map(|t| now_t.duration_since(t) >= debounce)
                         .unwrap_or(true);
                     if can_emit {
                         self.last_ability_led[i] = Some(now_t);
@@ -1675,6 +1689,78 @@ fn poll_ms() -> u64 {
         .unwrap_or(50)
 }
 
+fn game_poll_hold_during_ability_led_enabled() -> bool {
+    !matches!(
+        std::env::var("ULTI_LIGHT_GAME_POLL_HOLD_OFF")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            .map(|s| {
+                s.eq_ignore_ascii_case("1")
+                    | s.eq_ignore_ascii_case("true")
+                    | s.eq_ignore_ascii_case("yes")
+                    | s.eq_ignore_ascii_case("on")
+            }),
+        Some(true)
+    )
+}
+
+/// Seri ile gönderilen yetenek satırına karşılık LED süresi (`esp32c3-neopixel` ile eşleşmeli).
+#[must_use]
+pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
+    let s = line.trim();
+    if s.len() == 2 {
+        let b = s.as_bytes();
+        if !matches!(b[0], b'Y' | b'y') {
+            return None;
+        }
+        return match b[1].to_ascii_uppercase() {
+            // run_yi_alpha_strike: ~480 ms + pay
+            b'Q' => Some(Duration::from_millis(560)),
+            // YI_W_MEDITATE_MS
+            b'W' => Some(Duration::from_millis(4320)),
+            // YI_E_RAIN_MS + pay
+            b'E' => Some(Duration::from_millis(2000)),
+            // YI_R_RAIN_MS + pay
+            b'R' => Some(Duration::from_millis(2900)),
+            _ => None,
+        };
+    }
+    if s.len() == 1 {
+        return match s.as_bytes()[0].to_ascii_uppercase() {
+            // MF Q/W run_blip
+            b'Q' | b'W' => Some(Duration::from_millis(120)),
+            // MF_E_RAIN_MS + pay
+            b'E' => Some(Duration::from_millis(2100)),
+            // MF_R_RAIN_MS + pay
+            b'R' => Some(Duration::from_millis(3100)),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// LED yetenek süresi boyunca 2999 polling’ini uzat (`hold_until` = en geç bitecek an).
+pub fn game_poll_extend_hold(hold_until: &Arc<Mutex<Option<Instant>>>, hold: Duration) {
+    let end = Instant::now() + hold;
+    let mut g = hold_until.lock().unwrap();
+    *g = Some(match *g {
+        Some(t) if t > end => t,
+        _ => end,
+    });
+}
+
+fn game_poll_hold_remaining_or_clear(h: &Arc<Mutex<Option<Instant>>>) -> Option<Duration> {
+    let mut g = h.lock().unwrap();
+    let u = (*g)?;
+    let now = Instant::now();
+    if now >= u {
+        *g = None;
+        return None;
+    }
+    Some(u.duration_since(now))
+}
+
 fn http_client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
@@ -1682,8 +1768,11 @@ fn http_client() -> Result<reqwest::Client, reqwest::Error> {
         .build()
 }
 
-pub fn spawn_gameplay_event_feed() -> mpsc::Receiver<GameplayEvent> {
+pub fn spawn_gameplay_event_feed(
+    ability_led_hold_until: Arc<Mutex<Option<Instant>>>,
+) -> mpsc::Receiver<GameplayEvent> {
     let (tx, rx) = mpsc::channel(256);
+    let hold_enabled = game_poll_hold_during_ability_led_enabled();
     tokio::spawn(async move {
         let Ok(client) = http_client() else {
             return;
@@ -1694,6 +1783,13 @@ pub fn spawn_gameplay_event_feed() -> mpsc::Receiver<GameplayEvent> {
 
         loop {
             interval.tick().await;
+
+            if hold_enabled {
+                while let Some(rem) = game_poll_hold_remaining_or_clear(&ability_led_hold_until) {
+                    tokio::time::sleep(rem.min(Duration::from_millis(100))).await;
+                }
+            }
+
             let resp = client.get(ALL_GAME_DATA).send().await;
             let json = match resp {
                 Ok(r) if r.status().is_success() => match r.json::<Value>().await {

@@ -3,6 +3,19 @@ use crate::host_protocol::{LineAccumulator, LINE_CAP};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
+fn peel_identical_consecutive_hosts(acc: &mut LineAccumulator, head: &[u8], peel: &mut [u8; LINE_CAP]) {
+    loop {
+        let Some(m) = acc.peek_front_line(peel) else {
+            break;
+        };
+        if m == head.len() && peel[..m].eq_ignore_ascii_case(head) {
+            let _ = acc.pop_front_line(peel);
+        } else {
+            break;
+        }
+    }
+}
+
 fn drain_serial_into_accumulator<F>(rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     F: FnMut(&mut [u8]) -> usize,
@@ -39,10 +52,12 @@ pub fn dispatch_line<W, F, Tx>(
 
     drain_serial_into_accumulator(rx_drain, acc);
 
+    let mut peel = [0u8; LINE_CAP];
     // Önce bu satırı (`trimmed`) işle. Eskiden `pending` öncelikliydi: host `E\r\n` sonra hemen
     // `c\r\n` / `A\r\n` gönderince UART’ta ikinci satır birikir; drain `pending` doldurur ve `E`
     // atlanıp yağmur hiç / anında kesilmiş gibi görünürdü.
     if !trimmed.is_empty() {
+        peel_identical_consecutive_hosts(acc, trimmed, &mut peel);
         handle_host_event(trimmed, led, delay, rx_drain, acc, tx);
     }
 
@@ -62,6 +77,7 @@ pub fn dispatch_line<W, F, Tx>(
             let _ = embedded_io::Write::flush(tx);
             continue;
         }
+        peel_identical_consecutive_hosts(acc, &tmp[..n], &mut peel);
         handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx);
     }
 }

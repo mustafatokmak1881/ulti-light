@@ -11,3 +11,5 @@ pub const MF_R_RAIN_MS: u32 = 3000;
 pub const YI_E_RAIN_MS: u32 = 1900;
 /// Yi **R Highlander**: altın‑yeşil akış (~MF R süresi ile).
 pub const YI_R_RAIN_MS: u32 = 2800;
+/// Meditate (**YW**): host LED süresi; kanalla uyumlu, kesinti yok (**blocking_rx** ile).
+pub const YI_W_MEDITATE_MS: u32 = 4200;

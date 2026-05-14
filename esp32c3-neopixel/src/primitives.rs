@@ -1,6 +1,6 @@
 use crate::host_protocol::LineAccumulator;
 use crate::led_io::{clear_leds, write_frame};
-use crate::timing::{blocking_ms, interruptible_ms};
+use crate::timing::{blocking_ms, blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
@@ -176,4 +176,45 @@ where
         acc.push_bytes(&buf[..n]);
     }
     false
+}
+
+/// Master Yi **Meditate**. Kesinti kullanmaz — `interruptible_ms` sıradaki **`YW`** satırına ilk efekti bölerek “çift basış” hissini yaratıyordu.
+pub fn run_yi_w_meditate<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1);
+    let period = 760u32.max(2);
+    let half = period / 2;
+    let mut spent: u32 = 0;
+    const TICK: u32 = 44;
+
+    while spent < total_ms {
+        let cycle_t = spent % period;
+        let phase_u16: u16 = if cycle_t < half {
+            ((cycle_t as u32 * 256 / half) as u16).min(256)
+        } else {
+            (((period - cycle_t) as u32 * 256 / half) as u16).min(256)
+        };
+        let p = phase_u16 as u32;
+        let r = (16u32 + p * 95 / 256).min(255) as u8;
+        let g = (48u32 + p * 130 / 256).min(255) as u8;
+        let b = (130u32 + p * 110 / 256).min(255) as u8;
+        let br = (88u32 + p * (255 - 88) / 256).min(255) as u8;
+        let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
+        write_frame(led, &frame, br);
+
+        let chunk = TICK.min(total_ms - spent);
+        blocking_ms_drain_rx(delay, rx_drain, acc, chunk);
+        spent += chunk;
+    }
+    clear_leds(led);
 }

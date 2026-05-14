@@ -14,7 +14,13 @@ use led::{LedTracker, Milestone};
 use led_preempt::take_led_generation_with_line;
 use serial_link::AutoSerialPort;
 use services::champions::themed_ability_wire_line;
-use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use services::live_game::{
+    ability_serial_led_hold, game_poll_extend_hold, AbilitySlot, GameplayEvent,
+    spawn_gameplay_event_feed,
+};
 use std::env;
 use std::error::Error;
 use std::time::Duration;
@@ -42,7 +48,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let serial = AutoSerialPort::start();
     let mut tracker = LedTracker::new();
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
-    let mut game_rx = spawn_gameplay_event_feed();
+    let game_ability_led_hold = Arc::new(Mutex::new(None::<Instant>));
+    let mut game_rx = spawn_gameplay_event_feed(game_ability_led_hold.clone());
 
     if !dev_keys_startup_test_disabled() {
         let serial = serial.clone();
@@ -71,7 +78,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             m = game_rx.recv() => {
                 let Some(ge) = m else { break };
-                handle_game_event(&serial, ge);
+                handle_game_event(&serial, &game_ability_led_hold, ge);
             }
         }
     }
@@ -106,7 +113,7 @@ fn log_milestone(ms: &Milestone) {
     }
 }
 
-fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
+fn handle_game_event(serial: &AutoSerialPort, ability_led_hold: &Arc<Mutex<Option<Instant>>>, ge: GameplayEvent) {
     match ge {
         GameplayEvent::AbilityCast { slot, champion_led } => {
             let c = slot.as_char();
@@ -116,7 +123,11 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
             if let Some(line) = themed_ability_wire_line(champion_led, slot.index()) {
-                let _ = serial.send_line(line);
+                if serial.send_line(line) {
+                    if let Some(d) = ability_serial_led_hold(line) {
+                        game_poll_extend_hold(ability_led_hold, d);
+                    }
+                }
             }
         }
         GameplayEvent::SummonerCast { slot, .. } => {

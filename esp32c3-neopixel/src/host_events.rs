@@ -1,10 +1,12 @@
-use crate::constants::{MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_R_RAIN_MS};
+use crate::constants::{
+    MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_R_RAIN_MS, YI_W_MEDITATE_MS,
+};
 use crate::death_effect::run_death_heartbeat;
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use crate::lcu_effect::run_lcu_milestone;
 use crate::led_io::clear_leds;
-use crate::primitives::{run_blip, run_yi_alpha_strike};
+use crate::primitives::{run_blip, run_yi_alpha_strike, run_yi_w_meditate};
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
 use esp_hal::time::Instant;
@@ -43,7 +45,7 @@ pub fn handle_host_event<W, F, Tx>(
                 log_slot_duration_ms("YiQ", t0);
             }
             b'W' => {
-                let _ = run_blip(led, delay, rx_drain, acc, 30, 170, 150, 240, 12);
+                run_yi_w_meditate(led, delay, rx_drain, acc, YI_W_MEDITATE_MS);
                 log_slot_duration_ms("YiW", t0);
             }
             b'E' => {
