@@ -3,7 +3,7 @@
 
 mod effect_log;
 mod host_protocol;
-use effect_log::{tag_for_npx_rest, EffectTrace};
+use effect_log::EffectTrace;
 use esp_backtrace as _;
 use esp_println::println;
 use esp_hal::{
@@ -187,265 +187,202 @@ fn run_blip<W, F>(
     }
 }
 
-
-
-fn run_chase<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    rx_drain: &mut F,
-    acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    loops: u8,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let off = RGB8::new(0, 0, 0);
-    let head = RGB8::new(r, g, b);
-    let mut frame = [off; LED_COUNT];
-    for _ in 0..loops {
-        for i in 0..LED_COUNT {
-            frame.fill(off);
-            frame[i] = head;
-            frame[(i + LED_COUNT - 1) % LED_COUNT] = RGB8::new(r / 2, g / 2, b / 2);
-            frame[(i + LED_COUNT - 2) % LED_COUNT] = RGB8::new(r / 4, g / 4, b / 4);
-            write_frame(led, &frame, brightness_level);
-            if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 #[inline]
-fn chase_soft_tail_weight(tail_idx: usize) -> u16 {
-    match tail_idx {
-        0 => 255,
-        1 => 168,
-        2 => 98,
-        3 => 44,
-        4 => 18,
-        _ => 0,
+fn ascii_upper_byte(b: u8) -> u8 {
+    if b >= b'a' && b <= b'z' {
+        b - (b'a' - b'A')
+    } else {
+        b
     }
 }
 
-/// Geniş kuyruklu dönüş — tek piksel yerine yumuşak komet; `CHASE`’e göre daha “profesyonel”.
-fn run_chase_soft<W, F>(
+/// Masaüstü `lcu_led_effects`: `0`…`6` tek satır.
+fn run_lcu_milestone<W, F>(
+    digit: u8,
     led: &mut W,
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    loops: u16,
-    allow_preempt: bool,
-) -> bool
-where
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    let off = RGB8::new(0, 0, 0);
-    let step_ms = step_ms.max(12).min(220);
-    let loops = loops.max(1).min(400);
-    const TAIL: usize = 5;
-    for _ in 0..loops {
-        for i in 0..LED_COUNT {
-            let mut frame = [off; LED_COUNT];
-            for t in 0..TAIL {
-                let idx = (i + LED_COUNT - t) % LED_COUNT;
-                let w = chase_soft_tail_weight(t);
-                if w > 0 {
-                    frame[idx] = scale_rgb(r, g, b, w, 255);
-                }
-            }
-            write_frame(led, &frame, brightness_level);
-            let slice = step_ms as u32;
-            if allow_preempt {
-                if interruptible_ms(delay, rx_drain, acc, slice) {
-                    return true;
-                }
-            } else {
-                blocking_ms(delay, slice);
-            }
+    match digit {
+        b'0' => {
+            let _ = run_flash(led, delay, rx_drain, acc, 40, 160, 255, 220, 70, 70, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 20, 100, 200, 200, 50, 50, 2);
         }
+        b'1' => {
+            let _ = run_flash(led, delay, rx_drain, acc, 255, 160, 40, 230, 32, 28, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 255, 160, 40, 230, 32, 28, 2);
+        }
+        b'2' => {
+            let _ = run_flash(led, delay, rx_drain, acc, 160, 100, 255, 210, 38, 32, 2);
+        }
+        b'3' => {
+            let _ = run_flash(led, delay, rx_drain, acc, 255, 200, 90, 245, 55, 55, 3);
+            let _ = run_flash(led, delay, rx_drain, acc, 255, 200, 90, 235, 40, 36, 2);
+        }
+        b'4' => {
+            let _ = run_flash(led, delay, rx_drain, acc, 50, 190, 215, 215, 36, 32, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 210, 235, 255, 195, 45, 50, 2);
+            let _ = run_solid(led, delay, rx_drain, acc, 30, 120, 150, 120, 180);
+        }
+        b'5' => {
+            let _ = run_solid(led, delay, rx_drain, acc, 30, 255, 95, 255, 180);
+            let _ = run_flash(led, delay, rx_drain, acc, 255, 245, 80, 245, 38, 34, 4);
+            let _ = run_flash(led, delay, rx_drain, acc, 70, 255, 130, 240, 32, 28, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 240, 255, 255, 230, 48, 40, 3);
+            let _ = run_solid(led, delay, rx_drain, acc, 40, 200, 100, 200, 420);
+        }
+        b'6' => {
+            let _ = run_solid(led, delay, rx_drain, acc, 90, 40, 120, 245, 220);
+            let _ = run_flash(led, delay, rx_drain, acc, 140, 80, 200, 200, 95, 95, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 60, 55, 110, 175, 40, 36, 2);
+            let _ = run_flash(led, delay, rx_drain, acc, 40, 50, 95, 150, 120, 130, 2);
+            let _ = run_solid(led, delay, rx_drain, acc, 15, 25, 55, 95, 650);
+        }
+        _ => {}
     }
-    false
+    clear_leds(led);
 }
 
-/// `CHASESNP` ile aynı komet; **duvar saati** `total_ms` dolana kadar adım adım döner (tur sayısı tahmini yok).
-fn run_chase_soft_duration<W, F>(
-    led: &mut W,
-    delay: &Delay,
-    _rx_drain: &mut F,
-    _acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    total_ms: u32,
-) -> bool
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    let step_ms_u32 = step_ms.max(12).min(220) as u32;
-    let total_ms = total_ms.clamp(80, 12_000);
-    let off = RGB8::new(0, 0, 0);
-    const TAIL: usize = 5;
-    let mut elapsed = 0u32;
-    let mut pos: usize = 0;
-
-    while elapsed < total_ms {
-        let i = pos % LED_COUNT;
-        let mut frame = [off; LED_COUNT];
-        for t in 0..TAIL {
-            let idx = (i + LED_COUNT - t) % LED_COUNT;
-            let w = chase_soft_tail_weight(t);
-            if w > 0 {
-                frame[idx] = scale_rgb(r, g, b, w, 255);
-            }
-        }
-        write_frame(led, &frame, brightness_level);
-        let wait = step_ms_u32.min(total_ms.saturating_sub(elapsed)).max(1);
-        blocking_ms(delay, wait);
-        elapsed += wait;
-        pos += 1;
-    }
-    false
-}
-
-/// Tek renk üzerinde üçgen parlaklık (nefes); süre ve periyot ms.
-fn run_breathe<W, F>(
+/// Masaüstü ölüm nabzı (`D` tek satır).
+fn run_death_heartbeat<W, F>(
     led: &mut W,
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    period_ms: u32,
-    total_ms: u32,
-    allow_preempt: bool,
-) -> bool
-where
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    let period_ms = period_ms.max(200).min(8000);
-    let total_ms = total_ms.max(80).min(12_000);
-    const SLICE: u32 = 18;
-    let mut elapsed = 0u32;
-    while elapsed < total_ms {
-        let pos = elapsed % period_ms;
-        let half = period_ms / 2;
-        let level: u8 = if half == 0 {
-            255
-        } else if pos < half {
-            ((pos as u64 * 255 / half as u64).min(255)) as u8
-        } else {
-            let down = pos - half;
-            let span = period_ms.saturating_sub(half).max(1);
-            (255u32.saturating_sub((down as u32 * 255 / span).min(255))) as u8
-        };
-        let c = scale_rgb(r, g, b, level as u16, 255);
-        let frame = [c; LED_COUNT];
-        write_frame(led, &frame, brightness_level);
-        let wait = SLICE.min(total_ms.saturating_sub(elapsed)).max(1);
-        if allow_preempt {
-            if interruptible_ms(delay, rx_drain, acc, wait) {
-                return true;
-            }
-        } else {
-            blocking_ms(delay, wait);
+    acc.clear_pending_build();
+    if run_solid(led, delay, rx_drain, acc, 255, 0, 0, 255, 820) {
+        clear_leds(led);
+        return;
+    }
+    if run_solid(led, delay, rx_drain, acc, 0, 0, 0, 255, 95) {
+        clear_leds(led);
+        return;
+    }
+    let cycles: [((u8, u8, u8), u8, u16, u16, u16, u16, u16); 7] = [
+        ((248, 0, 0), 248, 105, 108, 78, 118, 360),
+        ((228, 0, 0), 230, 118, 128, 84, 138, 440),
+        ((195, 0, 0), 205, 138, 158, 94, 172, 540),
+        ((155, 0, 0), 170, 158, 185, 104, 200, 630),
+        ((118, 0, 0), 130, 172, 225, 118, 248, 740),
+        ((72, 0, 0), 88, 205, 270, 138, 310, 980),
+        ((38, 0, 0), 58, 238, 310, 158, 368, 1180),
+    ];
+    for (rgb, br, lub_on, lub_off, dub_on, dub_off, rest_dark) in cycles {
+        let (r, g, b) = rgb;
+        let dr = (r as u16 * 85 / 100).min(255) as u8;
+        let dg = (g as u16 * 85 / 100).min(255) as u8;
+        let db = (b as u16 * 85 / 100).min(255) as u8;
+        let dub_br = (br as u16 * 78 / 100).min(255) as u8;
+        if run_flash(led, delay, rx_drain, acc, r, g, b, br, lub_on, lub_off, 1) {
+            clear_leds(led);
+            return;
         }
-        elapsed += wait;
+        if run_flash(
+            led,
+            delay,
+            rx_drain,
+            acc,
+            dr,
+            dg,
+            db,
+            dub_br,
+            dub_on,
+            dub_off,
+            1,
+        ) {
+            clear_leds(led);
+            return;
+        }
+        if run_solid(led, delay, rx_drain, acc, 0, 0, 0, 255, rest_dark) {
+            clear_leds(led);
+            return;
+        }
+        blocking_ms(delay, 40);
     }
-    false
+    clear_leds(led);
 }
 
-#[inline]
-fn scale_rgb(r: u8, g: u8, b: u8, num: u16, den: u16) -> RGB8 {
-    if den == 0 {
-        return RGB8::new(0, 0, 0);
-    }
-    RGB8::new(
-        ((r as u16 * num) / den).min(255) as u8,
-        ((g as u16 * num) / den).min(255) as u8,
-        ((b as u16 * num) / den).min(255) as u8,
-    )
-}
+/// Miss Fortune Q/W/E/R — eski `RAINNP` sabitleri.
+const MF_E_RAIN_MS: u32 = 5800;
+const MF_R_RAIN_MS: u32 = 4800;
 
-fn run_vout_cone<W, F>(
+fn handle_host_event<W, F, Tx>(
+    trimmed: &[u8],
     led: &mut W,
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_level: u8,
-    step_ms: u16,
-    rounds: u8,
-    allow_preempt: bool,
-) -> bool
-where
+    _tx: &mut Tx,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
+    Tx: embedded_io::Write,
 {
-    if LED_COUNT < 4 {
-        return false;
+    if trimmed.is_empty() || trimmed.len() != 1 {
+        return;
     }
-    let mid_l = LED_COUNT / 2 - 1;
-    let mid_r = LED_COUNT / 2;
-    let max_w = mid_l.min(LED_COUNT - 1 - mid_r) as u8;
-    let rounds = rounds.max(1).min(16);
-    let step_ms = step_ms.max(8).min(120);
+    let raw = trimmed[0];
+    let _trace = EffectTrace::start("host");
 
-    for _ in 0..rounds {
-        for w in 0..=max_w {
-            let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
-            let tip_l = mid_l - w as usize;
-            let tip_r = mid_r + w as usize;
-            let span_l = (mid_l - tip_l).max(1) as u16;
-            let span_r = (tip_r - mid_r).max(1) as u16;
+    if raw == b'c' {
+        clear_leds(led);
+        return;
+    }
 
-            for i in tip_l..=mid_l {
-                let num = (i - tip_l + 1) as u16;
-                let c = scale_rgb(r, g, b, num, span_l);
-                frame[i] = c;
-            }
-            for j in mid_r..=tip_r {
-                let num = (tip_r - j + 1) as u16;
-                let c = scale_rgb(r, g, b, num, span_r);
-                frame[j] = c;
-            }
-            write_frame(led, &frame, brightness_level);
-            if allow_preempt {
-                if interruptible_ms(delay, rx_drain, acc, step_ms as u32) {
-                    return true;
-                }
-            } else {
-                blocking_ms(delay, step_ms as u32);
-            }
+    if let b'0'..=b'6' = raw {
+        run_lcu_milestone(raw, led, delay, rx_drain, acc);
+        return;
+    }
+
+    match ascii_upper_byte(raw) {
+        b'Q' => run_blip(led, delay, rx_drain, acc, 235, 175, 45, 255, 8),
+        b'W' => run_blip(led, delay, rx_drain, acc, 155, 55, 205, 255, 8),
+        b'E' => {
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                MF_E_RAIN_MS,
+                218,
+                14,
+                32,
+                false,
+                4,
+                false,
+            );
         }
+        b'R' => {
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                MF_R_RAIN_MS,
+                242,
+                11,
+                26,
+                true,
+                0,
+                false,
+            );
+        }
+        b'A' => run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6),
+        b'B' => run_blip(led, delay, rx_drain, acc, 80, 200, 255, 255, 12),
+        b'D' => run_death_heartbeat(led, delay, rx_drain, acc),
+        _ => {}
     }
-    false
 }
 
 struct XorShift(u32);
@@ -635,284 +572,6 @@ where
     false
 }
 
-
-
-
-
-fn parse_u8(s: &str) -> Option<u8> {
-    s.parse::<u8>().ok()
-}
-
-fn parse_u16(s: &str) -> Option<u16> {
-    s.parse::<u16>().ok()
-}
-
-fn parse_u32(s: &str) -> Option<u32> {
-    s.parse::<u32>().ok()
-}
-
-fn handle_npx_line<W, F, Tx>(line: &str, led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, tx: &mut Tx)
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-    Tx: embedded_io::Write,
-{
-    let Some(rest) = line.strip_prefix("NPX:") else {
-        return;
-    };
-    let tag = tag_for_npx_rest(rest);
-    let _trace = EffectTrace::start(tag);
-    if rest.eq_ignore_ascii_case("CLEAR") {
-        clear_leds(led);
-        return;
-    }
-    if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("BLIP:") {
-        let args = &rest[5..];
-        let mut it = args.split(',');
-        let (r, g, b, br, ms) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(ms)) = (r, g, b, br, ms) {
-            run_blip(led, delay, rx_drain, acc, r, g, b, br, ms);
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("SOLID:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, hold) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(hold)) = (r, g, b, br, hold) {
-            let _ = run_solid(led, delay, rx_drain, acc, r, g, b, br, hold);
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("FLASH:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, on_ms, off_ms, count) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(on_ms), Some(off_ms), Some(count)) =
-            (r, g, b, br, on_ms, off_ms, count)
-        {
-            let _ = run_flash(
-                led, delay, rx_drain, acc, r, g, b, br, on_ms, off_ms, count,
-            );
-        }
-        return;
-    }
-    // Yumuşak kuyruklu dönüş — süre tabanlı (`CHASESNPD`) veya tur sayılı (`CHASESNP`); RX kesmesin.
-    if let Some(args) = rest.strip_prefix("CHASESNPD:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, total_ms) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(total_ms)) =
-            (r, g, b, br, step_ms, total_ms)
-        {
-            let _ = run_chase_soft_duration(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                step_ms,
-                total_ms,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("CHASESNP:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, loops) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(loops)) =
-            (r, g, b, br, step_ms, loops)
-        {
-            let _ = run_chase_soft(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                step_ms,
-                loops.max(1),
-                false,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("BREATHENP:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, period_ms, total_ms) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-            parse_u32(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(period_ms), Some(total_ms)) =
-            (r, g, b, br, period_ms, total_ms)
-        {
-            let _ = run_breathe(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                period_ms,
-                total_ms,
-                false,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("CHASE:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, loops) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(loops)) =
-            (r, g, b, br, step_ms, loops)
-        {
-            let _ = run_chase(led, delay, rx_drain, acc, r, g, b, br, step_ms, loops);
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("VOUT:") {
-        let mut it = args.split(',');
-        let (r, g, b, br, step_ms, rounds) = (
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-        );
-        if let (Some(r), Some(g), Some(b), Some(br), Some(step_ms), Some(rounds)) =
-            (r, g, b, br, step_ms, rounds)
-        {
-            let _ = run_vout_cone(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                r,
-                g,
-                b,
-                br,
-                step_ms,
-                rounds,
-                true,
-            );
-        }
-        return;
-    }
-    // Uzun yağmur: RX satırı yağmuru erken kesmesin (`allow_preempt = false`).
-    if let Some(args) = rest.strip_prefix("RAINNP:") {
-        let mut it = args.split(',');
-        let (total, br, lo, hi) = (
-            parse_u32(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(4);
-        let fire = parse_u8(it.next().unwrap_or("")).unwrap_or(0) != 0;
-        if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
-            let total = total.clamp(80, 12_000);
-            let lo = lo.clamp(12, 200);
-            let hi = hi.max(lo).min(220);
-            let _ = run_rain(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                total,
-                br,
-                lo,
-                hi,
-                fire,
-                palette,
-                false,
-            );
-        }
-        return;
-    }
-    if let Some(args) = rest.strip_prefix("RAIN:") {
-        let mut it = args.split(',');
-        let (total, br, lo, hi) = (
-            parse_u32(it.next().unwrap_or("")),
-            parse_u8(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-            parse_u16(it.next().unwrap_or("")),
-        );
-        let palette = parse_u8(it.next().unwrap_or("")).unwrap_or(0).min(4);
-        let fire = parse_u8(it.next().unwrap_or("")).unwrap_or(0) != 0;
-        if let (Some(total), Some(br), Some(lo), Some(hi)) = (total, br, lo, hi) {
-            let total = total.clamp(80, 12_000);
-            let lo = lo.clamp(12, 200);
-            let hi = hi.max(lo).min(220);
-            let _ = run_rain(
-                led,
-                delay,
-                rx_drain,
-                acc,
-                total,
-                br,
-                lo,
-                hi,
-                fire,
-                palette,
-                true,
-            );
-        }
-        return;
-    }
-    let _ = tx;
-}
-
 fn dispatch_line<W, F, Tx>(
     trimmed: &[u8],
     led: &mut W,
@@ -931,15 +590,10 @@ fn dispatch_line<W, F, Tx>(
         let _ = embedded_io::Write::flush(tx);
         return;
     }
-    let Ok(s) = core::str::from_utf8(trimmed) else {
-        return;
-    };
-    println!("[EFFECT] esp route host_primary_line");
-    handle_npx_line(s, led, delay, rx_drain, acc, tx);
+    handle_host_event(trimmed, led, delay, rx_drain, acc, tx);
     let mut guard = 0u8;
     while acc.has_pending && guard < 16 {
         guard = guard.saturating_add(1);
-        println!("[EFFECT] esp route deferred_pending_line idx={guard}");
         let n = acc.pending_len;
         let mut tmp = [0u8; LINE_CAP];
         if n == 0 || n > LINE_CAP {
@@ -953,10 +607,7 @@ fn dispatch_line<W, F, Tx>(
             let _ = embedded_io::Write::flush(tx);
             continue;
         }
-        let Ok(p) = core::str::from_utf8(&tmp[..n]) else {
-            continue;
-        };
-        handle_npx_line(p, led, delay, rx_drain, acc, tx);
+        handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx);
     }
 }
 
@@ -966,7 +617,7 @@ fn main() -> ! {
     let peripherals = esp_hal::init(config);
     let delay = Delay::new();
 
-    println!("[neopixel] ULTI-LIGHT | desktop-driven NPX commands");
+    println!("[neopixel] ULTI-LIGHT | host tek bayt (c,0-6,QWER,A,B,D) + PROBE");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(LED_COUNT);

@@ -122,10 +122,7 @@ impl SummonerSlot {
 pub enum GameplayEvent {
     AbilityCast {
         slot: AbilitySlot,
-        /// İzlenebilir süre efektleri (Master Yi W/R); masaüstü şu an yalnızca Miss Fortune LED’lerini oynatır.
-        #[allow(dead_code)]
-        master_yi_timed: bool,
-        /// Maç içi Q/W/E/R NeoPixel yetenek şovu: yalnızca Miss Fortune için `true`.
+        /// Maç içi Q/W/E/R: yalnızca Miss Fortune iken seri `Q`/`W`/`E`/`R` gönderilir.
         miss_fortune_ability_leds: bool,
     },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
@@ -566,14 +563,8 @@ impl GameMachine {
                         .unwrap_or(true);
                     if can_emit {
                         self.last_ability_led[i] = Some(now_t);
-                        let master_yi_timed = match i {
-                            1 => is_master_yi_for_mana_infer(json) || yi_w_spell_suggests_meditate(json),
-                            3 => is_master_yi_for_mana_infer(json) || yi_r_spell_suggests_highlander(json),
-                            _ => false,
-                        };
                         out.push(GameplayEvent::AbilityCast {
                             slot: AbilitySlot::from_index(i).unwrap(),
-                            master_yi_timed,
                             miss_fortune_ability_leds: active_player_is_miss_fortune(json),
                         });
                         if active_player_is_miss_fortune(json) {
@@ -597,11 +588,6 @@ impl GameMachine {
                 self.last_ability_led[wi] = Some(now_t);
                 out.push(GameplayEvent::AbilityCast {
                     slot: AbilitySlot::from_index(wi).unwrap(),
-                    master_yi_timed: match wi {
-                        1 => is_master_yi_for_mana_infer(json) || yi_w_spell_suggests_meditate(json),
-                        3 => is_master_yi_for_mana_infer(json) || yi_r_spell_suggests_highlander(json),
-                        _ => false,
-                    },
                     miss_fortune_ability_leds: true,
                 });
                 self.last_miss_fortune_ability_led = Some(now_t);
@@ -653,7 +639,6 @@ impl GameMachine {
         let mf_led = active_player_is_miss_fortune(json);
         out.push(GameplayEvent::AbilityCast {
             slot: AbilitySlot::E,
-            master_yi_timed: false,
             miss_fortune_ability_leds: mf_led,
         });
         if mf_led {
@@ -1201,40 +1186,6 @@ fn abilities_suggest_miss_fortune(json: &Value) -> bool {
 fn ability_block<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
     let m = json.get("activePlayer")?.get("abilities")?.as_object()?;
     m.get(slot).or_else(|| m.get(&slot.to_ascii_lowercase()))
-}
-
-fn abilities_subtree_contains_token(v: &Value, needle: &str, max_depth: u8) -> bool {
-    if max_depth == 0 {
-        return false;
-    }
-    let needle_l = needle.to_ascii_lowercase();
-    match v {
-        Value::String(s) => s.to_ascii_lowercase().contains(&needle_l),
-        Value::Object(m) => {
-            m.values()
-                .any(|ch| abilities_subtree_contains_token(ch, needle, max_depth.saturating_sub(1)))
-        }
-        Value::Array(a) => a
-            .iter()
-            .any(|ch| abilities_subtree_contains_token(ch, needle, max_depth.saturating_sub(1))),
-        Value::Bool(_) | Value::Number(_) | Value::Null => false,
-    }
-}
-
-fn yi_w_spell_suggests_meditate(json: &Value) -> bool {
-    let Some(w) = ability_block(json, "W") else {
-        return false;
-    };
-    abilities_subtree_contains_token(w, "meditate", 8)
-        || abilities_subtree_contains_token(w, "masteryiw", 8)
-}
-
-fn yi_r_spell_suggests_highlander(json: &Value) -> bool {
-    let Some(r) = ability_block(json, "R") else {
-        return false;
-    };
-    abilities_subtree_contains_token(r, "highlander", 8)
-        || abilities_subtree_contains_token(r, "masteryir", 8)
 }
 
 fn has_alpha_strike_q(json: &Value) -> bool {
