@@ -11,7 +11,7 @@
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
-//! - **Büyücü D / F (yalnızca Miss Fortune LED):** CD için `activePlayer` + eşleşen **`allPlayers`** satırı; çoğu kurulumda ek olarak **`/liveclientdata/playersummonerspells?summonerName=…`** (isteğe bağlı kapatma: `ULTI_LIGHT_SUMMONER_HTTP=0`).
+//! - **Miss Fortune R (Bullet Time):** Kanal erken kesilince veya bittiğinde `abilities.R` CD sıçraması ve/veya olay akışı ipucu → `MissFortuneBulletTimeLedEnd` (host `c`, LED söner).
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -41,6 +41,12 @@ const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
 const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 /// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı.
 const R_MANA_DROP_MIN: f64 = 90.0;
+/// MF Bullet Time LED’i: kanal bitince R kalan CD sıçraması veya olay akışı iptali.
+const MF_R_LED_CLEAR_CD_PREV_MAX: f64 = 4.5;
+const MF_R_LED_CLEAR_CD_NOW_MIN: f64 = 5.5;
+const MF_R_LED_CLEAR_CD_STEP_MIN: f64 = 2.5;
+const MF_R_LED_CLEAR_ARM_DEBOUNCE: Duration = Duration::from_millis(90);
+const MF_R_LED_TRACK_MAX: Duration = Duration::from_millis(4300);
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
@@ -399,6 +405,19 @@ impl GameMachine {
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
             self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
+            if out.iter().any(|e| {
+                matches!(
+                    e,
+                    GameplayEvent::AbilityCast {
+                        slot: AbilitySlot::R,
+                        miss_fortune_ability_leds: true,
+                    }
+                )
+            }) {
+                self.mf_r_led_channel_track = true;
+                self.mf_r_channel_arm_since = Some(Instant::now());
+            }
+            self.detect_mf_r_channel_led_clear(json, cds, &mut out);
             let e_led_this_tick = out.iter().any(|e| {
                 matches!(
                     e,
@@ -828,14 +847,52 @@ impl GameMachine {
         self.last_champion_strike_led = Some(Instant::now());
         out.push(GameplayEvent::ChampionStrike);
     }
-}
 
-/// MF R kanalı bittikten sonra Live Client’ta R kalan CD çoğu kurulumda küçük/“kanal” iken büyük değere sıçrar.
-const MF_R_LED_CLEAR_CD_PREV_MAX: f64 = 4.5;
-const MF_R_LED_CLEAR_CD_NOW_MIN: f64 = 5.5;
-const MF_R_LED_CLEAR_CD_STEP_MIN: f64 = 2.5;
-const MF_R_LED_CLEAR_ARM_DEBOUNCE: Duration = Duration::from_millis(90);
-const MF_R_LED_TRACK_MAX: Duration = Duration::from_millis(4300);
+    /// MF R yağmurunu: olay akışı veya `abilities.R` CD sıçraması ile erken bitir → host `c`.
+    fn detect_mf_r_channel_led_clear(
+        &mut self,
+        json: &Value,
+        cds: [f64; 4],
+        out: &mut Vec<GameplayEvent>,
+    ) {
+        if !self.mf_r_led_channel_track {
+            return;
+        }
+        if !active_player_is_miss_fortune(json) {
+            self.mf_r_led_channel_track = false;
+            self.mf_r_channel_arm_since = None;
+            return;
+        }
+        let Some(t0) = self.mf_r_channel_arm_since else {
+            self.mf_r_led_channel_track = false;
+            return;
+        };
+        let elapsed = t0.elapsed();
+        if elapsed > MF_R_LED_TRACK_MAX {
+            self.mf_r_led_channel_track = false;
+            self.mf_r_channel_arm_since = None;
+            return;
+        }
+
+        let mut fire_clear = self.mf_r_cancel_hint_from_events;
+        if !fire_clear && elapsed >= MF_R_LED_CLEAR_ARM_DEBOUNCE {
+            let pr = self.last_cd[3];
+            let nr = cds[3];
+            if nr >= MF_R_LED_CLEAR_CD_NOW_MIN
+                && pr <= MF_R_LED_CLEAR_CD_PREV_MAX
+                && (nr - pr) >= MF_R_LED_CLEAR_CD_STEP_MIN
+            {
+                fire_clear = true;
+            }
+        }
+
+        if fire_clear {
+            out.push(GameplayEvent::MissFortuneBulletTimeLedEnd);
+            self.mf_r_led_channel_track = false;
+            self.mf_r_channel_arm_since = None;
+        }
+    }
+}
 
 /// Olay metninde MF Bullet Time’ın durması / iptali (yerelleştirme ve alan adı farklarına toleranslı).
 fn event_feed_suggests_mf_bullet_time_stopped(ev: &Value, json: &Value) -> bool {
@@ -875,6 +932,7 @@ fn process_event_feed_for_r_and_recall(
     cds: &[f64; 4],
     out: &mut Vec<GameplayEvent>,
 ) -> bool {
+    machine.mf_r_cancel_hint_from_events = false;
     let Some(events) = json.get("events").and_then(|e| e.get("Events")).and_then(|v| v.as_array())
     else {
         return false;
@@ -894,7 +952,6 @@ fn process_event_feed_for_r_and_recall(
         }
         return false;
     }
-    machine.mf_r_cancel_hint_from_events = false;
     let prev_cursor = machine.last_event_id;
     for ev in events {
         let id = match ev.get("EventID").and_then(|v| v.as_i64()) {
