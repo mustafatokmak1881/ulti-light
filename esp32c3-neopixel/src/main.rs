@@ -312,8 +312,8 @@ fn run_death_heartbeat<W, F>(
     clear_leds(led);
 }
 
-/// Miss Fortune Q/W/E/R — eski `RAINNP` sabitleri.
-const MF_E_RAIN_MS: u32 = 5800;
+/// Miss Fortune Q/W/E/R — eski `RAINNP` sabitleri (E süresi kısaltıldı).
+const MF_E_RAIN_MS: u32 = 3000;
 const MF_R_RAIN_MS: u32 = 4800;
 
 fn handle_host_event<W, F, Tx>(
@@ -346,8 +346,8 @@ fn handle_host_event<W, F, Tx>(
     }
 
     match ascii_upper_byte(raw) {
-        b'Q' => run_blip(led, delay, rx_drain, acc, 235, 175, 45, 255, 8),
-        b'W' => run_blip(led, delay, rx_drain, acc, 155, 55, 205, 255, 8),
+        b'Q' => run_blip(led, delay, rx_drain, acc, 0, 255, 40, 255, 8),
+        b'W' => run_blip(led, delay, rx_drain, acc, 0, 90, 255, 255, 8),
         b'E' => {
             let _ = run_rain(
                 led,
@@ -424,18 +424,22 @@ fn mf_e_rain_drop(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Soğuk yağmur: mor–mavi–turuncu (halkada dönen kuyruk yok; damlacık RNG).
+/// E (Make It Rain): soğuk yağmur damlaları + turuncu–kırmızı alev kıvılcımları.
 #[inline]
-fn cool_meteor_rain_drop(rng: &mut XorShift) -> RGB8 {
+fn mf_e_rain_fire_mix_drop(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;
-    if t < 28 {
-        RGB8::new(110, 45, 220)
-    } else if t < 52 {
-        RGB8::new(55, 95, 255)
-    } else if t < 76 {
-        RGB8::new(140, 70, 200)
+    if t < 24 {
+        RGB8::new(30, 110, 255)
+    } else if t < 42 {
+        RGB8::new(70, 170, 255)
+    } else if t < 58 {
+        RGB8::new(255, 200, 55)
+    } else if t < 74 {
+        RGB8::new(255, 110, 25)
+    } else if t < 88 {
+        RGB8::new(255, 55, 12)
     } else {
-        RGB8::new(255, 115, 35)
+        RGB8::new(180, 210, 255)
     }
 }
 
@@ -446,7 +450,7 @@ fn rain_drop_rgb(palette: u8, mfult_fire: bool, rng: &mut XorShift) -> RGB8 {
     }
     match palette {
         3 => mf_e_rain_drop(rng),
-        4 => cool_meteor_rain_drop(rng),
+        4 => mf_e_rain_fire_mix_drop(rng),
         _ => warm_bullet(rng),
     }
 }
@@ -458,7 +462,7 @@ fn rain_mist_rgb(palette: u8, mfult_fire: bool) -> RGB8 {
     }
     match palette {
         3 => RGB8::new(52, 22, 12),
-        4 => RGB8::new(38, 28, 62),
+        4 => RGB8::new(42, 26, 48),
         _ => RGB8::new(38, 20, 8),
     }
 }
@@ -498,7 +502,7 @@ fn add_px(a: RGB8, b: RGB8) -> RGB8 {
 
 /// Make It Rain: önceki kareyi sürükleyerek sönüm + rastgele LED’lerde damlacıklar + ince sis (üst/alt süpürme yok).
 /// Süre **`delay` biriktirerek** ölçülür (`Instant` sapması yok); son %8’de hafif parlaklık düşüşü.
-/// `rain_palette`: 0 = sıcak; 3 = turuncu-kırmızı sis; 4 = mor-mavi-turuncu (`RAINNP` / `RAIN` 5. alan, max 4).
+/// `rain_palette`: 0 = sıcak; 3 = turuncu-kırmızı sis; 4 = E yağmur+alev (`RAINNP` / `RAIN` 5. alan, max 4).
 fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,

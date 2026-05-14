@@ -494,8 +494,10 @@ impl GameMachine {
         };
 
         // Miss Fortune: aynı poll’da Q/W/E üçünün birden `fire` olması (API aynı karede hepsini sıçratır)
-        // üç ayrı LED olayı → hepsi yağmur gibi görünür; en büyük CD sıçraması tek kazanan.
-        let mut mf_qwe_winner: Option<(usize, f64)> = None;
+        // üç ayrı LED olayı → hepsi yağmur gibi görünür. Yalnızca `max(delta)` kullanırsak E basılınca Q’nun
+        // daha büyük sahte sıçraması kazanabiliyor; önce **hazır→CD kenarı** (`edge_ready_to_cd`), sonra
+        // delta, sonra eşikte **daha yüksek slot** (E>W>Q) ile kır.
+        let mut mf_qwe_winner: Option<(usize, f64, bool)> = None;
 
         for i in 0..4 {
             if levels[i] == 0 {
@@ -551,10 +553,27 @@ impl GameMachine {
             if fire {
                 if active_player_is_miss_fortune(json) && i <= 2 {
                     let delta = now - prev;
+                    let edge = edge_ready_to_cd;
                     mf_qwe_winner = Some(match mf_qwe_winner {
-                        None => (i, delta),
-                        Some((wi, wd)) if delta > wd => (i, delta),
-                        Some(keep) => keep,
+                        None => (i, delta, edge),
+                        Some((wi, wd, we)) => {
+                            let pick_i = if edge && !we {
+                                true
+                            } else if we && !edge {
+                                false
+                            } else if delta > wd + 0.02 {
+                                true
+                            } else if wd > delta + 0.02 {
+                                false
+                            } else {
+                                i > wi
+                            };
+                            if pick_i {
+                                (i, delta, edge)
+                            } else {
+                                (wi, wd, we)
+                            }
+                        }
                     });
                 } else {
                     let now_t = Instant::now();
@@ -579,7 +598,7 @@ impl GameMachine {
             }
         }
 
-        if let Some((wi, _)) = mf_qwe_winner {
+        if let Some((wi, _, _)) = mf_qwe_winner {
             let now_t = Instant::now();
             let can_emit = self.last_ability_led[wi]
                 .map(|t| now_t.duration_since(t) >= ABILITY_DEBOUNCE)
