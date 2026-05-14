@@ -1,8 +1,4 @@
 //! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) **`Q`**… **`R`** veya (**Master Yi**) **`YQ`**… **`YR`**, **`A`, `B`, `D`**.
-//!
-//! Açılışta kısa Q/W/E/R seri testi varsayılan açık (`c` + harf **tek kuyruk paketi**). Maçta
-//! çakışma istemiyorsan **`ULTI_LIGHT_DEV_KEYS=0`** ile kapat.
-
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
@@ -21,28 +17,7 @@ use services::live_game::{
     ability_serial_led_hold, game_poll_extend_hold, AbilitySlot, GameplayEvent,
     spawn_gameplay_event_feed,
 };
-use std::env;
 use std::error::Error;
-use std::time::Duration;
-
-const DEV_KEYS_ENV: &str = "ULTI_LIGHT_DEV_KEYS";
-
-fn dev_keys_startup_test_disabled() -> bool {
-    matches!(
-        env::var(DEV_KEYS_ENV)
-            .ok()
-            .as_deref()
-            .map(str::trim)
-            .map(|s| {
-                s.eq_ignore_ascii_case("0")
-                    | s.eq_ignore_ascii_case("false")
-                    | s.eq_ignore_ascii_case("no")
-                    | s.eq_ignore_ascii_case("off")
-            }),
-        Some(true)
-    )
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let serial = AutoSerialPort::start();
@@ -50,20 +25,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
     let game_ability_led_hold = Arc::new(Mutex::new(None::<Instant>));
     let mut game_rx = spawn_gameplay_event_feed(game_ability_led_hold.clone());
-
-    if !dev_keys_startup_test_disabled() {
-        let serial = serial.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            for (i, key) in ["Q", "W", "E", "R"].iter().enumerate() {
-                if i > 0 {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                }
-                let _ = take_led_generation_with_line(&serial, key);
-                println!("[DEV] Simüle maç içi yetenek: {key}");
-            }
-        });
-    }
 
     loop {
         tokio::select! {
