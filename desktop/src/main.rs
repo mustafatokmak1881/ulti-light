@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             tokio::time::sleep(Duration::from_millis(500)).await;
             for (i, key) in ["Q", "W", "E", "R"].iter().enumerate() {
                 if i > 0 {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
                 }
                 let _ = take_led_generation(&serial);
                 let _ = serial.send_line(key);

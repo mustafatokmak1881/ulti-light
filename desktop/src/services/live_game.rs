@@ -141,6 +141,8 @@ pub enum GameplayEvent {
         slot: SummonerSlot,
         miss_fortune_ability_leds: bool,
     },
+    /// Miss Fortune **R (Bullet Time)** kanalı bitti veya erken kesildi — NeoPixel’deki R yağmurunu `c` ile söndür.
+    MissFortuneBulletTimeLedEnd,
 }
 
 #[derive(Clone, Copy)]
@@ -345,6 +347,11 @@ struct GameMachine {
     last_summoner_led: [Option<Instant>; 2],
     /// Miss Fortune Q/W/E/R LED tetiklendi — `ChampionStrike` kısa süre bastırılır.
     last_miss_fortune_ability_led: Option<Instant>,
+    /// MF R LED yağmuru açıkken Live Client’tan kanal bitişi izlenir (iptal veya tamamlanma).
+    mf_r_led_channel_track: bool,
+    mf_r_channel_arm_since: Option<Instant>,
+    /// Bu tick’te olay akışında MF Bullet Time durması ipucu.
+    mf_r_cancel_hint_from_events: bool,
 }
 
 impl GameMachine {
@@ -823,6 +830,43 @@ impl GameMachine {
     }
 }
 
+/// MF R kanalı bittikten sonra Live Client’ta R kalan CD çoğu kurulumda küçük/“kanal” iken büyük değere sıçrar.
+const MF_R_LED_CLEAR_CD_PREV_MAX: f64 = 4.5;
+const MF_R_LED_CLEAR_CD_NOW_MIN: f64 = 5.5;
+const MF_R_LED_CLEAR_CD_STEP_MIN: f64 = 2.5;
+const MF_R_LED_CLEAR_ARM_DEBOUNCE: Duration = Duration::from_millis(90);
+const MF_R_LED_TRACK_MAX: Duration = Duration::from_millis(4300);
+
+/// Olay metninde MF Bullet Time’ın durması / iptali (yerelleştirme ve alan adı farklarına toleranslı).
+fn event_feed_suggests_mf_bullet_time_stopped(ev: &Value, json: &Value) -> bool {
+    let Ok(s) = serde_json::to_string(ev) else {
+        return false;
+    };
+    let l = s.to_ascii_lowercase();
+    if !(l.contains("bullettime")
+        || l.contains("bullet_time")
+        || l.contains("misfortunebullettime"))
+    {
+        return false;
+    }
+    if !(l.contains("cancel")
+        || l.contains("interrupt")
+        || l.contains("stopped")
+        || l.contains("stopcast")
+        || (l.contains("channel") && l.contains("end")))
+    {
+        return false;
+    }
+    if l.contains("recall") {
+        return false;
+    }
+    let aliases = active_aliases_for_match(json);
+    l.contains("missfortune")
+        || l.contains("miss_fortune")
+        || serialized_event_maybe_has_active_aliases(ev, &aliases)
+        || ev.as_object().map(|m| m.len()).unwrap_or(99) <= 12
+}
+
 /// Recall olayları + R ipucu: `prev_cursor`’dan büyük tüm kayıtlar recall için taranır; `last_event_id` listenin global max EventID’sine çıkarılır.
 fn process_event_feed_for_r_and_recall(
     json: &Value,
@@ -850,6 +894,7 @@ fn process_event_feed_for_r_and_recall(
         }
         return false;
     }
+    machine.mf_r_cancel_hint_from_events = false;
     let prev_cursor = machine.last_event_id;
     for ev in events {
         let id = match ev.get("EventID").and_then(|v| v.as_i64()) {
@@ -861,6 +906,9 @@ fn process_event_feed_for_r_and_recall(
         }
         if recall_game_event_maybe_local(ev, json) {
             machine.try_emit_recall(out);
+        }
+        if event_feed_suggests_mf_bullet_time_stopped(ev, json) {
+            machine.mf_r_cancel_hint_from_events = true;
         }
     }
     let last_id = events
