@@ -12,7 +12,6 @@ use led_preempt::take_led_generation;
 use serial_link::AutoSerialPort;
 use services::live_game::{AbilitySlot, GameplayEvent, spawn_gameplay_event_feed};
 use std::error::Error;
-use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -20,22 +19,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut tracker = LedTracker::new();
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
     let mut game_rx = spawn_gameplay_event_feed();
-
-    // Geçici: oyuna girmeden seri/LED testi — sonra kaldırılacak.
-    {
-        let serial = serial.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            for (i, key) in ["Q", "W", "E", "R"].iter().enumerate() {
-                if i > 0 {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                }
-                let _ = take_led_generation(&serial);
-                let _ = serial.send_line(key);
-                println!("[DEV] Simüle maç içi yetenek: {key}");
-            }
-        });
-    }
 
     loop {
         tokio::select! {
