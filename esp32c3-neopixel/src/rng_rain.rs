@@ -41,18 +41,18 @@ pub fn mf_e_rain_drop(rng: &mut XorShift) -> RGB8 {
 #[inline]
 pub fn mf_e_rain_fire_mix_drop(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;
-    if t < 24 {
-        RGB8::new(30, 110, 255)
-    } else if t < 42 {
-        RGB8::new(70, 170, 255)
-    } else if t < 58 {
-        RGB8::new(255, 200, 55)
-    } else if t < 74 {
-        RGB8::new(255, 110, 25)
-    } else if t < 88 {
-        RGB8::new(255, 55, 12)
+    if t < 22 {
+        RGB8::new(235, 10, 35)
+    } else if t < 40 {
+        RGB8::new(255, 25, 70)
+    } else if t < 55 {
+        RGB8::new(200, 15, 140)
+    } else if t < 70 {
+        RGB8::new(130, 25, 220)
+    } else if t < 85 {
+        RGB8::new(45, 55, 255)
     } else {
-        RGB8::new(180, 210, 255)
+        RGB8::new(25, 20, 200)
     }
 }
 
@@ -89,7 +89,7 @@ pub fn rain_mist_rgb(palette: u8, mfult_fire: bool) -> RGB8 {
     }
     match palette {
         3 => RGB8::new(52, 22, 12),
-        4 => RGB8::new(42, 26, 48),
+        4 => RGB8::new(38, 8, 52),
         _ => RGB8::new(38, 20, 8),
     }
 }
