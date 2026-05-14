@@ -105,7 +105,6 @@ fn handle_game_event(serial: &AutoSerialPort, ge: GameplayEvent) {
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
             if miss_fortune_ability_leds {
-                let _ = take_led_generation(serial);
                 let _ = serial.send_line(ability_wire_line(slot));
             }
         }
