@@ -19,6 +19,15 @@ pub fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
     s
 }
 
+#[inline]
+pub fn ascii_upper_byte(b: u8) -> u8 {
+    if b >= b'a' && b <= b'z' {
+        b - (b'a' - b'A')
+    } else {
+        b
+    }
+}
+
 /// Seri satır biriktirme (ana döngü + animasyon içi RX poll ortak).
 pub struct LineAccumulator {
     line: [u8; LINE_CAP],
@@ -77,6 +86,11 @@ impl LineAccumulator {
     pub fn clear_pending_build(&mut self) {
         self.has_pending = false;
         self.pending_len = 0;
+        self.len = 0;
+    }
+
+    /// Tamamlanmış `pending` satırını koruyarak yalnızca yarım satır tamponunu sıfırla (yağmur başında).
+    pub fn reset_line_buffer_only(&mut self) {
         self.len = 0;
     }
 }

@@ -1,0 +1,87 @@
+use crate::constants::{MF_E_RAIN_MS, MF_R_RAIN_MS};
+use crate::death_effect::run_death_heartbeat;
+use crate::effect_log::EffectTrace;
+use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
+use crate::lcu_effect::run_lcu_milestone;
+use crate::led_io::clear_leds;
+use crate::primitives::run_blip;
+use crate::rain_effect::run_rain;
+use esp_hal::delay::Delay;
+use smart_leds::{RGB8, SmartLedsWrite};
+
+pub fn handle_host_event<W, F, Tx>(
+    trimmed: &[u8],
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    _tx: &mut Tx,
+) where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+    Tx: embedded_io::Write,
+{
+    if trimmed.is_empty() || trimmed.len() != 1 {
+        return;
+    }
+    let raw = trimmed[0];
+    let _trace = EffectTrace::start("host");
+
+    if raw == b'c' {
+        clear_leds(led);
+        return;
+    }
+
+    if let b'0'..=b'6' = raw {
+        run_lcu_milestone(raw, led, delay, rx_drain, acc);
+        return;
+    }
+
+    match ascii_upper_byte(raw) {
+        b'Q' => {
+            let _ = run_blip(led, delay, rx_drain, acc, 0, 255, 40, 255, 8);
+        }
+        b'W' => {
+            let _ = run_blip(led, delay, rx_drain, acc, 0, 90, 255, 255, 8);
+        }
+        b'E' => {
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                MF_E_RAIN_MS,
+                218,
+                14,
+                32,
+                false,
+                4,
+                true,
+            );
+        }
+        b'R' => {
+            let _ = run_rain(
+                led,
+                delay,
+                rx_drain,
+                acc,
+                MF_R_RAIN_MS,
+                242,
+                11,
+                26,
+                true,
+                0,
+                true,
+            );
+        }
+        b'A' => {
+            let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6);
+        }
+        b'B' => {
+            let _ = run_blip(led, delay, rx_drain, acc, 80, 200, 255, 255, 12);
+        }
+        b'D' => run_death_heartbeat(led, delay, rx_drain, acc),
+        _ => {}
+    }
+}
