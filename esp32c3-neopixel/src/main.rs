@@ -2,17 +2,12 @@
 #![no_main]
 
 mod constants;
-mod death_effect;
 mod dispatch;
-mod effect_log;
 mod host_events;
 mod host_protocol;
-mod lcu_effect;
 mod led_io;
-mod primitives;
-mod rain_effect;
-mod rng_rain;
 mod timing;
+mod wire_host;
 
 use dispatch::dispatch_line;
 use esp_backtrace as _;
@@ -36,7 +31,7 @@ fn main() -> ! {
     let peripherals = esp_hal::init(config);
     let delay = Delay::new();
 
-    println!("[neopixel] ULTI-LIGHT | host: c, 0–6, QWER, YQ–YR (Yi), A, B, D + PROBE");
+    println!("[neopixel] ULTI-LIGHT | host: F, W, c + PROBE");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(12); // constants::LED_COUNT ile eşleşmeli

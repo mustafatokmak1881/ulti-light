@@ -1,7 +1,7 @@
 //! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`). **LCU değil** — yetenekler **`127.0.0.1:2999/liveclientdata/allgamedata`** CD/mana/olaylarından çıkarılır.
 //!
 //! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları). MF Q/W/E **aynı tick’te birden fazla aday** olduğunda belirsizlik uyarısı: **`ULTI_LIGHT_UNCERTAIN_ABILITY_LOG=1`** → `[ABILITY-UNCERTAIN]`.
-//! - Şampiyon tema LED’i (`themed_ability_wire_line`) seriye yazıldığı anda **`spawn_gameplay_event_feed`** içi HTTP **süre dolana kadar durur** (`ability_serial_led_hold`); çakışmayı keser. Kapatmak için **`ULTI_LIGHT_GAME_POLL_HOLD_OFF=1`**.
+//! - Şampiyon tema LED’i (`themed_ability_script`) **çok satırlı** seri oynatma başladığında **`spawn_gameplay_event_feed`** içi HTTP **süre dolana kadar durur** (`game_poll_extend_hold`); çakışmayı keser. Kapatmak için **`ULTI_LIGHT_GAME_POLL_HOLD_OFF=1`**.
 //! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
 //!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
 //!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
@@ -160,7 +160,7 @@ impl SummonerSlot {
 pub enum GameplayEvent {
     AbilityCast {
         slot: AbilitySlot,
-        /// Maç içi themali NeoPixel: MF `Q`…`R`, Master Yi `YQ`…`YR`; `None` ise sadece konsol.
+        /// Maç içi themali NeoPixel: MF/Yi için `themed_ability_script` (`F:` + `W:ms` + `c`); `None` ise sadece konsol.
         champion_led: ChampionLedVisual,
     },
     /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
@@ -1703,41 +1703,6 @@ fn game_poll_hold_during_ability_led_enabled() -> bool {
             }),
         Some(true)
     )
-}
-
-/// Seri ile gönderilen yetenek satırına karşılık LED süresi (`esp32c3-neopixel` ile eşleşmeli).
-#[must_use]
-pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
-    let s = line.trim();
-    if s.len() == 2 {
-        let b = s.as_bytes();
-        if !matches!(b[0], b'Y' | b'y') {
-            return None;
-        }
-        return match b[1].to_ascii_uppercase() {
-            // run_yi_alpha_strike: ~480 ms + pay
-            b'Q' => Some(Duration::from_millis(560)),
-            // YI_W_MEDITATE_MS
-            b'W' => Some(Duration::from_millis(4320)),
-            // YI_E_RAIN_MS + pay
-            b'E' => Some(Duration::from_millis(2000)),
-            // YI_R_RAIN_MS + pay
-            b'R' => Some(Duration::from_millis(2900)),
-            _ => None,
-        };
-    }
-    if s.len() == 1 {
-        return match s.as_bytes()[0].to_ascii_uppercase() {
-            // MF Q/W run_blip
-            b'Q' | b'W' => Some(Duration::from_millis(120)),
-            // MF_E_RAIN_MS + pay
-            b'E' => Some(Duration::from_millis(2100)),
-            // MF_R_RAIN_MS + pay
-            b'R' => Some(Duration::from_millis(3100)),
-            _ => None,
-        };
-    }
-    None
 }
 
 /// LED yetenek süresi boyunca 2999 polling’ini uzat (`hold_until` = en geç bitecek an).

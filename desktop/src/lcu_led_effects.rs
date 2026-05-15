@@ -1,20 +1,30 @@
-//! LCU kilometre taşları → ESP’ye tek bayt (`0`…`6`).
+//! LCU kilometre taşları → ESP’ye `F:` / `W:` dizisi (efekt tamamen masaüstünde).
 //!
-//! Ön `c` (preempt) gönderilmez. **`GameStart` / `InProgress`** sırasında bu satırlar `main` + `LedTracker`
-//! ile seriye hiç yazılmaz (E/R ile çakışan kısa LCU flaşı yok); yalnızca EOG **`5`/`6`** gönderilir.
+//! **`GameStart` / `InProgress`** sırasında LedTracker bu satırları filtreleyebilir; yalnızca EOG **`5`/`6`** vb. kalır.
 
+use std::thread;
+
+use crate::host_led::lcu_milestone_wire;
 use crate::led::Milestone;
 use crate::serial_link::AutoSerialPort;
 
 pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
-    let line = match ms {
-        Milestone::LeagueClientReady => "0",
-        Milestone::LobbyOrQueueWaiting { .. } => "1",
-        Milestone::ChampSelectEntered => "2",
-        Milestone::ChampionLocked { .. } => "3",
-        Milestone::ExitedMatchToClient { .. } => "4",
-        Milestone::MatchOutcome { won: true } => "5",
-        Milestone::MatchOutcome { won: false } => "6",
+    let digit: u8 = match ms {
+        Milestone::LeagueClientReady => b'0',
+        Milestone::LobbyOrQueueWaiting { .. } => b'1',
+        Milestone::ChampSelectEntered => b'2',
+        Milestone::ChampionLocked { .. } => b'3',
+        Milestone::ExitedMatchToClient { .. } => b'4',
+        Milestone::MatchOutcome { won: true } => b'5',
+        Milestone::MatchOutcome { won: false } => b'6',
     };
-    let _ = serial.send_line(line);
+    let lines = lcu_milestone_wire(digit);
+    let s = serial.clone();
+    thread::spawn(move || {
+        for line in lines {
+            if !s.send_line(&line) {
+                break;
+            }
+        }
+    });
 }

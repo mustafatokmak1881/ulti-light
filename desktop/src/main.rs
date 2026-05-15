@@ -1,20 +1,24 @@
-//! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) **`Q`**… **`R`** veya (**Master Yi**) **`YQ`**… **`YR`**, **`A`, `B`, `D`**.
+//! LoL → konsol + ESP32-C3 NeoPixel: tüm LED efektleri masaüstünde **`F:`** / **`W:ms`** / **`c`**; ESP sadece uygular.
+
+mod host_led;
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
 mod serial_link;
 mod services;
 
+use host_led::{basic_attack_wire, death_wire, recall_wire};
 use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
-use led_preempt::take_led_generation_with_line;
+use led_preempt::take_led_generation_with_clear;
 use serial_link::AutoSerialPort;
-use services::champions::themed_ability_wire_line;
+use services::champions::themed_ability_script;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Instant;
 
 use services::live_game::{
-    ability_serial_led_hold, game_poll_extend_hold, AbilitySlot, GameplayEvent,
+    game_poll_extend_hold, AbilitySlot, GameplayEvent,
     spawn_gameplay_event_feed,
 };
 use std::error::Error;
@@ -83,12 +87,18 @@ fn handle_game_event(serial: &AutoSerialPort, ability_led_hold: &Arc<Mutex<Optio
             } else {
                 println!("[GAME] Yetenek {c} kullanıldı");
             }
-            if let Some(line) = themed_ability_wire_line(champion_led, slot.index()) {
-                if serial.send_line(line) {
-                    if let Some(d) = ability_serial_led_hold(line) {
-                        game_poll_extend_hold(ability_led_hold, d);
+            if let Some(script) = themed_ability_script(champion_led, slot.index()) {
+                let serial_t = serial.clone();
+                let hold = script.poll_hold;
+                let lines = script.lines;
+                thread::spawn(move || {
+                    for line in lines {
+                        if !serial_t.send_line(&line) {
+                            break;
+                        }
                     }
-                }
+                });
+                game_poll_extend_hold(ability_led_hold, hold);
             }
         }
         GameplayEvent::SummonerCast { slot, .. } => {
@@ -97,18 +107,40 @@ fn handle_game_event(serial: &AutoSerialPort, ability_led_hold: &Arc<Mutex<Optio
         }
         GameplayEvent::BasicAttack => {
             println!("[GAME] Oto atış (fiziksel hasar)");
-            let _ = serial.send_line("A");
+            let s = serial.clone();
+            thread::spawn(move || {
+                for line in basic_attack_wire() {
+                    if !s.send_line(&line) {
+                        break;
+                    }
+                }
+            });
         }
         GameplayEvent::ChampionStrike => {
             println!("[GAME] Şampiyona isabet");
         }
         GameplayEvent::RecallStarted => {
             println!("[GAME] Recall");
-            let _ = serial.send_line("B");
+            let s = serial.clone();
+            thread::spawn(move || {
+                for line in recall_wire() {
+                    if !s.send_line(&line) {
+                        break;
+                    }
+                }
+            });
         }
         GameplayEvent::Died => {
             println!("[GAME] Karakter öldü");
-            let _ = take_led_generation_with_line(serial, "D");
+            let _ = take_led_generation_with_clear(serial);
+            let s = serial.clone();
+            thread::spawn(move || {
+                for line in death_wire() {
+                    if !s.send_line(&line) {
+                        break;
+                    }
+                }
+            });
         }
         GameplayEvent::HpLow { pct } => println!("[GAME] Can düşük (%{pct})"),
         GameplayEvent::HpRecovered { pct } => println!("[GAME] Can toparlandı (%{pct})"),

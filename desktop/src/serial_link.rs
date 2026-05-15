@@ -2,6 +2,8 @@
 //!
 //! Sabit port: `ULTI_LIGHT_PORT` veya `cargo run -- /dev/cu...`
 //!
+//! Giden seri satırlarını konsola yazdırmak için: **`ULTI_LIGHT_SERIAL_LOG=1`** (veya `true` / `yes` / `on`).
+//!
 //! Tüm TX tek **kuyruk + yazıcı iş parçacığı** üzerinden: `tokio::select!` ile LCU ve oyun
 //! aynı anda `send_line` çağırsa bile satırlar USB’ye gönderim sırasında birbirine karışmaz.
 
@@ -17,6 +19,24 @@ const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 const SERIAL_TX_QUEUE_CAP: usize = 512;
+
+#[inline]
+fn serial_log_enabled() -> bool {
+    let Ok(s) = std::env::var("ULTI_LIGHT_SERIAL_LOG") else {
+        return false;
+    };
+    matches!(
+        s.trim(),
+        "1" | "true" | "True" | "TRUE" | "yes" | "Yes" | "YES" | "on" | "On" | "ON"
+    )
+}
+
+#[inline]
+fn log_tx_line(line: &str) {
+    if serial_log_enabled() {
+        println!("[SERIAL-TX] {line}");
+    }
+}
 
 #[derive(Clone)]
 pub struct AutoSerialPort {
@@ -42,23 +62,10 @@ impl AutoSerialPort {
 
     /// Kuyruk doluysa `false` (yüksek burst; `ULTI_LIGHT_GAME_POLL_MS` ile oyna).
     pub fn send_line(&self, line: &str) -> bool {
+        log_tx_line(line);
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
         v.extend_from_slice(b"\r\n");
-        self.enqueue(v)
-    }
-
-    /// Birden çok satır tek USB `write_all` olarak (tek kuyruk girdisi).
-    pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
-        if lines.is_empty() {
-            return true;
-        }
-        let cap: usize = lines.iter().map(|s| s.len() + 2).sum();
-        let mut v = Vec::with_capacity(cap);
-        for line in lines {
-            v.extend_from_slice(line.as_bytes());
-            v.extend_from_slice(b"\r\n");
-        }
         self.enqueue(v)
     }
 }
