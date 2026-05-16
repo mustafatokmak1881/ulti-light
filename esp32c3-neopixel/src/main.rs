@@ -40,7 +40,7 @@ fn main() -> ! {
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(12); // constants::LED_COUNT ile eşleşmeli
-    let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO8, &mut rmt_buffer);
+    let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO21, &mut rmt_buffer);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
