@@ -1,8 +1,25 @@
 use crate::host_protocol::LineAccumulator;
 use crate::led_io::{clear_leds, write_frame};
+use crate::rng_rain::XorShift;
 use crate::timing::{blocking_ms, blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
+
+/// Alpha Strike her çağrısında farklı dizilim verebilsin diye sayaç.
+/// `riscv32imc` atomik RMW desteklemediği için `AtomicU32::fetch_add` yok;
+/// firmware tek thread (ana döngü) olduğundan plain `static mut` güvenli.
+static mut ALPHA_STRIKE_SEED: u32 = 0xA1F4_C3D7;
+
+#[inline]
+fn next_alpha_strike_seed() -> u32 {
+    // SAFETY: Tek thread (main loop). LED efektleri ana döngüden çağrılır,
+    // kesme bağlamında çağrılmaz.
+    unsafe {
+        let cur = ALPHA_STRIKE_SEED;
+        ALPHA_STRIKE_SEED = cur.wrapping_add(0x9E37_79B9); // golden ratio adımı
+        cur
+    }
+}
 
 pub fn run_solid<W, F>(
     led: &mut W,
@@ -117,7 +134,9 @@ where
     false
 }
 
-/// Master Yi **Alpha Strike** — ardışık yeşil yanıp sönüşler (sıçrama vurgusu).
+/// Master Yi **Alpha Strike (Q)** — 4 hızlı darbe ("dın dın dın dın"); her darbe
+/// canlı paletteden **rastgele, bir öncekinden farklı** bir renk. Toplam ~1 sn,
+/// oyundaki 4 sıçrama animasyonuyla eşleşir.
 pub fn run_yi_alpha_strike<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -130,42 +149,45 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        40,
-        255,
-        112,
-        255,
-        48,
-        22,
-        4,
-    ) {
-        clear_leds(led);
-        return true;
+
+    /// Canlı, doygun, birbirinden ayırt edilebilir 9 renk.
+    const STRIKE_PALETTE: [(u8, u8, u8); 9] = [
+        (255,  35,  35), // kırmızı
+        (255, 140,  20), // turuncu
+        (255, 240,  35), // sarı
+        ( 45, 255,  70), // yeşil
+        ( 30, 230, 255), // turkuaz
+        ( 45,  90, 255), // mavi
+        (175,  35, 255), // mor
+        (255,  70, 180), // pembe
+        (255, 255, 255), // beyaz
+    ];
+
+    const STRIKES: u8 = 4;
+    /// Darbe başına: ışık açık + karanlık ≈ 250 ms → 4 × 250 ms ≈ 1 sn.
+    const ON_MS: u16 = 70;
+    const OFF_MS: u16 = 180;
+
+    // Her çağrıda farklı dizilim için golden-ratio adımıyla seed (0 olmasın diye `| 1`).
+    let seed = next_alpha_strike_seed() | 1;
+    let mut rng = XorShift(seed);
+    let palette_len = STRIKE_PALETTE.len();
+    let mut last_idx: usize = palette_len; // ilk turda eşleşemez
+
+    for _ in 0..STRIKES {
+        let mut idx = (rng.next_u32() as usize) % palette_len;
+        // Peş peşe aynı renk gelmesin: eşitse bir sonrakine kaydır.
+        if idx == last_idx {
+            idx = (idx + 1) % palette_len;
+        }
+        last_idx = idx;
+        let (r, g, b) = STRIKE_PALETTE[idx];
+        if run_flash(led, delay, rx_drain, acc, r, g, b, 255, ON_MS, OFF_MS, 1) {
+            clear_leds(led);
+            return true;
+        }
     }
-    if interruptible_ms(delay, rx_drain, acc, 22) {
-        clear_leds(led);
-        return true;
-    }
-    if run_flash(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        55,
-        235,
-        95,
-        255,
-        38,
-        20,
-        3,
-    ) {
-        clear_leds(led);
-        return true;
-    }
+
     clear_leds(led);
     let mut buf = [0u8; 128];
     loop {
@@ -175,6 +197,115 @@ where
         }
         acc.push_bytes(&buf[..n]);
     }
+    false
+}
+
+/// Basit gökkuşağı: hue (0..=255) → RGB (6 dilim).
+#[inline]
+fn hue_to_rgb(h: u8) -> (u8, u8, u8) {
+    let region = (h / 43).min(5);
+    let h_local = h - region * 43; // 0..=42
+    let pos = (h_local as u16 * 6).min(255) as u8;
+    let inv = 255 - pos;
+    match region {
+        0 => (255, pos, 0),
+        1 => (inv, 255, 0),
+        2 => (0, 255, pos),
+        3 => (0, inv, 255),
+        4 => (pos, 0, 255),
+        _ => (255, 0, inv),
+    }
+}
+
+/// Master Yi **Wuju Style (E)** — kırmızı↔altın saldırgan nabız; tüm halka aynı anda
+/// pulslar (kılıcın "ısınması" hissi). Süre = buff süresi (~5 sn).
+pub fn run_yi_wuju_style<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1);
+    let period: u32 = 480;
+    let half = period / 2;
+    let mut spent: u32 = 0;
+    const TICK: u32 = 30;
+
+    while spent < total_ms {
+        let cycle_t = spent % period;
+        let phase: u32 = if cycle_t < half {
+            cycle_t * 256 / half
+        } else {
+            (period - cycle_t) * 256 / half
+        };
+        let phase = phase.min(255);
+        // Kırmızı zemin → altın doruğa.
+        let r = (200 + phase * 55 / 256).min(255) as u8;
+        let g = (15 + phase * 175 / 256).min(255) as u8;
+        let b = 0u8;
+        let br = (130 + phase * (255 - 130) / 256).min(255) as u8;
+        let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
+        write_frame(led, &frame, br);
+
+        let chunk = TICK.min(total_ms - spent);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Master Yi **Highlander (R)** — halka boyunca dönen gökkuşağı (epik buff hissi).
+/// Süre = buff süresi (~7 sn). Her LED farklı hue offset alır, faz zamanla kayar.
+pub fn run_yi_highlander<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1);
+    let mut spent: u32 = 0;
+    const TICK: u32 = 28;
+    /// Küçük değer → hızlı dönüş. ~256 hue / (TICK/SPEED) → tam dönüş süresi.
+    const SPEED_DIV: u32 = 6;
+    let led_count = crate::constants::LED_COUNT as u16;
+    let hue_step = (256u16 / led_count) as u16;
+
+    while spent < total_ms {
+        let mut frame = [RGB8::new(0, 0, 0); crate::constants::LED_COUNT];
+        let base = (spent / SPEED_DIV) as u16;
+        for i in 0..crate::constants::LED_COUNT {
+            let hue = ((base + (i as u16) * hue_step) & 0xFF) as u8;
+            let (r, g, b) = hue_to_rgb(hue);
+            frame[i] = RGB8::new(r, g, b);
+        }
+        write_frame(led, &frame, 235);
+
+        let chunk = TICK.min(total_ms - spent);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+    }
+    clear_leds(led);
     false
 }
 

@@ -27,6 +27,7 @@ use esp_hal::{
 use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
 use esp_println::println;
 use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
+use led_io::clear_leds;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -41,6 +42,13 @@ fn main() -> ! {
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(12); // constants::LED_COUNT ile eşleşmeli
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO21, &mut rmt_buffer);
+
+    // Açılışta LED'leri kesin sıfır frame ile kapat: önceki çalıştırmadan kalan renk veya
+    // RMT/WS2812 belirsiz başlangıç durumu (soluk turkuaz vb.) gözükmesin.
+    // Bazı kartlarda ilk frame'in tam oturması için iki kez yazıp aralarda kısa bekliyoruz.
+    clear_leds(&mut led);
+    delay.delay_millis(2);
+    clear_leds(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");

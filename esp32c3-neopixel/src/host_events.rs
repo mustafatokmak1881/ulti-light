@@ -1,12 +1,14 @@
 use crate::constants::{
-    MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_RAIN_MS, YI_R_RAIN_MS, YI_W_MEDITATE_MS,
+    MF_E_RAIN_MS, MF_R_RAIN_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
 };
 use crate::death_effect::run_death_heartbeat;
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use crate::lcu_effect::run_lcu_milestone;
 use crate::led_io::clear_leds;
-use crate::primitives::{run_blip, run_yi_alpha_strike, run_yi_w_meditate};
+use crate::primitives::{
+    run_blip, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate, run_yi_wuju_style,
+};
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
 use esp_hal::time::Instant;
@@ -49,35 +51,13 @@ pub fn handle_host_event<W, F, Tx>(
                 log_slot_duration_ms("YiW", t0);
             }
             b'E' => {
-                let _ = run_rain(
-                    led,
-                    delay,
-                    rx_drain,
-                    acc,
-                    YI_E_RAIN_MS,
-                    208,
-                    14,
-                    55,
-                    false,
-                    30,
-                    false,
-                );
+                // Wuju Style buff — kırmızı/altın pulslayan saldırgan nabız (~5 sn).
+                let _ = run_yi_wuju_style(led, delay, rx_drain, acc, YI_E_WUJU_MS);
                 log_slot_duration_ms("YiE", t0);
             }
             b'R' => {
-                let _ = run_rain(
-                    led,
-                    delay,
-                    rx_drain,
-                    acc,
-                    YI_R_RAIN_MS,
-                    246,
-                    28,
-                    102,
-                    false,
-                    31,
-                    false,
-                );
+                // Highlander buff — dönen gökkuşağı (~7 sn).
+                let _ = run_yi_highlander(led, delay, rx_drain, acc, YI_R_HIGHLANDER_MS);
                 log_slot_duration_ms("YiR", t0);
             }
             _ => {}

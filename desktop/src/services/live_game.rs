@@ -70,7 +70,8 @@ const AA_DEBOUNCE: Duration = Duration::from_millis(170);
 /// Aynı skill için tekrar LED tetiklerini filtrele.
 const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Yi **Meditate (W)**: kanal süresince mana sürekli azalır → aynı slotta mana‑path tekrar `fire`; seri iki `YW` ve uzun görünüm.
-const YI_W_LED_DEBOUNCE: Duration = Duration::from_millis(4400);
+/// Firmware YI_W_MEDITATE_MS (4000) + ufak pay.
+const YI_W_LED_DEBOUNCE: Duration = Duration::from_millis(4100);
 const RECALL_LED_DEBOUNCE: Duration = Duration::from_millis(2500);
 /// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
 const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
@@ -1715,14 +1716,14 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
             return None;
         }
         return match b[1].to_ascii_uppercase() {
-            // run_yi_alpha_strike: ~480 ms + pay
-            b'Q' => Some(Duration::from_millis(560)),
-            // YI_W_MEDITATE_MS
-            b'W' => Some(Duration::from_millis(4320)),
-            // YI_E_RAIN_MS + pay
-            b'E' => Some(Duration::from_millis(2000)),
-            // YI_R_RAIN_MS + pay
-            b'R' => Some(Duration::from_millis(2900)),
+            // run_yi_alpha_strike: 4 darbe × 250 ms ≈ 1000 ms + pay
+            b'Q' => Some(Duration::from_millis(1100)),
+            // YI_W_MEDITATE_MS (4000) + pay
+            b'W' => Some(Duration::from_millis(4100)),
+            // YI_E_WUJU_MS (5000) + pay
+            b'E' => Some(Duration::from_millis(5100)),
+            // YI_R_HIGHLANDER_MS (7000) + pay
+            b'R' => Some(Duration::from_millis(7100)),
             _ => None,
         };
     }
