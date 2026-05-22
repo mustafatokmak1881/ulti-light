@@ -616,3 +616,519 @@ where
     clear_leds(led);
     false
 }
+
+// ============================================================================
+// Ortak yardımcı: nefes alan / pulslayan renk efekti
+// ============================================================================
+
+#[inline]
+fn lerp_u8(a: u8, b: u8, t: u32) -> u8 {
+    let a = a as u32;
+    let b = b as u32;
+    let t = t.min(255);
+    ((a * (255 - t) + b * t) / 255).min(255) as u8
+}
+
+/// Düşük↔yüksek renk+parlaklık arasında salınan halka — birçok şampiyonun sürdürülen efekti
+/// (Lux W shield, Lux E singularity, Ahri W foxfire, Jinx E chompers, Thresh W lantern, vb.) için.
+fn run_breathing<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+    color_low: (u8, u8, u8),
+    br_low: u8,
+    color_high: (u8, u8, u8),
+    br_high: u8,
+    period_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1);
+    let period = period_ms.max(40);
+    let half = period / 2;
+    let mut spent: u32 = 0;
+    const TICK: u32 = 35;
+
+    while spent < total_ms {
+        let cycle_t = spent % period;
+        let phase: u32 = if cycle_t < half {
+            cycle_t * 256 / half
+        } else {
+            (period - cycle_t) * 256 / half
+        };
+        let phase = phase.min(255);
+        let r = lerp_u8(color_low.0, color_high.0, phase);
+        let g = lerp_u8(color_low.1, color_high.1, phase);
+        let b = lerp_u8(color_low.2, color_high.2, phase);
+        let br = lerp_u8(br_low, br_high, phase);
+        let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
+        write_frame(led, &frame, br);
+
+        let chunk = TICK.min(total_ms - spent);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+    }
+    clear_leds(led);
+    false
+}
+
+// ============================================================================
+// Lux efektleri (ışık mage'i — sarı/altın/cyan/beyaz)
+// ============================================================================
+
+/// Lux **Light Binding (Q)** — 2 keskin altın flaş + parlak root hold + sönüm. ~1.5 sn.
+pub fn run_lux_light_binding<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 255, 240, 90, 255, 80, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 220, 70, 250, 70, 45, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 200, 50, 230, 800) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 130, 95, 25, 110, 300) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Lux **Prismatic Barrier (W)** — cast flaşı + nefes alan altın kalkan. ~3 sn.
+pub fn run_lux_prismatic_barrier<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 255, 250, 200, 255, 100, 50, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(150);
+    run_breathing(led, delay, rx_drain, acc, sustain, (180, 130, 30), 130, (255, 220, 80), 240, 600)
+}
+
+/// Lux **Lucent Singularity (E)** — cast flaşı + nefes alan cyan-teal tekillik. ~5 sn.
+pub fn run_lux_singularity<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 120, 220, 255, 245, 80, 50, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(130);
+    run_breathing(led, delay, rx_drain, acc, sustain, (20, 80, 130), 90, (90, 200, 255), 220, 800)
+}
+
+/// Lux **Final Spark (R)** — beyaz patlama → altın peak → sönüm. ~1 sn.
+pub fn run_lux_final_spark<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, 255, 255, 220, 255, 180) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 230, 90, 250, 350) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 200, 160, 50, 180, 250) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 60, 20, 80, 200) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+// ============================================================================
+// Jinx efektleri (delikanlı ADC — pembe/turuncu/patlama)
+// ============================================================================
+
+/// Jinx **Switcheroo (Q)** — hızlı pembe-turuncu rafale (minigun). ~0.8 sn.
+pub fn run_jinx_switcheroo<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    // 3 pembe + 3 turuncu rafale.
+    if run_flash(led, delay, rx_drain, acc, 255, 70, 180, 250, 45, 30, 3) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 130, 50, 250, 45, 30, 3) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 180, 60, 130, 160, 180) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Jinx **Zap! (W)** — uzun menzilli mavi-mor şok. ~0.6 sn.
+pub fn run_jinx_zap<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 200, 150, 255, 255, 80, 40, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 130, 90, 220, 220, 60, 40, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 60, 40, 130, 110, 200) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 20, 15, 60, 50, 150) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Jinx **Flame Chompers (E)** — pembe-turuncu ısıran dişler. ~1.5 sn.
+pub fn run_jinx_chompers<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 60, 250, 90, 60, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(150);
+    run_breathing(led, delay, rx_drain, acc, sustain, (180, 50, 30), 130, (255, 100, 40), 230, 400)
+}
+
+/// Jinx **Super Mega Death Rocket (R)** — uçuş, peak, patlama, duman. ~2 sn.
+pub fn run_jinx_rocket<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    // Roket havalanıyor: morumsu mor → turuncu peak.
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 150, 130, 200) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 200, 100, 50, 220, 350) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 200, 80, 250, 200) { clear_leds(led); return true; }
+    // Patlama!
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 220, 255, 80, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 150, 50, 250, 60, 50, 3) { clear_leds(led); return true; }
+    // Duman.
+    if run_solid(led, delay, rx_drain, acc, 180, 80, 30, 180, 250) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 40, 15, 90, 250) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+// ============================================================================
+// Ahri efektleri (charm mage'i — pembe/magenta/beyaz)
+// ============================================================================
+
+/// Ahri **Orb of Deception (Q)** — pembe orb gidiş + dönüş + iz. ~1.2 sn.
+pub fn run_ahri_orb<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    // Orb fırlatma (parlak pembe).
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 255, 90, 50, 1) { clear_leds(led); return true; }
+    // Orb gidişi.
+    if run_solid(led, delay, rx_drain, acc, 200, 60, 160, 180, 300) { clear_leds(led); return true; }
+    // Orb dönüşü (mavimsi).
+    if run_solid(led, delay, rx_drain, acc, 180, 100, 200, 170, 300) { clear_leds(led); return true; }
+    // Dönüş hit.
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 250, 70, 50, 1) { clear_leds(led); return true; }
+    // Sönüm.
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 80, 250) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Ahri **Fox-Fire (W)** — 3 yörünge alevi (nefes alan beyaz-mavi). ~3 sn.
+pub fn run_ahri_foxfire<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 180, 200, 255, 240, 80, 50, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(130);
+    run_breathing(led, delay, rx_drain, acc, sustain, (60, 100, 180), 110, (200, 230, 255), 235, 600)
+}
+
+/// Ahri **Charm (E)** — pembe kalp çekim. ~1.5 sn.
+pub fn run_ahri_charm<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 255, 100, 200, 255, 110, 60, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 80, 180, 230, 400) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 130, 220, 250, 80, 60, 2) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 90, 250) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Ahri **Spirit Rush (R)** — 3 dash penceresi (uzun nefes alan pembe-beyaz). ~7 sn.
+pub fn run_ahri_spirit_rush<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    run_breathing(led, delay, rx_drain, acc, total_ms, (80, 50, 100), 100, (255, 150, 220), 245, 700)
+}
+
+// ============================================================================
+// Ezreal efektleri (arcane archer — mavi/cyan/altın)
+// ============================================================================
+
+/// Ezreal **Mystic Shot (Q)** — hızlı mavi ok. ~0.5 sn.
+pub fn run_ezreal_mystic_shot<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 80, 200, 255, 255, 75, 45, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 180, 230, 255, 245, 55, 40, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 140, 150) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Ezreal **Essence Flux (W)** — altın işaret + nefes alan altın hold. ~3.5 sn.
+pub fn run_ezreal_essence_flux<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 255, 220, 80, 250, 100, 60, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(160);
+    run_breathing(led, delay, rx_drain, acc, sustain, (130, 100, 30), 100, (255, 220, 80), 220, 800)
+}
+
+/// Ezreal **Arcane Shift (E)** — hızlı cyan blink. ~0.4 sn.
+pub fn run_ezreal_arcane_shift<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 120, 240, 255, 255, 60, 35, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 200, 250, 255, 245, 50, 35, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 130, 130) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Ezreal **Trueshot Barrage (R)** — dev beyaz patlama + mavi peak + sönüm. ~1.5 sn.
+pub fn run_ezreal_trueshot<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, 255, 255, 255, 255, 150) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 200, 255, 250, 300) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 40, 130, 220, 200, 400) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 150, 220, 255, 240, 200) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 20, 80, 150, 120, 300) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 8, 30, 60, 50, 150) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+// ============================================================================
+// Thresh efektleri (ruh savaşçısı — yeşil alev)
+// ============================================================================
+
+/// Thresh **Death Sentence (Q)** — yeşil kanca fırlatma + dönüş. ~1.75 sn.
+pub fn run_thresh_hook<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 80, 255, 130, 250, 120, 70, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 60, 200, 100, 180, 500) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 40, 150, 80, 130, 500) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 20, 80, 50, 80, 300) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 8, 30, 20, 40, 250) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Thresh **Dark Passage (W)** — yeşil fener sürdürülen ışık. ~6 sn.
+pub fn run_thresh_lantern<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(200);
+    run_breathing(led, delay, rx_drain, acc, sustain, (30, 130, 60), 100, (100, 220, 130), 220, 1000)
+}
+
+/// Thresh **Flay (E)** — yeşil süpürme darbesi. ~1 sn.
+pub fn run_thresh_flay<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 80, 230, 100, 250, 100, 60, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 60, 180, 80, 200, 400) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 30, 120, 50, 130, 250) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 15, 60, 25, 70, 200) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Thresh **The Box (R)** — yeşil ruh hapishanesi (parlak nefes alan duvar). ~4 sn.
+pub fn run_thresh_box<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(200);
+    run_breathing(led, delay, rx_drain, acc, sustain, (20, 110, 60), 110, (80, 220, 120), 240, 700)
+}
+
+// ============================================================================
+// Themed palette sistemi — birden fazla şampiyonun paylaştığı genel efektler.
+// Her şampiyon için ayrı efekt yazmak yerine 8 palette × 4 efekt fonksiyonu.
+// ============================================================================
+
+#[derive(Clone, Copy)]
+pub struct ThemePalette {
+    pub primary: (u8, u8, u8),
+    pub secondary: (u8, u8, u8),
+    pub accent: (u8, u8, u8),
+    pub dark: (u8, u8, u8),
+    pub bright: (u8, u8, u8),
+}
+
+pub const THEME_FIRE: ThemePalette = ThemePalette {
+    primary: (255, 80, 30),
+    secondary: (255, 160, 40),
+    accent: (255, 240, 80),
+    dark: (130, 30, 10),
+    bright: (255, 220, 150),
+};
+
+pub const THEME_ICE: ThemePalette = ThemePalette {
+    primary: (140, 230, 255),
+    secondary: (90, 180, 230),
+    accent: (240, 250, 255),
+    dark: (20, 70, 130),
+    bright: (220, 245, 255),
+};
+
+#[allow(dead_code)]
+pub const THEME_NATURE: ThemePalette = ThemePalette {
+    primary: (60, 230, 90),
+    secondary: (180, 230, 60),
+    accent: (40, 180, 70),
+    dark: (15, 90, 30),
+    bright: (180, 255, 130),
+};
+
+pub const THEME_LIGHT: ThemePalette = ThemePalette {
+    primary: (255, 230, 90),
+    secondary: (255, 200, 60),
+    accent: (255, 255, 220),
+    dark: (140, 100, 30),
+    bright: (255, 250, 200),
+};
+
+pub const THEME_SHADOW: ThemePalette = ThemePalette {
+    primary: (160, 50, 220),
+    secondary: (100, 30, 180),
+    accent: (200, 100, 240),
+    dark: (35, 10, 70),
+    bright: (220, 130, 250),
+};
+
+#[allow(dead_code)]
+pub const THEME_BLOOD: ThemePalette = ThemePalette {
+    primary: (220, 25, 30),
+    secondary: (150, 15, 25),
+    accent: (255, 80, 80),
+    dark: (60, 5, 10),
+    bright: (255, 150, 130),
+};
+
+#[allow(dead_code)]
+pub const THEME_LIGHTNING: ThemePalette = ThemePalette {
+    primary: (255, 245, 100),
+    secondary: (100, 180, 255),
+    accent: (255, 255, 200),
+    dark: (130, 100, 20),
+    bright: (255, 250, 220),
+};
+
+pub const THEME_MYSTIC: ThemePalette = ThemePalette {
+    primary: (100, 200, 255),
+    secondary: (180, 100, 240),
+    accent: (200, 230, 255),
+    dark: (30, 50, 100),
+    bright: (220, 200, 255),
+};
+
+/// Generic Q — 2 hızlı flaş + kısa sönüm. ~280 ms.
+pub fn run_themed_q<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
+) -> bool
+where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 70, 40, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 245, 60, 40, 1) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, p.dark.0, p.dark.1, p.dark.2, 110, 150) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Generic W — cast flaşı + nefes alan sürdürülen efekt.
+pub fn run_themed_w<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
+) -> bool
+where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 90, 50, 1) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(140);
+    run_breathing(led, delay, rx_drain, acc, sustain, p.dark, 110, p.primary, 225, 700)
+}
+
+/// Generic E — 3 hızlı renk geçişi (primary → accent → dark). ~350 ms.
+pub fn run_themed_e<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
+) -> bool
+where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 250, 65, 40, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, p.accent.0, p.accent.1, p.accent.2, 245, 55, 35, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, p.secondary.0, p.secondary.1, p.secondary.2, 200, 50, 30, 1) { clear_leds(led); return true; }
+    clear_leds(led);
+    false
+}
+
+/// Generic R — büyük cast patlaması + uzun nefes alan sürdürülen efekt.
+pub fn run_themed_r<W, F>(
+    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
+) -> bool
+where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 130) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 250, 200) { clear_leds(led); return true; }
+    let sustain = total_ms.saturating_sub(330);
+    run_breathing(led, delay, rx_drain, acc, sustain, p.secondary, 140, p.bright, 240, 600)
+}

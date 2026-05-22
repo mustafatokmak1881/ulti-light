@@ -1741,6 +1741,68 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
                     _ => None,
                 };
             }
+            // Lux: Light Binding ~1.5 sn, Prismatic Barrier ~3 sn, Lucent Singularity ~5 sn, Final Spark ~1 sn.
+            b'L' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(1600)),
+                    b'W' => Some(Duration::from_millis(3100)),
+                    b'E' => Some(Duration::from_millis(5100)),
+                    b'R' => Some(Duration::from_millis(1100)),
+                    _ => None,
+                };
+            }
+            // Jinx: Switcheroo burst ~0.8 sn, Zap ~0.6 sn, Chompers ~1.5 sn, Death Rocket ~2 sn.
+            b'J' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(900)),
+                    b'W' => Some(Duration::from_millis(700)),
+                    b'E' => Some(Duration::from_millis(1600)),
+                    b'R' => Some(Duration::from_millis(2200)),
+                    _ => None,
+                };
+            }
+            // Ahri: Orb ~1.2 sn, Fox-Fire ~3 sn, Charm ~1.5 sn, Spirit Rush ~7 sn.
+            b'H' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(1300)),
+                    b'W' => Some(Duration::from_millis(3100)),
+                    b'E' => Some(Duration::from_millis(1600)),
+                    b'R' => Some(Duration::from_millis(7100)),
+                    _ => None,
+                };
+            }
+            // Ezreal: Mystic Shot ~0.5 sn, Essence Flux mark ~3.5 sn, Arcane Shift ~0.4 sn, Trueshot ~1.5 sn.
+            b'X' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(600)),
+                    b'W' => Some(Duration::from_millis(3600)),
+                    b'E' => Some(Duration::from_millis(500)),
+                    b'R' => Some(Duration::from_millis(1600)),
+                    _ => None,
+                };
+            }
+            // Thresh: Hook ~1.75 sn, Lantern ~6 sn, Flay ~1 sn, The Box ~4 sn.
+            b'T' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(1850)),
+                    b'W' => Some(Duration::from_millis(6100)),
+                    b'E' => Some(Duration::from_millis(1100)),
+                    b'R' => Some(Duration::from_millis(4100)),
+                    _ => None,
+                };
+            }
+            // Themed efektli şampiyonların ortak hold süreleri:
+            //   themed Q ≈ 280 ms, W ≈ 3500 ms, E ≈ 350 ms, R ≈ 4500 ms (+ pay)
+            // Annie, Brand, Veigar, Ashe, Caitlyn, Vayne, Diana, Morgana, Sona, Janna, Lulu
+            b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(400)),
+                    b'W' => Some(Duration::from_millis(3600)),
+                    b'E' => Some(Duration::from_millis(450)),
+                    b'R' => Some(Duration::from_millis(4600)),
+                    _ => None,
+                };
+            }
             _ => return None,
         }
     }
