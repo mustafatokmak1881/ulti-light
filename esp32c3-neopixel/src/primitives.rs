@@ -1001,8 +1001,12 @@ where
 }
 
 // ============================================================================
-// Themed palette sistemi — birden fazla şampiyonun paylaştığı genel efektler.
-// Her şampiyon için ayrı efekt yazmak yerine 8 palette × 4 efekt fonksiyonu.
+// Themed palette + 4 farklı motion tipi:
+//   Q = anlık sharp strike (tüm halka aynı, kısa flaş)
+//   W = yavaş smooth nefes (gentle pulse, sürdürülen)
+//   E = halka boyunca koşan comet (yörünge motion)
+//   R = dim build → climax → sert square-wave nabız
+// Her motion farklı **hareket karakteri**ne sahip → Q vs E, W vs R net ayrı hissediyor.
 // ============================================================================
 
 #[derive(Clone, Copy)]
@@ -1014,121 +1018,229 @@ pub struct ThemePalette {
     pub bright: (u8, u8, u8),
 }
 
-pub const THEME_FIRE: ThemePalette = ThemePalette {
-    primary: (255, 80, 30),
-    secondary: (255, 160, 40),
-    accent: (255, 240, 80),
-    dark: (130, 30, 10),
-    bright: (255, 220, 150),
+// ── Karakter-spesifik paletler (her şampiyona benzersiz kimlik) ──
+
+/// Annie — sıcak fire mage (kırmızı-turuncu, kozalı ateş).
+pub const PALETTE_ANNIE: ThemePalette = ThemePalette {
+    primary: (255, 70, 20),
+    secondary: (255, 130, 30),
+    accent: (255, 200, 60),
+    dark: (90, 25, 5),
+    bright: (255, 220, 130),
 };
 
-pub const THEME_ICE: ThemePalette = ThemePalette {
-    primary: (140, 230, 255),
-    secondary: (90, 180, 230),
-    accent: (240, 250, 255),
-    dark: (20, 70, 130),
-    bright: (220, 245, 255),
+/// Brand — raging inferno (parlak sarı-turuncu).
+pub const PALETTE_BRAND: ThemePalette = ThemePalette {
+    primary: (255, 110, 0),
+    secondary: (255, 200, 30),
+    accent: (255, 240, 120),
+    dark: (140, 50, 0),
+    bright: (255, 240, 180),
 };
 
-#[allow(dead_code)]
-pub const THEME_NATURE: ThemePalette = ThemePalette {
-    primary: (60, 230, 90),
-    secondary: (180, 230, 60),
-    accent: (40, 180, 70),
-    dark: (15, 90, 30),
-    bright: (180, 255, 130),
+/// Veigar — Tiny Master of Evil (derin mor).
+pub const PALETTE_VEIGAR: ThemePalette = ThemePalette {
+    primary: (140, 40, 200),
+    secondary: (90, 20, 150),
+    accent: (180, 80, 220),
+    dark: (30, 5, 60),
+    bright: (200, 130, 240),
 };
 
-pub const THEME_LIGHT: ThemePalette = ThemePalette {
-    primary: (255, 230, 90),
-    secondary: (255, 200, 60),
-    accent: (255, 255, 220),
-    dark: (140, 100, 30),
-    bright: (255, 250, 200),
+/// Ashe — Frost Archer (buzul mavi).
+pub const PALETTE_ASHE: ThemePalette = ThemePalette {
+    primary: (120, 200, 255),
+    secondary: (70, 150, 220),
+    accent: (220, 240, 255),
+    dark: (15, 50, 110),
+    bright: (240, 250, 255),
 };
 
-pub const THEME_SHADOW: ThemePalette = ThemePalette {
-    primary: (160, 50, 220),
-    secondary: (100, 30, 180),
-    accent: (200, 100, 240),
-    dark: (35, 10, 70),
-    bright: (220, 130, 250),
+/// Caitlyn — Sheriff sniper (amber/altın hassasiyet).
+pub const PALETTE_CAITLYN: ThemePalette = ThemePalette {
+    primary: (255, 200, 70),
+    secondary: (255, 230, 100),
+    accent: (255, 245, 180),
+    dark: (130, 90, 20),
+    bright: (255, 250, 230),
 };
 
-#[allow(dead_code)]
-pub const THEME_BLOOD: ThemePalette = ThemePalette {
-    primary: (220, 25, 30),
-    secondary: (150, 15, 25),
-    accent: (255, 80, 80),
-    dark: (60, 5, 10),
-    bright: (255, 150, 130),
+/// Vayne — Night Hunter (gümüş-eflatun).
+pub const PALETTE_VAYNE: ThemePalette = ThemePalette {
+    primary: (130, 90, 200),
+    secondary: (180, 180, 200),
+    accent: (210, 210, 230),
+    dark: (40, 30, 70),
+    bright: (220, 220, 245),
 };
 
-#[allow(dead_code)]
-pub const THEME_LIGHTNING: ThemePalette = ThemePalette {
-    primary: (255, 245, 100),
-    secondary: (100, 180, 255),
-    accent: (255, 255, 200),
-    dark: (130, 100, 20),
-    bright: (255, 250, 220),
-};
-
-pub const THEME_MYSTIC: ThemePalette = ThemePalette {
-    primary: (100, 200, 255),
-    secondary: (180, 100, 240),
-    accent: (200, 230, 255),
+/// Diana — Scorn of the Moon (gümüş-mavi ay).
+pub const PALETTE_DIANA: ThemePalette = ThemePalette {
+    primary: (130, 180, 255),
+    secondary: (180, 200, 240),
+    accent: (240, 240, 255),
     dark: (30, 50, 100),
-    bright: (220, 200, 255),
+    bright: (245, 250, 255),
 };
 
-/// Generic Q — 2 hızlı flaş + kısa sönüm. ~280 ms.
+/// Morgana — Fallen Angel (karanlık magenta).
+pub const PALETTE_MORGANA: ThemePalette = ThemePalette {
+    primary: (170, 30, 90),
+    secondary: (100, 20, 60),
+    accent: (220, 80, 130),
+    dark: (50, 10, 30),
+    bright: (240, 130, 170),
+};
+
+/// Sona — Maven of Strings (altın-beyaz harmonik).
+pub const PALETTE_SONA: ThemePalette = ThemePalette {
+    primary: (255, 220, 100),
+    secondary: (255, 240, 180),
+    accent: (200, 230, 255),
+    dark: (140, 110, 40),
+    bright: (255, 250, 240),
+};
+
+/// Janna — Storm's Fury (gökyüzü cyan-beyaz).
+pub const PALETTE_JANNA: ThemePalette = ThemePalette {
+    primary: (140, 230, 255),
+    secondary: (200, 245, 255),
+    accent: (240, 250, 255),
+    dark: (40, 100, 160),
+    bright: (220, 250, 255),
+};
+
+/// Lulu — Fae Sorceress (whimsy pembe-mor-cyan).
+pub const PALETTE_LULU: ThemePalette = ThemePalette {
+    primary: (220, 100, 240),
+    secondary: (120, 180, 250),
+    accent: (255, 180, 230),
+    dark: (60, 30, 90),
+    bright: (250, 200, 250),
+};
+
+/// Q (anlık sharp strike) — TEK keskin flaş + kısa sönük afterglow. ~230 ms.
+/// Diğer slotlardan farkı: SADECE flash, motion yok, hold yok.
 pub fn run_themed_q<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
 ) -> bool
 where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 70, 40, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 245, 60, 40, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, p.dark.0, p.dark.1, p.dark.2, 110, 150) { clear_leds(led); return true; }
+    // Tek büyük flaş.
+    if run_flash(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 90, 40, 1) {
+        clear_leds(led); return true;
+    }
+    // Hızlı kısa afterglow.
+    if run_flash(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 200, 50, 30, 1) {
+        clear_leds(led); return true;
+    }
     clear_leds(led);
     false
 }
 
-/// Generic W — cast flaşı + nefes alan sürdürülen efekt.
+/// W (yavaş smooth nefes) — cast flaşı + uzun yumuşak sinüs nefes. Gentle, kalkan/buff hissi.
+/// Diğer slotlardan farkı: YAVAŞ (900 ms periyot), smooth lerp, hep aynı halka.
 pub fn run_themed_w<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
 ) -> bool
 where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 90, 50, 1) { clear_leds(led); return true; }
-    let sustain = total_ms.saturating_sub(140);
-    run_breathing(led, delay, rx_drain, acc, sustain, p.dark, 110, p.primary, 225, 700)
+    if run_flash(led, delay, rx_drain, acc, p.accent.0, p.accent.1, p.accent.2, 250, 100, 50, 1) {
+        clear_leds(led); return true;
+    }
+    let sustain = total_ms.saturating_sub(150);
+    // Yavaş (900 ms), yumuşak, dark↔primary geçişi.
+    run_breathing(led, delay, rx_drain, acc, sustain, p.dark, 95, p.primary, 225, 900)
 }
 
-/// Generic E — 3 hızlı renk geçişi (primary → accent → dark). ~350 ms.
+/// E (halka boyunca koşan comet) — bright nokta + 3-LED fading trail, ~1.4 tur.
+/// Diğer slotlardan farkı: GERÇEK MOTION — ışık halkada koşuyor.
 pub fn run_themed_e<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
 ) -> bool
 where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 250, 65, 40, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, p.accent.0, p.accent.1, p.accent.2, 245, 55, 35, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, p.secondary.0, p.secondary.1, p.secondary.2, 200, 50, 30, 1) { clear_leds(led); return true; }
+    let led_count = crate::constants::LED_COUNT;
+    let total_ms: u32 = 420;
+    const STEP_MS: u32 = 30;
+    let mut spent: u32 = 0;
+
+    while spent < total_ms {
+        // Comet head pozisyonu (her STEP_MS'de bir LED ileri).
+        let pos = ((spent / STEP_MS) as usize) % led_count;
+        let mut frame = [RGB8::new(0, 0, 0); crate::constants::LED_COUNT];
+        for i in 0..led_count {
+            // Comet head'in arkasındaki mesafe (CW yönde iz).
+            let dist = (i + led_count - pos) % led_count;
+            frame[i] = match dist {
+                0 => RGB8::new(p.bright.0, p.bright.1, p.bright.2),       // head
+                1 => RGB8::new(p.primary.0, p.primary.1, p.primary.2),    // trail-1
+                2 => RGB8::new(p.secondary.0, p.secondary.1, p.secondary.2), // trail-2
+                3 => RGB8::new(p.dark.0, p.dark.1, p.dark.2),             // trail-3
+                _ => RGB8::new(0, 0, 0),
+            };
+        }
+        write_frame(led, &frame, 240);
+        let chunk = STEP_MS.min(total_ms - spent);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led); return true;
+        }
+        spent += chunk;
+    }
     clear_leds(led);
     false
 }
 
-/// Generic R — büyük cast patlaması + uzun nefes alan sürdürülen efekt.
+/// R (dramatik patlama + sert kare-dalga nabız) — pre-burst dim → climax → sharp rhythmic pulse.
+/// Diğer slotlardan farkı: KARE DALGA (smooth değil), sert on/off, kalp atışı gibi.
 pub fn run_themed_r<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
 ) -> bool
 where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_solid(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 130) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, p.primary.0, p.primary.1, p.primary.2, 250, 200) { clear_leds(led); return true; }
-    let sustain = total_ms.saturating_sub(330);
-    run_breathing(led, delay, rx_drain, acc, sustain, p.secondary, 140, p.bright, 240, 600)
+    // 1) Pre-burst: dim build-up (gerilim).
+    if run_solid(led, delay, rx_drain, acc, p.dark.0, p.dark.1, p.dark.2, 110, 140) {
+        clear_leds(led); return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, p.secondary.0, p.secondary.1, p.secondary.2, 170, 90) {
+        clear_leds(led); return true;
+    }
+    // 2) Climax: parlak patlama (ultimate impact).
+    if run_solid(led, delay, rx_drain, acc, p.bright.0, p.bright.1, p.bright.2, 255, 180) {
+        clear_leds(led); return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, p.accent.0, p.accent.1, p.accent.2, 240, 90) {
+        clear_leds(led); return true;
+    }
+
+    let consumed: u32 = 500;
+    let sustain_ms = total_ms.saturating_sub(consumed);
+
+    // 3) Sustained sharp pulse — kare dalga: 200ms parlak bright, 280ms sönük secondary.
+    // W'nun smooth sinüs nefesinin tam tersi: dramatik kalp atışı.
+    const PULSE_ON: u32 = 200;
+    const PULSE_OFF: u32 = 280;
+    let mut spent: u32 = 0;
+    let mut on_phase = true;
+    while spent < sustain_ms {
+        let (rgb, br) = if on_phase {
+            (p.bright, 245u8)
+        } else {
+            (p.secondary, 125u8)
+        };
+        let frame = [RGB8::new(rgb.0, rgb.1, rgb.2); crate::constants::LED_COUNT];
+        write_frame(led, &frame, br);
+        let want = if on_phase { PULSE_ON } else { PULSE_OFF };
+        let chunk = want.min(sustain_ms - spent);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led); return true;
+        }
+        spent += chunk;
+        on_phase = !on_phase;
+    }
+    clear_leds(led);
+    false
 }

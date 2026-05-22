@@ -18,8 +18,9 @@ use crate::primitives::{
     run_shaco_deceive, run_shaco_hallucinate, run_shaco_jack_in_box, run_shaco_two_shiv,
     run_themed_e, run_themed_q, run_themed_r, run_themed_w, run_thresh_box, run_thresh_flay,
     run_thresh_hook, run_thresh_lantern, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
-    run_yi_wuju_style, ThemePalette, THEME_FIRE, THEME_ICE, THEME_LIGHT, THEME_MYSTIC,
-    THEME_SHADOW,
+    run_yi_wuju_style, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE, PALETTE_BRAND, PALETTE_CAITLYN,
+    PALETTE_DIANA, PALETTE_JANNA, PALETTE_LULU, PALETTE_MORGANA, PALETTE_SONA, PALETTE_VAYNE,
+    PALETTE_VEIGAR,
 };
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
@@ -264,60 +265,60 @@ pub fn handle_host_event<W, F, Tx>(
                 }
                 return;
             }
-            // ── Themed palette şampiyonları ──
+            // ── Themed palette şampiyonları (her biri kendi karaktere özgü palet kullanır) ──
             b'N' => {
                 let _trace = EffectTrace::start("annie");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_FIRE, "Annie");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_ANNIE, "Annie");
                 return;
             }
             b'O' => {
                 let _trace = EffectTrace::start("brand");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_FIRE, "Brand");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_BRAND, "Brand");
                 return;
             }
             b'G' => {
                 let _trace = EffectTrace::start("veigar");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_SHADOW, "Veigar");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_VEIGAR, "Veigar");
                 return;
             }
             b'F' => {
                 let _trace = EffectTrace::start("ashe");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_ICE, "Ashe");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_ASHE, "Ashe");
                 return;
             }
             b'I' => {
                 let _trace = EffectTrace::start("janna");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_ICE, "Janna");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_JANNA, "Janna");
                 return;
             }
             b'V' => {
                 let _trace = EffectTrace::start("vayne");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_SHADOW, "Vayne");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_VAYNE, "Vayne");
                 return;
             }
             b'P' => {
                 let _trace = EffectTrace::start("morgana");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_SHADOW, "Morgana");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_MORGANA, "Morgana");
                 return;
             }
             b'K' => {
                 let _trace = EffectTrace::start("caitlyn");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_LIGHT, "Caitlyn");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_CAITLYN, "Caitlyn");
                 return;
             }
             b'U' => {
                 let _trace = EffectTrace::start("sona");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_LIGHT, "Sona");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_SONA, "Sona");
                 return;
             }
             b'M' => {
                 let _trace = EffectTrace::start("diana");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_MYSTIC, "Diana");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_DIANA, "Diana");
                 return;
             }
             b'Z' => {
                 let _trace = EffectTrace::start("lulu");
-                handle_themed_dispatch(led, delay, rx_drain, acc, raw, THEME_MYSTIC, "Lulu");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_LULU, "Lulu");
                 return;
             }
             _ => return,
