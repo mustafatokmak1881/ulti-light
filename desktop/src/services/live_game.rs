@@ -1716,8 +1716,8 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
             return None;
         }
         return match b[1].to_ascii_uppercase() {
-            // run_yi_alpha_strike: 4 darbe × 250 ms ≈ 1000 ms + pay
-            b'Q' => Some(Duration::from_millis(1100)),
+            // run_yi_alpha_strike: 4 darbe × 125 ms ≈ 500 ms + pay
+            b'Q' => Some(Duration::from_millis(600)),
             // YI_W_MEDITATE_MS (4000) + pay
             b'W' => Some(Duration::from_millis(4100)),
             // YI_E_WUJU_MS (5000) + pay
@@ -1729,8 +1729,10 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     }
     if s.len() == 1 {
         return match s.as_bytes()[0].to_ascii_uppercase() {
-            // MF Q/W run_blip
-            b'Q' | b'W' => Some(Duration::from_millis(120)),
+            // MF Q (run_mf_double_up): 2 darbe × 85 ms ≈ 170 ms + pay
+            b'Q' => Some(Duration::from_millis(220)),
+            // MF W (run_blip): kısa flaş
+            b'W' => Some(Duration::from_millis(120)),
             // MF_E_RAIN_MS + pay
             b'E' => Some(Duration::from_millis(2100)),
             // MF_R_RAIN_MS + pay

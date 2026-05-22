@@ -7,7 +7,8 @@ use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use crate::lcu_effect::run_lcu_milestone;
 use crate::led_io::clear_leds;
 use crate::primitives::{
-    run_blip, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate, run_yi_wuju_style,
+    run_blip, run_mf_double_up, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
+    run_yi_wuju_style,
 };
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
@@ -82,16 +83,19 @@ pub fn handle_host_event<W, F, Tx>(
 
     match ascii_upper_byte(raw) {
         b'Q' => {
+            // MF Double Up — 2 hızlı rastgele renkli darbe (sıçrayan mermi).
             let t0 = Instant::now();
-            let _ = run_blip(led, delay, rx_drain, acc, 0, 255, 40, 255, 8);
+            let _ = run_mf_double_up(led, delay, rx_drain, acc);
             log_slot_duration_ms("Q", t0);
         }
         b'W' => {
+            // MF Strut — hızlı parlak camgöbeği "hız" flaşı (movement burst).
             let t0 = Instant::now();
-            let _ = run_blip(led, delay, rx_drain, acc, 0, 90, 255, 255, 8);
+            let _ = run_blip(led, delay, rx_drain, acc, 80, 220, 255, 255, 12);
             log_slot_duration_ms("W", t0);
         }
         b'E' => {
+            // MF Make It Rain — turuncu/kırmızı mermi yağmuru.
             let t0 = Instant::now();
             let _ = run_rain(
                 led,
@@ -103,12 +107,13 @@ pub fn handle_host_event<W, F, Tx>(
                 14,
                 32,
                 false,
-                4,
+                3,
                 false,
             );
             log_slot_duration_ms("E", t0);
         }
         b'R' => {
+            // MF Bullet Time — yoğun ateş rengi sürekli mermi akışı.
             let t0 = Instant::now();
             let _ = run_rain(
                 led,
@@ -126,9 +131,11 @@ pub fn handle_host_event<W, F, Tx>(
             log_slot_duration_ms("R", t0);
         }
         b'A' => {
+            // Oto atış — sıcak sarı kısa parıltı (vuruşa eşlik).
             let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6);
         }
         b'B' => {
+            // Recall — sakin mavi parıltı (eve dönüş).
             let _ = run_blip(led, delay, rx_drain, acc, 80, 200, 255, 255, 12);
         }
         b'D' => run_death_heartbeat(led, delay, rx_drain, acc),

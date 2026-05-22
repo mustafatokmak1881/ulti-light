@@ -134,14 +134,29 @@ where
     false
 }
 
-/// Master Yi **Alpha Strike (Q)** — 4 hızlı darbe ("dın dın dın dın"); her darbe
-/// canlı paletteden **rastgele, bir öncekinden farklı** bir renk. Toplam ~1 sn,
-/// oyundaki 4 sıçrama animasyonuyla eşleşir.
-pub fn run_yi_alpha_strike<W, F>(
+/// Canlı, doygun, birbirinden ayırt edilebilir 9 renk (Yi Q + MF Q paylaşır).
+const STRIKE_PALETTE: [(u8, u8, u8); 9] = [
+    (255,  35,  35), // kırmızı
+    (255, 140,  20), // turuncu
+    (255, 240,  35), // sarı
+    ( 45, 255,  70), // yeşil
+    ( 30, 230, 255), // turkuaz
+    ( 45,  90, 255), // mavi
+    (175,  35, 255), // mor
+    (255,  70, 180), // pembe
+    (255, 255, 255), // beyaz
+];
+
+/// Birbirinden farklı rastgele renkli `strikes` adet hızlı flaş çalar.
+/// Yi Q (4 darbe) ve MF Q (2 darbe) tarafından paylaşılır.
+fn run_random_color_strikes<W, F>(
     led: &mut W,
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
+    strikes: u8,
+    on_ms: u16,
+    off_ms: u16,
 ) -> bool
 where
     W: SmartLedsWrite,
@@ -149,40 +164,19 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-
-    /// Canlı, doygun, birbirinden ayırt edilebilir 9 renk.
-    const STRIKE_PALETTE: [(u8, u8, u8); 9] = [
-        (255,  35,  35), // kırmızı
-        (255, 140,  20), // turuncu
-        (255, 240,  35), // sarı
-        ( 45, 255,  70), // yeşil
-        ( 30, 230, 255), // turkuaz
-        ( 45,  90, 255), // mavi
-        (175,  35, 255), // mor
-        (255,  70, 180), // pembe
-        (255, 255, 255), // beyaz
-    ];
-
-    const STRIKES: u8 = 4;
-    /// Darbe başına: ışık açık + karanlık ≈ 250 ms → 4 × 250 ms ≈ 1 sn.
-    const ON_MS: u16 = 70;
-    const OFF_MS: u16 = 180;
-
-    // Her çağrıda farklı dizilim için golden-ratio adımıyla seed (0 olmasın diye `| 1`).
     let seed = next_alpha_strike_seed() | 1;
     let mut rng = XorShift(seed);
     let palette_len = STRIKE_PALETTE.len();
     let mut last_idx: usize = palette_len; // ilk turda eşleşemez
 
-    for _ in 0..STRIKES {
+    for _ in 0..strikes {
         let mut idx = (rng.next_u32() as usize) % palette_len;
-        // Peş peşe aynı renk gelmesin: eşitse bir sonrakine kaydır.
         if idx == last_idx {
             idx = (idx + 1) % palette_len;
         }
         last_idx = idx;
         let (r, g, b) = STRIKE_PALETTE[idx];
-        if run_flash(led, delay, rx_drain, acc, r, g, b, 255, ON_MS, OFF_MS, 1) {
+        if run_flash(led, delay, rx_drain, acc, r, g, b, 255, on_ms, off_ms, 1) {
             clear_leds(led);
             return true;
         }
@@ -198,6 +192,40 @@ where
         acc.push_bytes(&buf[..n]);
     }
     false
+}
+
+/// Master Yi **Alpha Strike (Q)** — 4 hızlı darbe ("dın dın dın dın"); her darbe
+/// canlı paletteden rastgele, bir öncekinden farklı bir renk. Toplam ~500 ms.
+pub fn run_yi_alpha_strike<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    // Darbe başına 35 + 90 = 125 ms → 4 × 125 ms = 500 ms. Eskinin yarısı; LED gecikmesi minimize.
+    run_random_color_strikes(led, delay, rx_drain, acc, 4, 35, 90)
+}
+
+/// Miss Fortune **Double Up (Q)** — 2 hızlı rastgele renkli darbe (sıçrayan mermi: ilk hedef → ricochet).
+/// Toplam ~170 ms.
+pub fn run_mf_double_up<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    // 2 darbe × (30 + 55) ≈ 170 ms.
+    run_random_color_strikes(led, delay, rx_drain, acc, 2, 30, 55)
 }
 
 /// Basit gökkuşağı: hue (0..=255) → RGB (6 dilim).
