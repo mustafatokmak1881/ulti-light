@@ -31,6 +31,8 @@ pub const SHACO_R_CLONE_MS: u32 = 18000;
 
 // ── Lux (ışık mage'i — sarı/altın/cyan) ──
 /// Lux **Q — Light Binding**: root süresi (~1.5 sn).
+/// (Fonksiyon içinde sabit; bilgi amaçlı.)
+#[allow(dead_code)]
 pub const LUX_Q_BIND_MS: u32 = 1500;
 /// Lux **W — Prismatic Barrier**: kalkan + bumerang süresi (~3 sn).
 pub const LUX_W_BARRIER_MS: u32 = 3000;
