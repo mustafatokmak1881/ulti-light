@@ -17,3 +17,14 @@ pub const YI_W_MEDITATE_MS: u32 = 4000;
 pub const YI_E_WUJU_MS: u32 = 5000;
 /// Master Yi **R — Highlander**: oyun içi buff (7 sn).
 pub const YI_R_HIGHLANDER_MS: u32 = 7000;
+
+/// Shaco **Q — Deceive**: oyun içi görünmezlik süresi (~3.5 sn).
+pub const SHACO_Q_DECEIVE_MS: u32 = 3500;
+/// Shaco **W — Jack In The Box**: palyaço deploy animasyonu (~1.1 sn).
+/// (Fonksiyon içinde sabit; bilgi amaçlı.)
+#[allow(dead_code)]
+pub const SHACO_W_JACK_MS: u32 = 1100;
+/// Shaco **E — Two-Shiv Poison**: zehir slow süresi (~2.5 sn).
+pub const SHACO_E_POISON_MS: u32 = 2500;
+/// Shaco **R — Hallucinate**: klon ömrü (18 sn — uzun blok!).
+pub const SHACO_R_CLONE_MS: u32 = 18000;

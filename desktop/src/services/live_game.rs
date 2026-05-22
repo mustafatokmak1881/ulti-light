@@ -1712,20 +1712,37 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     let s = line.trim();
     if s.len() == 2 {
         let b = s.as_bytes();
-        if !matches!(b[0], b'Y' | b'y') {
-            return None;
+        let prefix = b[0].to_ascii_uppercase();
+        let slot = b[1].to_ascii_uppercase();
+        match prefix {
+            b'Y' => {
+                return match slot {
+                    // run_yi_alpha_strike: 4 darbe × 125 ms ≈ 500 ms + pay
+                    b'Q' => Some(Duration::from_millis(600)),
+                    // YI_W_MEDITATE_MS (4000) + pay
+                    b'W' => Some(Duration::from_millis(4100)),
+                    // YI_E_WUJU_MS (5000) + pay
+                    b'E' => Some(Duration::from_millis(5100)),
+                    // YI_R_HIGHLANDER_MS (7000) + pay
+                    b'R' => Some(Duration::from_millis(7100)),
+                    _ => None,
+                };
+            }
+            b'S' => {
+                return match slot {
+                    // SHACO_Q_DECEIVE_MS (3500) — görünmezlik süresi + pay
+                    b'Q' => Some(Duration::from_millis(3600)),
+                    // SHACO_W_JACK_MS (1100) — kutu deploy animasyonu + pay
+                    b'W' => Some(Duration::from_millis(1200)),
+                    // SHACO_E_POISON_MS (2500) — zehir slow süresi + pay
+                    b'E' => Some(Duration::from_millis(2600)),
+                    // SHACO_R_CLONE_MS (18000) — klon ömrü + pay
+                    b'R' => Some(Duration::from_millis(18100)),
+                    _ => None,
+                };
+            }
+            _ => return None,
         }
-        return match b[1].to_ascii_uppercase() {
-            // run_yi_alpha_strike: 4 darbe × 125 ms ≈ 500 ms + pay
-            b'Q' => Some(Duration::from_millis(600)),
-            // YI_W_MEDITATE_MS (4000) + pay
-            b'W' => Some(Duration::from_millis(4100)),
-            // YI_E_WUJU_MS (5000) + pay
-            b'E' => Some(Duration::from_millis(5100)),
-            // YI_R_HIGHLANDER_MS (7000) + pay
-            b'R' => Some(Duration::from_millis(7100)),
-            _ => None,
-        };
     }
     if s.len() == 1 {
         return match s.as_bytes()[0].to_ascii_uppercase() {

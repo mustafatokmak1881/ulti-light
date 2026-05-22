@@ -377,3 +377,242 @@ pub fn run_yi_w_meditate<W, F>(
     }
     clear_leds(led);
 }
+
+// ============================================================================
+// Shaco efektleri
+// ============================================================================
+
+/// Shaco **Deceive (Q)** — kademeli kayboluş → sönük mor "hayalet" ambient → tekrar belirme.
+/// Süre = görünmezlik süresi (~3.5 sn).
+pub fn run_shaco_deceive<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(800);
+
+    // 1) Vanish: parlak mor patlama → kademeli sönüm (gözden kayboluş hissi).
+    if run_flash(led, delay, rx_drain, acc, 210, 70, 240, 255, 85, 25, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 145, 40, 175, 200, 60, 22, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 90, 25, 115, 130, 55, 22, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 45, 12, 60, 70, 50, 25, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    let vanish_ms: u32 = 350;
+    let reappear_ms: u32 = 280;
+    let invisible_ms = total_ms.saturating_sub(vanish_ms + reappear_ms);
+
+    // 2) Görünmez ambient: çok sönük mor (hayalet hissi). Tek frame + uzun bekleme.
+    if invisible_ms > 0 {
+        let dim_frame = [RGB8::new(20, 6, 28); crate::constants::LED_COUNT];
+        write_frame(led, &dim_frame, 30);
+        if interruptible_ms(delay, rx_drain, acc, invisible_ms) {
+            clear_leds(led);
+            return true;
+        }
+    }
+
+    // 3) Reappear: kademeli geri parlamayla "buradayım" hissi.
+    if run_flash(led, delay, rx_drain, acc, 55, 15, 75, 85, 50, 25, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 115, 35, 145, 165, 55, 25, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 70, 240, 245, 70, 30, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    clear_leds(led);
+    false
+}
+
+/// Shaco **Jack In The Box (W)** — palyaço renkleri wind-up → büyük "POP!" → sahte gülüş.
+/// Toplam ~1.1 sn (kutu deploy animasyonu).
+pub fn run_shaco_jack_in_box<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+
+    // 1) Wind-up: 5 palyaço rengi hızlı seri (~500 ms).
+    const WIND_UP: [(u8, u8, u8); 5] = [
+        (255, 220, 50),  // sarı
+        (240, 50, 60),   // kırmızı
+        (50, 230, 100),  // yeşil
+        (200, 100, 240), // mor
+        (255, 150, 40),  // turuncu
+    ];
+    for &(r, g, b) in WIND_UP.iter() {
+        if run_flash(led, delay, rx_drain, acc, r, g, b, 245, 65, 35, 1) {
+            clear_leds(led);
+            return true;
+        }
+    }
+
+    // 2) POP! Büyük beyaz patlama (~210 ms).
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 130, 80, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    // 3) Sahte palyaço gülüşü: kırmızı ↔ yeşil hızlı dönüşüm (~250 ms).
+    if run_flash(led, delay, rx_drain, acc, 250, 40, 50, 245, 70, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 45, 240, 90, 245, 70, 55, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    clear_leds(led);
+    false
+}
+
+/// Shaco **Two-Shiv Poison (E)** — hızlı yeşil hançer flaşı + sürdürülen zehir nabzı.
+/// Süre = zehir slow süresi (~2.5 sn).
+pub fn run_shaco_two_shiv<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(500);
+
+    // 1) Hançer fırlatma: hızlı parlak yeşil-sarı flaş (~220 ms).
+    if run_flash(led, delay, rx_drain, acc, 140, 255, 60, 250, 70, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 255, 80, 240, 55, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    let dagger_ms: u32 = 220;
+    let poison_ms = total_ms.saturating_sub(dagger_ms);
+
+    // 2) Toxic glow: zehir nabzı (parlak ↔ koyu yeşil arası dalgalanma).
+    const HALF_PERIOD: u32 = 220;
+    let mut spent: u32 = 0;
+    let mut toggle = false;
+    while spent < poison_ms {
+        let chunk = HALF_PERIOD.min(poison_ms - spent);
+        let (r, g, b, br) = if toggle {
+            (60, 175, 40, 145)
+        } else {
+            (110, 235, 70, 195)
+        };
+        let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
+        write_frame(led, &frame, br);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+        toggle = !toggle;
+    }
+
+    clear_leds(led);
+    false
+}
+
+/// Shaco **Hallucinate (R)** — büyük split flaş → Shaco ↔ klon alternasyonu → sönüm.
+/// Süre = klon ömrü (~18 sn). Gerçek Shaco (kırmızı-mor) ile sahte klon (gri-mavi) sırayla yanar.
+pub fn run_shaco_hallucinate<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1000);
+
+    // 1) Cast: parlak split mor (klon doğuyor, ~220 ms).
+    let cast_frame = [RGB8::new(180, 60, 220); crate::constants::LED_COUNT];
+    write_frame(led, &cast_frame, 250);
+    if interruptible_ms(delay, rx_drain, acc, 220) {
+        clear_leds(led);
+        return true;
+    }
+
+    let cast_ms: u32 = 220;
+    let end_fade_ms: u32 = 250;
+    let sustain_ms = total_ms.saturating_sub(cast_ms + end_fade_ms);
+
+    // 2) Sustain: Shaco ↔ klon alternasyonu (gerçek vs hayalet, ~700 ms periyot).
+    let shaco_frame = [RGB8::new(160, 35, 110); crate::constants::LED_COUNT];
+    let clone_frame = [RGB8::new(55, 80, 150); crate::constants::LED_COUNT];
+    const HALF_PERIOD: u32 = 340;
+    let mut spent: u32 = 0;
+    let mut toggle = false;
+    while spent < sustain_ms {
+        let chunk = HALF_PERIOD.min(sustain_ms - spent);
+        let (frame, br) = if toggle {
+            (&clone_frame, 145)
+        } else {
+            (&shaco_frame, 180)
+        };
+        write_frame(led, frame, br);
+        if interruptible_ms(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return true;
+        }
+        spent += chunk;
+        toggle = !toggle;
+    }
+
+    // 3) End fade: soluk mor sönüm.
+    let fade_frame = [RGB8::new(30, 10, 40); crate::constants::LED_COUNT];
+    write_frame(led, &fade_frame, 50);
+    if interruptible_ms(delay, rx_drain, acc, end_fade_ms) {
+        clear_leds(led);
+        return true;
+    }
+
+    clear_leds(led);
+    false
+}
