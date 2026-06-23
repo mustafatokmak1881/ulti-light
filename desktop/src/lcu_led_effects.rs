@@ -6,6 +6,11 @@
 use crate::led::Milestone;
 use crate::serial_link::AutoSerialPort;
 
+/// Oyun dışı bardak-altı ambient (ESP `idle_effect`).
+pub fn send_idle_led(serial: &AutoSerialPort) {
+    let _ = serial.send_line("i");
+}
+
 pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
     let line = match ms {
         Milestone::LeagueClientReady => "0",

@@ -230,6 +230,10 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
             if let Ok(mut g) = inner.lock() {
                 if g.is_none() {
                     *g = Some(p);
+                    if let Some(port) = g.as_mut() {
+                        let _ = port.write_all(b"i\r\n");
+                        let _ = port.flush();
+                    }
                 }
             }
         }

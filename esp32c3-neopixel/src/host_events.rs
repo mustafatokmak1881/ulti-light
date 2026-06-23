@@ -335,6 +335,11 @@ pub fn handle_host_event<W, F, Tx>(
         return;
     }
 
+    if raw == b'i' || raw == b'I' {
+        // Açık idle isteği: efekt yok; ana döngü ambient'e döner.
+        return;
+    }
+
     if let b'0'..=b'6' = raw {
         run_lcu_milestone(raw, led, delay, rx_drain, acc);
         return;
