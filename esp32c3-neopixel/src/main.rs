@@ -65,21 +65,30 @@ fn main() -> ! {
     idle.render(&mut led);
 
     loop {
-        idle.render(&mut led);
-
         let mut chunk = [0u8; 64];
         let n = rx.drain_rx_fifo(&mut chunk);
-        let mut line_ready = false;
+        let mut handled_line = false;
+
         for &byte in chunk.iter().take(n) {
             if byte == b'\r' {
                 continue;
             }
             if byte == b'\n' {
-                line_ready = line_len > 0;
-                if !line_ready {
-                    line_len = 0;
+                if line_len > 0 {
+                    let trimmed = trim_ascii_ws(&line[..line_len]);
+                    let mut rx_drain = |buf: &mut [u8]| rx.drain_rx_fifo(buf);
+                    dispatch_line(
+                        trimmed,
+                        &mut led,
+                        &delay,
+                        &mut rx_drain,
+                        &mut acc,
+                        &mut tx,
+                    );
+                    handled_line = true;
                 }
-                break;
+                line_len = 0;
+                continue;
             }
 
             if line_len < LINE_CAP {
@@ -90,21 +99,11 @@ fn main() -> ! {
             }
         }
 
-        if line_ready {
-            let trimmed = trim_ascii_ws(&line[..line_len]);
-            let mut rx_drain = |buf: &mut [u8]| rx.drain_rx_fifo(buf);
-            dispatch_line(
-                trimmed,
-                &mut led,
-                &delay,
-                &mut rx_drain,
-                &mut acc,
-                &mut tx,
-            );
-            line_len = 0;
+        if handled_line {
             continue;
         }
 
+        idle.render(&mut led);
         delay.delay_millis(IDLE_TICK_MS);
     }
 }

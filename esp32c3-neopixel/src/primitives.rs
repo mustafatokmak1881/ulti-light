@@ -65,7 +65,7 @@ where
     let total = on_ms as u32 + off_ms as u32;
     let short_nonpreempt = count == 1 && total > 0 && total <= 120;
     if short_nonpreempt {
-        // `clear_pending_build` kısa milestone’da tüm RX FIFO’sunu siliyordu (E sonrası bekleyen `R` vb.).
+        // `reset_line_buffer_only` yarım satırı sıfırlar; tam kuyruk korunur (E sonrası bekleyen `R` vb.).
         acc.reset_line_buffer_only();
     }
     for _ in 0..count {

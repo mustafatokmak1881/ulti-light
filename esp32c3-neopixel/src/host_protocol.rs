@@ -137,13 +137,6 @@ impl LineAccumulator {
         }
     }
 
-    /// Bekleyen tam satırlar + yarım satır tamponunu sıfırla.
-    pub fn clear_pending_build(&mut self) {
-        self.q_count = 0;
-        self.q_head = 0;
-        self.len = 0;
-    }
-
     /// Tamamlanmış kuyruk korunur; yalnızca yarım satır tamponunu sıfırla (yağmur başında).
     pub fn reset_line_buffer_only(&mut self) {
         self.len = 0;
