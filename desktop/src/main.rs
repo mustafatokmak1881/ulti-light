@@ -104,6 +104,9 @@ fn handle_game_event(serial: &AutoSerialPort, ability_led_hold: &Arc<Mutex<Optio
         }
         GameplayEvent::EnemyKill => {
             println!("[GAME] Düşman öldürüldü (kill)");
+            if let Ok(mut g) = ability_led_hold.lock() {
+                *g = None;
+            }
             let _ = take_led_generation_with_line(serial, "K");
         }
         GameplayEvent::RecallStarted => {

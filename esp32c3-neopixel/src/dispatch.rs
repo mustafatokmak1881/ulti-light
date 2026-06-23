@@ -30,6 +30,41 @@ where
     }
 }
 
+fn process_queued_host_lines<W, F, Tx>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    tx: &mut Tx,
+    max_lines: u8,
+) where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+    Tx: embedded_io::Write,
+{
+    let mut peel = [0u8; LINE_CAP];
+    let mut tmp = [0u8; LINE_CAP];
+    let mut guard = 0u8;
+    loop {
+        drain_serial_into_accumulator(rx_drain, acc);
+        let Some(n) = acc.pop_front_line(&mut tmp) else {
+            break;
+        };
+        guard = guard.saturating_add(1);
+        if guard > max_lines {
+            break;
+        }
+        if tmp[..n].eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
+            let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
+            let _ = embedded_io::Write::flush(tx);
+            continue;
+        }
+        peel_identical_consecutive_hosts(acc, &tmp[..n], &mut peel);
+        handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx);
+    }
+}
+
 /// FIFO’da biriken tam satırlar `LineAccumulator` kuyruğunda sırayla işlenir.
 pub fn dispatch_line<W, F, Tx>(
     trimmed: &[u8],
@@ -61,23 +96,6 @@ pub fn dispatch_line<W, F, Tx>(
         handle_host_event(trimmed, led, delay, rx_drain, acc, tx);
     }
 
-    let mut tmp = [0u8; LINE_CAP];
-    let mut guard = 0u8;
-    loop {
-        drain_serial_into_accumulator(rx_drain, acc);
-        let Some(n) = acc.pop_front_line(&mut tmp) else {
-            break;
-        };
-        guard = guard.saturating_add(1);
-        if guard > 32 {
-            break;
-        }
-        if tmp[..n].eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
-            let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
-            let _ = embedded_io::Write::flush(tx);
-            continue;
-        }
-        peel_identical_consecutive_hosts(acc, &tmp[..n], &mut peel);
-        handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx);
-    }
+    // Kill (`c`+`K`) ve diğer preempt satırları: mevcut efekt kesildikten hemen sonra kuyruğu boşalt.
+    process_queued_host_lines(led, delay, rx_drain, acc, tx, 64);
 }

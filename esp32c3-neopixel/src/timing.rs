@@ -13,7 +13,7 @@ where
 {
     let mut left = total_ms;
     while left > 0 {
-        let slice = left.min(10);
+        let slice = left.min(5);
         delay.delay_millis(slice);
         left -= slice;
         let mut ch = [0u8; 64];
@@ -36,22 +36,27 @@ pub fn blocking_ms(delay: &Delay, total_ms: u32) {
     }
 }
 
-/// Beklerken UART’ı kuyruğa boşalt — uzun yağmur sırasında donanım RX taşmasını ve satır kaybını önler (kesinti yok).
+/// Beklerken UART’ı kuyruğa boşalt — tam satır gelince `true` (kill / preempt kesintisi).
 pub fn blocking_ms_drain_rx<F>(
     delay: &Delay,
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
     total_ms: u32,
-) where
+) -> bool
+where
     F: FnMut(&mut [u8]) -> usize,
 {
     let mut left = total_ms;
     while left > 0 {
-        let slice = left.min(10);
+        let slice = left.min(5);
         delay.delay_millis(slice);
         left -= slice;
         let mut ch = [0u8; 64];
         let n = rx_drain(&mut ch);
         acc.push_bytes(&ch[..n]);
+        if acc.has_pending_line() {
+            return true;
+        }
     }
+    false
 }

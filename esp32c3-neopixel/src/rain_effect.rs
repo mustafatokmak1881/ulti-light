@@ -72,8 +72,9 @@ where
                 clear_leds(led);
                 return true;
             }
-        } else {
-            blocking_ms_drain_rx(delay, rx_drain, acc, tick_this);
+        } else if blocking_ms_drain_rx(delay, rx_drain, acc, tick_this) {
+            clear_leds(led);
+            return true;
         }
         spent += tick_this;
     }

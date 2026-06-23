@@ -372,7 +372,10 @@ pub fn run_yi_w_meditate<W, F>(
         write_frame(led, &frame, br);
 
         let chunk = TICK.min(total_ms - spent);
-        blocking_ms_drain_rx(delay, rx_drain, acc, chunk);
+        if blocking_ms_drain_rx(delay, rx_drain, acc, chunk) {
+            clear_leds(led);
+            return;
+        }
         spent += chunk;
     }
     clear_leds(led);

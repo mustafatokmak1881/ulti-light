@@ -153,6 +153,8 @@ fn port_score(port_name: &str, ty: &SerialPortType) -> u8 {
         _ if port_name.contains("usbmodem") => 30,
         #[cfg(target_os = "linux")]
         _ if port_name.starts_with("/dev/ttyACM") => 25,
+        #[cfg(target_os = "windows")]
+        _ if port_name.to_ascii_uppercase().starts_with("COM") => 15,
         _ => 0,
     }
 }
