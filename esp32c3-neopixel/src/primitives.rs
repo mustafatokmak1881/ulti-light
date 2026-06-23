@@ -337,7 +337,7 @@ where
     false
 }
 
-/// Master Yi **Meditate**. Kesinti kullanmaz — `interruptible_ms` sıradaki **`YW`** satırına ilk efekti bölerek “çift basış” hissini yaratıyordu.
+/// Master Yi **Meditate** — oyun içi yeşil iyileşme aurası: koyu orman → canlı jade, yumuşak nefes.
 pub fn run_yi_w_meditate<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -351,7 +351,8 @@ pub fn run_yi_w_meditate<W, F>(
 {
     acc.reset_line_buffer_only();
     let total_ms = total_ms.max(1);
-    let period = 760u32.max(2);
+    // Yavaş meditasyon nefesi (~1 sn tam döngü).
+    let period = 960u32.max(2);
     let half = period / 2;
     let mut spent: u32 = 0;
     const TICK: u32 = 44;
@@ -364,11 +365,18 @@ pub fn run_yi_w_meditate<W, F>(
             (((period - cycle_t) as u32 * 256 / half) as u16).min(256)
         };
         let p = phase_u16 as u32;
-        let r = (16u32 + p * 95 / 256).min(255) as u8;
-        let g = (48u32 + p * 130 / 256).min(255) as u8;
-        let b = (130u32 + p * 110 / 256).min(255) as u8;
-        let br = (88u32 + p * (255 - 88) / 256).min(255) as u8;
-        let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
+        let br = (78u32 + p * 132 / 256).min(210) as u8;
+
+        let mut frame = [RGB8::new(0, 0, 0); crate::constants::LED_COUNT];
+        for (i, px) in frame.iter_mut().enumerate() {
+            // Halkada hafif dalga — oyundaki yeşil enerji halkası hissi.
+            let wave = ((i as u32).wrapping_mul(28).wrapping_add(spent / 18)) % 256;
+            let blend = (p.saturating_add(wave) / 2).min(255);
+            let r = (6u32 + blend as u32 * 22 / 256).min(255) as u8;
+            let g = (32u32 + blend as u32 * 188 / 256).min(255) as u8;
+            let b = (10u32 + blend as u32 * 38 / 256).min(255) as u8;
+            *px = RGB8::new(r, g, b);
+        }
         write_frame(led, &frame, br);
 
         let chunk = TICK.min(total_ms - spent);
