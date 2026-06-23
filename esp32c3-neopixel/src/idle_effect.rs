@@ -1,7 +1,7 @@
-//! Bardak altı / gece ambient: çok düşük parlaklıkta yavaş gökyüzü geçişi.
+//! Bardak altı / gece ambient: düşük parlaklıkta yavaş gökyüzü geçişi.
 //!
-//! Gündüz neredeyse görünmez; karanlıkta hafif turkuaz–lacivert–mor,
-//! yumuşak kalp atışı nabzıyla nefes alır.
+//! Alacakaranlık turkuaz–lacivert–mor; bardak altından hafif ışık süzülsün diye
+//! ton aynı, parlaklık bir kademe yukarı.
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_idle_frame;
@@ -26,18 +26,18 @@ impl IdleAnimator {
         }
     }
 
-    /// 0..255 arası yavaş gökyüzü tonu (twilight paleti).
+    /// 0..255 arası yavaş gökyüzü tonu (twilight paleti — bir kademe daha açık).
     fn twilight_rgb(t: u8) -> RGB8 {
         let t = t as u16;
         let (r, g, b) = if t < 86 {
             let k = t;
-            (12 + k * 10 / 86, 22 + k * 45 / 86, 55 + k * 35 / 86)
+            (18 + k * 14 / 86, 32 + k * 52 / 86, 72 + k * 40 / 86)
         } else if t < 171 {
             let k = t - 86;
-            (22 + k * 20 / 85, 67 + k * 28 / 85, 90 + k * 18 / 85)
+            (32 + k * 26 / 85, 84 + k * 34 / 85, 108 + k * 22 / 85)
         } else {
             let k = t - 171;
-            (42 - k * 22 / 84, 95 - k * 45 / 84, 108 - k * 38 / 84)
+            (58 - k * 26 / 84, 118 - k * 48 / 84, 130 - k * 42 / 84)
         };
         RGB8::new(r as u8, g as u8, b as u8)
     }
