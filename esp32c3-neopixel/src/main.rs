@@ -8,6 +8,7 @@ mod effect_log;
 mod host_events;
 mod host_protocol;
 mod idle_effect;
+mod kill_effect;
 mod lcu_effect;
 mod led_io;
 mod primitives;

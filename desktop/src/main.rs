@@ -1,4 +1,4 @@
-//! LoL → konsol + ESP32-C3 NeoPixel: LCU olayları; maç içi (2999) **`Q`**… **`R`** veya (**Master Yi**) **`YQ`**… **`YR`**, **`A`, `B`, `D`**.
+//! LoL → konsol + ESP32-C3 NeoPixel: LCU; maç içi **`Q`**…**`R`**, **`K`** kill, **`A`**, **`B`**, **`D`**.
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
@@ -101,6 +101,10 @@ fn handle_game_event(serial: &AutoSerialPort, ability_led_hold: &Arc<Mutex<Optio
         }
         GameplayEvent::ChampionStrike => {
             println!("[GAME] Şampiyona isabet");
+        }
+        GameplayEvent::EnemyKill => {
+            println!("[GAME] Düşman öldürüldü (kill)");
+            let _ = take_led_generation_with_line(serial, "K");
         }
         GameplayEvent::RecallStarted => {
             println!("[GAME] Recall");

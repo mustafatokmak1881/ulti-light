@@ -8,6 +8,7 @@ use crate::constants::{
 use crate::death_effect::run_death_heartbeat;
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
+use crate::kill_effect::run_kill_spark;
 use crate::lcu_effect::run_lcu_milestone;
 use crate::led_io::clear_leds;
 use crate::primitives::{
@@ -403,6 +404,9 @@ pub fn handle_host_event<W, F, Tx>(
             let _ = run_blip(led, delay, rx_drain, acc, 80, 200, 255, 255, 12);
         }
         b'D' => run_death_heartbeat(led, delay, rx_drain, acc),
+        b'K' => {
+            let _ = run_kill_spark(led, delay, rx_drain, acc);
+        }
         _ => {}
     }
 }

@@ -12,6 +12,7 @@
 //! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
 //! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
 //!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
+//! - **Düşman kill:** `events.ChampionKill` — `KillerName` yerel oyuncuysa `K` (şampiyon kilit değil).
 //! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -73,6 +74,7 @@ const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Firmware YI_W_MEDITATE_MS (4000) + ufak pay.
 const YI_W_LED_DEBOUNCE: Duration = Duration::from_millis(4100);
 const RECALL_LED_DEBOUNCE: Duration = Duration::from_millis(2500);
+const KILL_LED_DEBOUNCE: Duration = Duration::from_millis(350);
 /// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
 const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
 /// Şampiyona hasar sayaç artışı (minion hariç); DoT gürültüsünü kesmek için alt sınır.
@@ -170,6 +172,8 @@ pub enum GameplayEvent {
     RecallStarted,
     /// Şampiyonlara verilen toplam hasar arttı (minyona değil).
     ChampionStrike,
+    /// Yerel oyuncu düşman şampiyon öldürdü (`ChampionKill`, `KillerName` = sen).
+    EnemyKill,
     Died,
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
@@ -224,6 +228,12 @@ fn game_diff_log_enabled() -> bool {
 
 fn uncertain_ability_log_enabled() -> bool {
     std::env::var("ULTI_LIGHT_UNCERTAIN_ABILITY_LOG")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+fn kill_debug_log_enabled() -> bool {
+    std::env::var("ULTI_LIGHT_KILL_LOG")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false)
 }
@@ -381,6 +391,7 @@ struct GameMachine {
     yi_mana_acc_since: Option<Instant>,
     recall_flag_prev: bool,
     last_recall_led: Option<Instant>,
+    last_kill_led: Option<Instant>,
     /// İlk başarılı `events.Events` görülünce max EventID yazılır — geçmiş olaylar recall olarak tekrar oynanmaz.
     events_bootstrapped: bool,
     /// Ardışık poll karşılaştırması (`ULTI_LIGHT_GAME_DIFF_LOG`).
@@ -410,6 +421,19 @@ impl GameMachine {
         }
         self.last_recall_led = Some(now);
         out.push(GameplayEvent::RecallStarted);
+    }
+
+    fn try_emit_kill(&mut self, out: &mut Vec<GameplayEvent>) {
+        let now = Instant::now();
+        let ok = match self.last_kill_led {
+            None => true,
+            Some(t) => now.duration_since(t) >= KILL_LED_DEBOUNCE,
+        };
+        if !ok {
+            return;
+        }
+        self.last_kill_led = Some(now);
+        out.push(GameplayEvent::EnemyKill);
     }
 
     fn update(&mut self, json: &Value, summoner_spell_doc: Option<&Value>) -> Vec<GameplayEvent> {
@@ -961,6 +985,9 @@ fn process_event_feed_for_r_and_recall(
         if id <= prev_cursor {
             continue;
         }
+        if champion_kill_event_is_local(ev, json) {
+            machine.try_emit_kill(out);
+        }
         if recall_game_event_maybe_local(ev, json) {
             machine.try_emit_recall(out);
         }
@@ -1119,6 +1146,88 @@ fn active_aliases_for_match(json: &Value) -> Vec<String> {
         }
     }
     seen
+}
+
+fn kill_name_matches_alias(killer: &str, alias: &str) -> bool {
+    let killer = killer.trim();
+    let alias = alias.trim();
+    if killer.is_empty() || alias.is_empty() {
+        return false;
+    }
+    if killer.eq_ignore_ascii_case(alias) {
+        return true;
+    }
+    let killer_base = killer
+        .split_once('#')
+        .map(|(a, _)| a.trim())
+        .unwrap_or(killer);
+    let alias_base = alias
+        .split_once('#')
+        .map(|(a, _)| a.trim())
+        .unwrap_or(alias);
+    killer_base.eq_ignore_ascii_case(alias_base)
+        || killer.eq_ignore_ascii_case(alias_base)
+        || killer_base.eq_ignore_ascii_case(alias)
+}
+
+fn kill_aliases_for_local_player(json: &Value) -> Vec<String> {
+    let mut seen = active_aliases_for_match(json);
+    if let (Some(ap), Some(rows)) = (
+        json.get("activePlayer"),
+        json.get("allPlayers").and_then(|v| v.as_array()),
+    ) {
+        for row in rows {
+            if !live_player_row_matches_active(row, ap) {
+                continue;
+            }
+            for k in ["summonerName", "riotId", "riotIdGameName"] {
+                if let Some(s) = row.get(k).and_then(|v| v.as_str()) {
+                    let t = s.trim();
+                    if !t.is_empty() && seen.iter().all(|e| e != t) {
+                        seen.push(t.to_string());
+                    }
+                }
+            }
+        }
+    }
+    seen
+}
+
+fn event_name_hints_champion_kill(ev: &Value) -> bool {
+    ev.get("EventName")
+        .and_then(|v| v.as_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("ChampionKill"))
+}
+
+fn event_killer_name(ev: &Value) -> Option<&str> {
+    for k in ["KillerName", "killerName"] {
+        if let Some(s) = ev.get(k).and_then(|v| v.as_str()) {
+            let t = s.trim();
+            if !t.is_empty() && t.ne("-") {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+fn champion_kill_event_is_local(ev: &Value, json: &Value) -> bool {
+    if !event_name_hints_champion_kill(ev) {
+        return false;
+    }
+    let Some(killer) = event_killer_name(ev) else {
+        return false;
+    };
+    let aliases = kill_aliases_for_local_player(json);
+    let matched = aliases
+        .iter()
+        .any(|a| kill_name_matches_alias(killer, a));
+    if !matched && kill_debug_log_enabled() {
+        println!(
+            "[KILL-DEBUG] ChampionKill ama KillerName eşleşmedi: killer={killer:?} aliases={aliases:?}"
+        );
+    }
+    matched
 }
 
 fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
