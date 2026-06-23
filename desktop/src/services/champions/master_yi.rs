@@ -87,20 +87,41 @@ pub fn yi_q_mana_cost(level: u64) -> Option<f64> {
     Some([50_f64, 55., 60., 65., 70.][idx])
 }
 
+/// Meditate (W) ve Wuju (E) aynı ~50 mana — API tek başına ayırt edemez.
+#[inline]
+pub fn yi_near_meditate_or_wuju_cost(mana: f64) -> bool {
+    (mana - 50.0).abs() <= 16.0
+}
+
+/// W kullanımı: hazır→CD veya Q/W/E tipik sıçrama.
+#[must_use]
+pub fn yi_w_cd_spiked(prev_w: f64, now_w: f64) -> bool {
+    const EPS: f64 = 0.08;
+    if prev_w <= EPS && now_w > EPS {
+        return true;
+    }
+    prev_w <= 1.6 && (now_w - prev_w) >= 0.18 && now_w >= 0.28
+}
+
+#[inline]
+pub fn yi_w_on_cooldown(cd_w: f64) -> bool {
+    cd_w > 0.12
+}
+
 fn yi_slot_tie_priority(slot: usize, levels: &[u64; 4], mana_lost: f64) -> i32 {
-    let near50 = (mana_lost - 50.0).abs() <= 14.0;
+    let near50 = yi_near_meditate_or_wuju_cost(mana_lost);
     if levels[0] == 1 && near50 {
         return match slot {
             0 => 0,
-            2 => 1,
-            1 => 2,
+            1 => 1,
+            2 => 2,
             _ => 9,
         };
     }
     if near50 {
         return match slot {
-            2 => 0,
-            1 => 1,
+            1 => 0,
+            2 => 1,
             0 => 2,
             3 => 3,
             _ => 9,
@@ -160,6 +181,24 @@ pub fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usi
     Some(hits[0].slot)
 }
 
+/// ~50 mana: W CD sıçraması veya meditate sırasında can artışı → Meditate (W), Wuju (E) değil.
+#[must_use]
+pub fn yi_infer_mana_spell_slot_ex(
+    mana_lost: f64,
+    levels: &[u64; 4],
+    w_cd_spiked: bool,
+    hp_healing: bool,
+    w_on_cd: bool,
+) -> Option<usize> {
+    if levels[1] > 0 && yi_near_meditate_or_wuju_cost(mana_lost) && (w_cd_spiked || hp_healing) {
+        return Some(1);
+    }
+    if w_on_cd && mana_lost < 80.0 {
+        return None;
+    }
+    yi_infer_mana_spell_slot(mana_lost, levels)
+}
+
 pub fn yi_wuju_e_mana_fallback(mana: f64, levels: &[u64; 4]) -> Option<usize> {
     if levels[2] == 0 {
         return None;
@@ -176,4 +215,18 @@ pub fn yi_wuju_e_mana_fallback(mana: f64, levels: &[u64; 4]) -> Option<usize> {
         }
     }
     Some(2)
+}
+
+/// Wuju yedeği: meditate kanalı / ~50 mana kümesinde E sanma.
+#[must_use]
+pub fn yi_wuju_e_mana_fallback_ex(
+    mana: f64,
+    levels: &[u64; 4],
+    w_on_cd: bool,
+    hp_healing: bool,
+) -> Option<usize> {
+    if w_on_cd || hp_healing || yi_near_meditate_or_wuju_cost(mana) {
+        return None;
+    }
+    yi_wuju_e_mana_fallback(mana, levels)
 }

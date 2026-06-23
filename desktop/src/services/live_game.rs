@@ -24,7 +24,8 @@ use crate::services::champions::{
     cooldown::{abilities_cds_unreliable, other_slots_stable_for_qwe},
     master_yi::{
         has_alpha_strike_q, has_wuju_style_e, is_master_yi_for_mana_infer,
-        yi_infer_mana_spell_slot, yi_wuju_e_mana_fallback,
+        yi_infer_mana_spell_slot_ex, yi_w_cd_spiked, yi_w_on_cooldown,
+        yi_wuju_e_mana_fallback_ex,
     },
     miss_fortune::{
         active_player_is_miss_fortune, mf_pick_best_qwe_candidate, other_slots_stable_for_mf_qwe,
@@ -362,6 +363,7 @@ struct GameMachine {
     last_cd: [f64; 4],
     cd_warmed_up: bool,
     last_mp: f64,
+    last_hp: f64,
     /// İşlenmiş en yüksek `events.Events[].EventID` (R ipucu + recall taraması).
     last_event_id: i64,
     first_sample: bool,
@@ -428,7 +430,13 @@ impl GameMachine {
         }
 
         let (hp_pct, mp_pct, current_mp) = read_hp_mp_pct(json);
+        let current_hp = json["activePlayer"]["championStats"]["currentHealth"]
+            .as_f64()
+            .unwrap_or(0.0);
         let (levels, cds) = read_ability_levels_cds(json);
+        let yi_hp_healing =
+            self.first_sample && self.last_hp > 1.0 && current_hp > self.last_hp + 0.5;
+        let yi_w_channel = yi_w_on_cooldown(cds[1]) || yi_w_cd_spiked(self.last_cd[1], cds[1]);
 
         if !self.cd_warmed_up {
             self.last_cd = cds;
@@ -438,7 +446,7 @@ impl GameMachine {
             let r_from_events =
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
-            self.detect_ability_casts(json, levels, cds, current_mp, r_from_events, &mut out);
+            self.detect_ability_casts(json, levels, cds, current_mp, current_hp, r_from_events, &mut out);
             let e_led_this_tick = out.iter().any(|e| {
                 matches!(
                     e,
@@ -448,7 +456,9 @@ impl GameMachine {
                     }
                 )
             });
-            if !e_led_this_tick {
+            if !e_led_this_tick
+                && !(is_master_yi_for_mana_infer(json) && (yi_hp_healing || yi_w_channel))
+            {
                 self.detect_yi_wuju_e_fingerprint(json, levels, &mut out);
             }
             let ability_fired = out
@@ -465,6 +475,7 @@ impl GameMachine {
         }
 
         self.last_mp = current_mp;
+        self.last_hp = current_hp;
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
         // Aynı örneklemde hem themali yetenek hem kılıç aynı tick’te — LED çift tepki / MF+Yi bastırması.
@@ -500,6 +511,7 @@ impl GameMachine {
         levels: [u64; 4],
         cds: [f64; 4],
         current_mp: f64,
+        current_hp: f64,
         r_from_events: bool,
         out: &mut Vec<GameplayEvent>,
     ) {
@@ -509,6 +521,10 @@ impl GameMachine {
         let use_mana_drop_hints = resource_type.eq_ignore_ascii_case("mana");
 
         let mana_lost = (self.last_mp - current_mp).max(0.0);
+        let hp_healing =
+            self.first_sample && self.last_hp > 1.0 && current_hp > self.last_hp + 0.5;
+        let w_cd_spiked = yi_w_cd_spiked(self.last_cd[1], cds[1]);
+        let w_on_cd = yi_w_on_cooldown(cds[1]);
         let cds_flaky = abilities_cds_unreliable(&levels, &cds);
         // Bazı istemcilerde CD alanı yok sayılırken `ability_cooldown` yine de küçük çöp >0 okuyabiliyor →
         // WujuStyle varken mana yolunu her zaman kullan (Swiftplay / Yi E).
@@ -534,8 +550,14 @@ impl GameMachine {
             mana_lost
         };
         let yi_mana_pick = if yi_mana_path {
-            yi_infer_mana_spell_slot(yi_mana_for_infer, &levels)
-                .or_else(|| yi_wuju_e_mana_fallback(yi_mana_for_infer, &levels))
+            yi_infer_mana_spell_slot_ex(
+                yi_mana_for_infer,
+                &levels,
+                w_cd_spiked,
+                hp_healing,
+                w_on_cd,
+            )
+            .or_else(|| yi_wuju_e_mana_fallback_ex(yi_mana_for_infer, &levels, w_on_cd, hp_healing))
         } else {
             None
         };
@@ -607,7 +629,10 @@ impl GameMachine {
                     fire = true;
                 }
                 // MF: yeni Events her tick’te; R sıfırdayken küçük gürültü `nr> eps` ulti sanıyor → QWE adayları silinirdi.
+                // Yi: Meditate (W) aynı örneklemde Events güncellenir; MF’deki gibi anlamlı ΔR CD olmadan R ipucu kullanma.
                 let r_ev_hint = if active_player_is_miss_fortune(json) {
+                    r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
+                } else if yi_mana_path {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
                 } else {
                     r_from_events
@@ -618,7 +643,6 @@ impl GameMachine {
 
             if let Some(only) = yi_mana_pick {
                 let mana_fire = only == i && yi_mana_for_infer >= 4.0;
-                // WujuStyle (E) toggle çoğu tick’te mana kümesi oluşturmaz; CD sıçraması sıfırlanmasın.
                 fire = mana_fire || fire;
             }
 
@@ -631,6 +655,30 @@ impl GameMachine {
                 && !edge_ready_to_cd
             {
                 fire = false;
+            }
+
+            if yi_mana_path && i == 2 {
+                if w_on_cd || hp_healing || w_cd_spiked || yi_mana_pick == Some(1) {
+                    if yi_mana_pick != Some(2) {
+                        fire = false;
+                    }
+                }
+            }
+
+            if yi_mana_path && i == 3 {
+                let r_mana_ok =
+                    yi_mana_pick == Some(3) && yi_mana_for_infer >= (100.0 - 14.0);
+                if !r_mana_ok {
+                    fire = false;
+                }
+                if let Some(w_at) = self.last_ability_led[1] {
+                    if Instant::now().duration_since(w_at) < YI_W_LED_DEBOUNCE {
+                        fire = false;
+                    }
+                }
+                if w_on_cd {
+                    fire = false;
+                }
             }
 
             if fire {
