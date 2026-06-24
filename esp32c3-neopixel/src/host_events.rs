@@ -91,7 +91,7 @@ pub fn handle_host_event<W, F, Tx>(
         if prefix == b'I' && raw.is_ascii_digit() {
             let digit = raw - b'0';
             if digit < IDLE_THEME_COUNT {
-                idle.set_theme(digit);
+                idle.apply_theme_now(digit, led);
             }
             return;
         }

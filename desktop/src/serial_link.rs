@@ -21,32 +21,35 @@ const SERIAL_TX_QUEUE_CAP: usize = 512;
 #[derive(Clone)]
 pub struct AutoSerialPort {
     tx: SyncSender<Vec<u8>>,
+    /// Idle theme (`i0`…`i9`) — jumps ahead of game/LCU traffic.
+    prio_tx: SyncSender<Vec<u8>>,
 }
 
 impl AutoSerialPort {
     pub fn start() -> Self {
         let inner = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
+        let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
             let inner = inner.clone();
-            let tx = tx.clone();
+            let tx = prio_tx.clone();
             move || reconnect_loop(inner, tx)
         });
         spawn_drain_rx(inner.clone());
-        spawn_serial_writer(inner, rx);
-        Self { tx }
+        spawn_serial_writer(inner, rx, prio_rx);
+        Self { tx, prio_tx }
     }
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {
         self.tx.try_send(payload).is_ok()
     }
 
-    /// Low-volume lines that must not be dropped (e.g. theme); blocks until enqueued.
+    /// Low-volume lines that must not be dropped; uses the priority queue (idle themes).
     pub fn send_line_reliable(&self, line: &str) -> bool {
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
         v.extend_from_slice(b"\r\n");
-        self.tx.send(v).is_ok()
+        self.prio_tx.send(v).is_ok()
     }
 
     /// Returns `false` when the queue is full (high burst; tune `ULTI_LIGHT_GAME_POLL_MS`).
@@ -72,36 +75,56 @@ impl AutoSerialPort {
     }
 }
 
+fn write_payload(
+    inner: &Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    payload: Vec<u8>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if Instant::now() >= deadline {
+            eprintln!("[serial] dropped TX (port not ready within 30s)");
+            break;
+        }
+        let mut guard = match inner.lock() {
+            Ok(g) => g,
+            Err(_) => break,
+        };
+        let Some(port) = guard.as_mut() else {
+            drop(guard);
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        match port.write_all(&payload) {
+            Ok(()) => {
+                if port.flush().is_ok() {
+                    break;
+                }
+            }
+            Err(_) => {}
+        }
+        *guard = None;
+    }
+}
+
 fn spawn_serial_writer(
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
     rx: mpsc::Receiver<Vec<u8>>,
+    prio_rx: mpsc::Receiver<Vec<u8>>,
 ) {
     thread::spawn(move || {
-        while let Ok(payload) = rx.recv() {
-            let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                if Instant::now() >= deadline {
-                    eprintln!("[serial] dropped TX (port not ready within 30s)");
+        loop {
+            while let Ok(payload) = prio_rx.try_recv() {
+                write_payload(&inner, payload);
+            }
+            match rx.recv_timeout(Duration::from_millis(2)) {
+                Ok(payload) => write_payload(&inner, payload),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    while let Ok(payload) = prio_rx.try_recv() {
+                        write_payload(&inner, payload);
+                    }
                     break;
                 }
-                let mut guard = match inner.lock() {
-                    Ok(g) => g,
-                    Err(_) => break,
-                };
-                let Some(port) = guard.as_mut() else {
-                    drop(guard);
-                    thread::sleep(Duration::from_millis(50));
-                    continue;
-                };
-                match port.write_all(&payload) {
-                    Ok(()) => {
-                        if port.flush().is_ok() {
-                            break;
-                        }
-                    }
-                    Err(_) => {}
-                }
-                *guard = None;
             }
         }
     });

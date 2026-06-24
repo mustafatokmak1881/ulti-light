@@ -31,6 +31,19 @@ impl IdleAnimator {
 
     pub fn set_theme(&mut self, id: u8) {
         self.theme = id.min(IDLE_THEME_COUNT - 1);
+        // Snap animation so a theme change is visible immediately, not mid-cycle.
+        self.color_phase = 0;
+        self.pulse_tick = 0;
+    }
+
+    /// Apply theme and push one idle frame to the LEDs (serial `iN` handler).
+    pub fn apply_theme_now<W>(&mut self, id: u8, led: &mut W)
+    where
+        W: SmartLedsWrite,
+        W::Color: From<RGB8>,
+    {
+        self.set_theme(id);
+        self.render(led);
     }
 
     fn lerp(a: u8, b: u8, t: u16, span: u16) -> u8 {
