@@ -1,5 +1,6 @@
 use crate::host_events::handle_host_event;
 use crate::host_protocol::{LineAccumulator, LINE_CAP};
+use crate::idle_effect::IdleAnimator;
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
@@ -38,6 +39,7 @@ pub fn dispatch_line<W, F, Tx>(
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
     tx: &mut Tx,
+    idle: &mut IdleAnimator,
 ) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
@@ -58,7 +60,7 @@ pub fn dispatch_line<W, F, Tx>(
     // atlanıp yağmur hiç / anında kesilmiş gibi görünürdü.
     if !trimmed.is_empty() {
         peel_identical_consecutive_hosts(acc, trimmed, &mut peel);
-        handle_host_event(trimmed, led, delay, rx_drain, acc, tx);
+        handle_host_event(trimmed, led, delay, rx_drain, acc, tx, idle);
     }
 
     let mut tmp = [0u8; LINE_CAP];
@@ -78,6 +80,6 @@ pub fn dispatch_line<W, F, Tx>(
             continue;
         }
         peel_identical_consecutive_hosts(acc, &tmp[..n], &mut peel);
-        handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx);
+        handle_host_event(&tmp[..n], led, delay, rx_drain, acc, tx, idle);
     }
 }

@@ -26,6 +26,8 @@ body {
 .card {
   position: relative;
   width: min(400px, 92vw);
+  max-height: 96vh;
+  overflow-y: auto;
   padding: 2rem 1.75rem 1.75rem;
   border-radius: 20px;
   background: linear-gradient(160deg, #18243d 0%, var(--card) 60%);
@@ -143,4 +145,68 @@ h1 {
   color: #ff8f8f;
   font-size: 0.85rem;
   text-align: center;
+}
+
+.section-label {
+  margin: 0 0 0.65rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.theme-block {
+  margin-bottom: 1.1rem;
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.55rem;
+  border-radius: 10px;
+  border: 1px solid #2a3d5c;
+  background: rgba(10, 18, 32, 0.45);
+  cursor: pointer;
+  font-size: 0.82rem;
+  color: #c5d4ec;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.theme-option:hover {
+  border-color: #3d5f8f;
+  background: rgba(20, 32, 52, 0.65);
+}
+
+.theme-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.theme-option.selected {
+  border-color: var(--accent);
+  background: rgba(30, 58, 102, 0.55);
+  box-shadow: 0 0 0 1px rgba(61, 139, 255, 0.25);
+}
+
+.swatch {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.running-copy {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  color: #b8c8e4;
+  line-height: 1.45;
 }

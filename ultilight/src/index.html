@@ -23,6 +23,11 @@
           <li>Uygulama arka planda LED köprüsünü çalıştırır</li>
         </ul>
 
+        <div class="theme-block">
+          <p class="section-label">Idle ışık teması</p>
+          <div id="theme-grid-setup" class="theme-grid" role="radiogroup" aria-label="Idle teması"></div>
+        </div>
+
         <label class="check">
           <input type="checkbox" id="autostart" checked />
           <span>Windows açılışında otomatik başlat</span>
@@ -34,7 +39,13 @@
 
       <section id="running-panel" class="hidden">
         <p class="status-dot">● Çalışıyor</p>
-        <p>LED köprüsü arka planda aktif. Ayarları değiştirmek için pencereyi açık tutabilirsin.</p>
+        <p class="running-copy">LED köprüsü arka planda aktif. Bardak altı idle rengini buradan seç.</p>
+
+        <div class="theme-block">
+          <p class="section-label">Idle ışık teması</p>
+          <div id="theme-grid-running" class="theme-grid" role="radiogroup" aria-label="Idle teması"></div>
+        </div>
+
         <label class="check">
           <input type="checkbox" id="autostart-running" />
           <span>Otomatik başlat</span>

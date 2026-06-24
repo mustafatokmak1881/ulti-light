@@ -233,7 +233,9 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 if g.is_none() {
                     *g = Some(p);
                     if let Some(port) = g.as_mut() {
-                        let _ = port.write_all(b"i\r\n");
+                        let line = crate::idle_theme::wire_line();
+                        let payload = format!("{line}\r\n");
+                        let _ = port.write_all(payload.as_bytes());
                         let _ = port.flush();
                     }
                 }

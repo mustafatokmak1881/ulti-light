@@ -2,8 +2,9 @@
 mod lcu_led_effects;
 mod led;
 mod led_preempt;
+pub mod idle_theme;
 pub mod launch_at_login;
-mod serial_link;
+pub mod serial_link;
 pub mod services;
 
 use std::sync::{Arc, Mutex};
@@ -20,8 +21,7 @@ use services::live_game::{
 };
 
 /// Ana köprü döngüsü — CLI veya Tauri arka planından çağrılır.
-pub async fn run_bridge() {
-    let serial = AutoSerialPort::start();
+pub async fn run_bridge(serial: AutoSerialPort) {
     let mut tracker = LedTracker::new();
     let mut lcu_rx = services::lcu::spawn_lcu_event_feed();
     let game_ability_led_hold = Arc::new(Mutex::new(None::<Instant>));

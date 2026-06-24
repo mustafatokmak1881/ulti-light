@@ -6,6 +6,7 @@ use crate::constants::{
     YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
 };
 use crate::death_effect::run_death_heartbeat;
+use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use crate::lcu_effect::run_lcu_milestone;
@@ -74,6 +75,7 @@ pub fn handle_host_event<W, F, Tx>(
     rx_drain: &mut F,
     acc: &mut LineAccumulator,
     _tx: &mut Tx,
+    idle: &mut IdleAnimator,
 ) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
@@ -86,6 +88,13 @@ pub fn handle_host_event<W, F, Tx>(
     if trimmed.len() == 2 {
         let prefix = ascii_upper_byte(trimmed[0]);
         let raw = ascii_upper_byte(trimmed[1]);
+        if prefix == b'I' && raw.is_ascii_digit() {
+            let digit = raw - b'0';
+            if digit < IDLE_THEME_COUNT {
+                idle.set_theme(digit);
+            }
+            return;
+        }
         match prefix {
             b'Y' => {
                 let _trace = EffectTrace::start("yi");

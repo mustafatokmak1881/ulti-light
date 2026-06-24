@@ -1,11 +1,12 @@
-//! Bardak altı / gece ambient: düşük parlaklıkta yavaş gökyüzü geçişi.
+//! Bardak altı ambient: düşük parlaklıkta yavaş renk geçişi + yumuşak nabız.
 //!
-//! Alacakaranlık turkuaz–lacivert–mor; bardak altından hafif ışık süzülsün diye
-//! ton aynı, parlaklık bir kademe yukarı.
+//! Temalar `i0`…`i9` seri satırı ile seçilir (varsayılan 0 = alacakaranlık).
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_idle_frame;
 use smart_leds::{RGB8, SmartLedsWrite};
+
+pub const IDLE_THEME_COUNT: u8 = 10;
 
 /// Tek idle karesi arası (seri okuma + animasyon).
 pub const IDLE_TICK_MS: u32 = 70;
@@ -16,6 +17,7 @@ const PULSE_PERIOD: u32 = 50;
 pub struct IdleAnimator {
     color_phase: u32,
     pulse_tick: u32,
+    theme: u8,
 }
 
 impl IdleAnimator {
@@ -23,33 +25,58 @@ impl IdleAnimator {
         Self {
             color_phase: 0,
             pulse_tick: 0,
+            theme: 0,
         }
     }
 
-    /// 0..255 arası yavaş gökyüzü tonu (twilight paleti — bir kademe daha açık).
-    fn twilight_rgb(t: u8) -> RGB8 {
-        let t = t as u16;
-        let (r, g, b) = if t < 86 {
-            let k = t;
-            (18 + k * 14 / 86, 32 + k * 52 / 86, 72 + k * 40 / 86)
-        } else if t < 171 {
-            let k = t - 86;
-            (32 + k * 26 / 85, 84 + k * 34 / 85, 108 + k * 22 / 85)
-        } else {
-            let k = t - 171;
-            (58 - k * 26 / 84, 118 - k * 48 / 84, 130 - k * 42 / 84)
-        };
-        RGB8::new(r as u8, g as u8, b as u8)
+    pub fn set_theme(&mut self, id: u8) {
+        self.theme = id.min(IDLE_THEME_COUNT - 1);
     }
 
-    /// S-eğrisi: ani sıçrama yok, yumuşak yükseliş / iniş.
+    fn lerp(a: u8, b: u8, t: u16, span: u16) -> u8 {
+        let t = t.min(span);
+        (a as u16 + (b as u16 - a as u16) * t / span.max(1)) as u8
+    }
+
+    /// Üç duraklı yavaş gradient (koyu → orta → açık).
+    fn palette_rgb(theme: u8, t: u8) -> RGB8 {
+        let (d, m, h) = match theme {
+            0 => ((18u8, 32, 72), (58, 118, 130), (40, 95, 115)), // alacakaranlık
+            1 => ((42, 20, 4), (130, 62, 14), (105, 50, 12)),     // kehribar
+            2 => ((52, 12, 8), (145, 48, 20), (115, 35, 14)),    // gün batımı
+            3 => ((48, 36, 8), (155, 120, 28), (120, 92, 20)),   // bal
+            4 => ((14, 32, 12), (48, 105, 40), (36, 82, 30)),    // yosun
+            5 => ((38, 14, 48), (100, 48, 120), (78, 38, 95)),   // orkide
+            6 => ((48, 14, 24), (125, 48, 70), (98, 38, 55)),    // gül
+            7 => ((20, 38, 52), (78, 118, 138), (62, 98, 118)),  // buz
+            8 => ((30, 24, 58), (92, 75, 130), (72, 58, 102)),   // lavanta
+            9 => ((52, 20, 16), (140, 72, 52), (110, 55, 40)),   // mercan
+            _ => ((18, 32, 72), (58, 118, 130), (40, 95, 115)),
+        };
+        let t = t as u16;
+        let (r, g, b) = if t < 128 {
+            (
+                Self::lerp(d.0, m.0, t, 127),
+                Self::lerp(d.1, m.1, t, 127),
+                Self::lerp(d.2, m.2, t, 127),
+            )
+        } else {
+            let k = t - 128;
+            (
+                Self::lerp(m.0, h.0, k, 127),
+                Self::lerp(m.1, h.1, k, 127),
+                Self::lerp(m.2, h.2, k, 127),
+            )
+        };
+        RGB8::new(r, g, b)
+    }
+
     fn smoothstep(t: u16) -> u8 {
         let t = t.min(255) as u32;
         let v = t * t * (768 - 2 * t) / 255 / 255;
         v.min(255) as u8
     }
 
-    /// Hafif kalp atışı: yavaş parlaklaş → yavaş sönüm (0..255).
     fn heartbeat_pulse(tick: u32) -> u8 {
         let p = tick % PULSE_PERIOD;
         let mid = PULSE_PERIOD / 2;
@@ -69,11 +96,12 @@ impl IdleAnimator {
         W::Color: From<RGB8>,
     {
         let breath = Self::heartbeat_pulse(self.pulse_tick);
+        let theme = self.theme;
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         for (i, px) in frame.iter_mut().enumerate() {
             let offset = (i as u32).wrapping_mul(19);
             let color_t = ((self.color_phase.wrapping_add(offset)) >> 8) as u8;
-            *px = Self::twilight_rgb(color_t);
+            *px = Self::palette_rgb(theme, color_t);
         }
         write_idle_frame(led, &frame, breath);
         self.color_phase = self.color_phase.wrapping_add(1);

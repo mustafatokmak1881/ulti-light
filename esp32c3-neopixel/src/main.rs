@@ -39,7 +39,7 @@ fn main() -> ! {
     let peripherals = esp_hal::init(config);
     let delay = Delay::new();
 
-    println!("[neopixel] ULTI-LIGHT | idle ambient + host: c, i, 0–6, QWER, YQ–YR, A, B, D + PROBE");
+    println!("[neopixel] ULTI-LIGHT | idle i0–i9 + host: c, 0–6, QWER, YQ–YR, A, B, D + PROBE");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
     let mut rmt_buffer = smart_led_buffer!(12); // constants::LED_COUNT ile eşleşmeli
@@ -84,6 +84,7 @@ fn main() -> ! {
                         &mut rx_drain,
                         &mut acc,
                         &mut tx,
+                        &mut idle,
                     );
                     handled_line = true;
                 }
