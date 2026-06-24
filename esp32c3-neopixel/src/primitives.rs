@@ -472,13 +472,13 @@ where
 {
     acc.reset_line_buffer_only();
 
-    // 1) Wind-up: 5 palyaço rengi hızlı seri (~500 ms).
+    // 1) Wind-up: 5 clown colors in a fast sequence (~500 ms).
     const WIND_UP: [(u8, u8, u8); 5] = [
-        (255, 220, 50),  // sarı
-        (240, 50, 60),   // kırmızı
-        (50, 230, 100),  // yeşil
-        (200, 100, 240), // mor
-        (255, 150, 40),  // turuncu
+        (255, 220, 50),  // yellow
+        (240, 50, 60),   // red
+        (50, 230, 100),  // green
+        (200, 100, 240), // purple
+        (255, 150, 40),  // orange
     ];
     for &(r, g, b) in WIND_UP.iter() {
         if run_flash(led, delay, rx_drain, acc, r, g, b, 245, 65, 35, 1) {
@@ -487,13 +487,13 @@ where
         }
     }
 
-    // 2) POP! Büyük beyaz patlama (~210 ms).
+    // 2) POP! Big white burst (~210 ms).
     if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 130, 80, 1) {
         clear_leds(led);
         return true;
     }
 
-    // 3) Sahte palyaço gülüşü: kırmızı ↔ yeşil hızlı dönüşüm (~250 ms).
+    // 3) Fake clown laugh: red ↔ green fast alternation (~250 ms).
     if run_flash(led, delay, rx_drain, acc, 250, 40, 50, 245, 70, 50, 1) {
         clear_leds(led);
         return true;
@@ -507,8 +507,8 @@ where
     false
 }
 
-/// Shaco **Two-Shiv Poison (E)** — hızlı yeşil hançer flaşı + sürdürülen zehir nabzı.
-/// Süre = zehir slow süresi (~2.5 sn).
+/// Shaco **Two-Shiv Poison (E)** — fast green dagger flash + sustained poison pulse.
+/// Duration = poison slow duration (~2.5 s).
 pub fn run_shaco_two_shiv<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -524,7 +524,7 @@ where
     acc.reset_line_buffer_only();
     let total_ms = total_ms.max(500);
 
-    // 1) Hançer fırlatma: hızlı parlak yeşil-sarı flaş (~220 ms).
+    // 1) Dagger throw: fast bright green-yellow flash (~220 ms).
     if run_flash(led, delay, rx_drain, acc, 140, 255, 60, 250, 70, 45, 1) {
         clear_leds(led);
         return true;
@@ -537,7 +537,7 @@ where
     let dagger_ms: u32 = 220;
     let poison_ms = total_ms.saturating_sub(dagger_ms);
 
-    // 2) Toxic glow: zehir nabzı (parlak ↔ koyu yeşil arası dalgalanma).
+    // 2) Toxic glow: poison pulse (oscillation between bright ↔ dark green).
     const HALF_PERIOD: u32 = 220;
     let mut spent: u32 = 0;
     let mut toggle = false;
@@ -562,8 +562,8 @@ where
     false
 }
 
-/// Shaco **Hallucinate (R)** — büyük split flaş → Shaco ↔ klon alternasyonu → sönüm.
-/// Süre = klon ömrü (~18 sn). Gerçek Shaco (kırmızı-mor) ile sahte klon (gri-mavi) sırayla yanar.
+/// Shaco **Hallucinate (R)** — big split flash → Shaco ↔ clone alternation → fade.
+/// Duration = clone lifetime (~18 s). Real Shaco (red-purple) and fake clone (gray-blue) alternate.
 pub fn run_shaco_hallucinate<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -579,7 +579,7 @@ where
     acc.reset_line_buffer_only();
     let total_ms = total_ms.max(1000);
 
-    // 1) Cast: parlak split mor (klon doğuyor, ~220 ms).
+    // 1) Cast: bright split purple (clone spawning, ~220 ms).
     let cast_frame = [RGB8::new(180, 60, 220); crate::constants::LED_COUNT];
     write_frame(led, &cast_frame, 250);
     if interruptible_ms(delay, rx_drain, acc, 220) {
@@ -591,7 +591,7 @@ where
     let end_fade_ms: u32 = 250;
     let sustain_ms = total_ms.saturating_sub(cast_ms + end_fade_ms);
 
-    // 2) Sustain: Shaco ↔ klon alternasyonu (gerçek vs hayalet, ~700 ms periyot).
+    // 2) Sustain: Shaco ↔ clone alternation (real vs phantom, ~700 ms period).
     let shaco_frame = [RGB8::new(160, 35, 110); crate::constants::LED_COUNT];
     let clone_frame = [RGB8::new(55, 80, 150); crate::constants::LED_COUNT];
     const HALF_PERIOD: u32 = 340;
@@ -613,7 +613,7 @@ where
         toggle = !toggle;
     }
 
-    // 3) End fade: soluk mor sönüm.
+    // 3) End fade: pale purple fade-out.
     let fade_frame = [RGB8::new(30, 10, 40); crate::constants::LED_COUNT];
     write_frame(led, &fade_frame, 50);
     if interruptible_ms(delay, rx_drain, acc, end_fade_ms) {
@@ -626,7 +626,7 @@ where
 }
 
 // ============================================================================
-// Ortak yardımcı: nefes alan / pulslayan renk efekti
+// Shared helper: breathing / pulsing color effect
 // ============================================================================
 
 #[inline]
@@ -637,8 +637,8 @@ fn lerp_u8(a: u8, b: u8, t: u32) -> u8 {
     ((a * (255 - t) + b * t) / 255).min(255) as u8
 }
 
-/// Düşük↔yüksek renk+parlaklık arasında salınan halka — birçok şampiyonun sürdürülen efekti
-/// (Lux W shield, Lux E singularity, Ahri W foxfire, Jinx E chompers, Thresh W lantern, vb.) için.
+/// Ring oscillating between low↔high color+brightness — for many champions' sustained effects
+/// (Lux W shield, Lux E singularity, Ahri W foxfire, Jinx E chompers, Thresh W lantern, etc.).
 fn run_breathing<W, F>(
     led: &mut W,
     delay: &Delay,
