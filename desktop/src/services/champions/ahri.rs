@@ -1,4 +1,4 @@
-//! Ahri algılama — championName veya yetenek `id`'lerinde "ahri" içermesiyle.
+//! Ahri detection — when `championName` or ability `id` fields contain "ahri".
 
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ fn abilities_suggest(json: &Value) -> bool {
     false
 }
 
-/// Aktif oyuncu Ahri mi? (NeoPixel teması **`H*` satırları** — A single-char ile çakışmasın).
+/// Is the active player Ahri? (NeoPixel theme **`H*` lines** — avoids clash with single-char A).
 pub fn active_player_is_ahri(json: &Value) -> bool {
     if let Some(name) = active_player_champion_name(json) {
         if name_suggests(name) {

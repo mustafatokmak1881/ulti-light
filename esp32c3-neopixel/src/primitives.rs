@@ -5,18 +5,18 @@ use crate::timing::{blocking_ms, blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
-/// Alpha Strike her çağrısında farklı dizilim verebilsin diye sayaç.
-/// `riscv32imc` atomik RMW desteklemediği için `AtomicU32::fetch_add` yok;
-/// firmware tek thread (ana döngü) olduğundan plain `static mut` güvenli.
+/// Counter so Alpha Strike can pick a different layout on each call.
+/// `riscv32imc` lacks atomic RMW, so no `AtomicU32::fetch_add`;
+/// plain `static mut` is safe because firmware is single-threaded (main loop).
 static mut ALPHA_STRIKE_SEED: u32 = 0xA1F4_C3D7;
 
 #[inline]
 fn next_alpha_strike_seed() -> u32 {
-    // SAFETY: Tek thread (main loop). LED efektleri ana döngüden çağrılır,
-    // kesme bağlamında çağrılmaz.
+    // SAFETY: Single thread (main loop). LED effects are called from the main loop,
+    // not from interrupt context.
     unsafe {
         let cur = ALPHA_STRIKE_SEED;
-        ALPHA_STRIKE_SEED = cur.wrapping_add(0x9E37_79B9); // golden ratio adımı
+        ALPHA_STRIKE_SEED = cur.wrapping_add(0x9E37_79B9); // golden-ratio step
         cur
     }
 }
@@ -65,7 +65,7 @@ where
     let total = on_ms as u32 + off_ms as u32;
     let short_nonpreempt = count == 1 && total > 0 && total <= 120;
     if short_nonpreempt {
-        // `reset_line_buffer_only` yarım satırı sıfırlar; tam kuyruk korunur (E sonrası bekleyen `R` vb.).
+        // `reset_line_buffer_only` clears partial lines; full queue is kept (pending `R` after `E`, etc.).
         acc.reset_line_buffer_only();
     }
     for _ in 0..count {
@@ -95,7 +95,7 @@ where
     false
 }
 
-/// Tek satır: tüm halka renk + kısa blok + sönük. Kesinti → `true`, `acc`’de son komut kalır.
+/// Single line: full ring color + short block + dim. Interrupt → `true`, last command stays in `acc`.
 pub fn run_blip<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -112,8 +112,8 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // Yarım satırı temizle; tam satır FIFO’sunu silme — yağmur sonrası kuyrukta `R`/`c`/milestone varken
-    // bir `A` blip’i tüm bekleyen komutları yok ediyordu.
+    // Clear partial line only; don't wipe the complete-line FIFO — after rain, when `R`/`c`/milestone were queued,
+    // an `A` blip was wiping all pending commands.
     acc.reset_line_buffer_only();
     let frame = [RGB8::new(r, g, b); crate::constants::LED_COUNT];
     write_frame(led, &frame, br);
@@ -134,21 +134,21 @@ where
     false
 }
 
-/// Canlı, doygun, birbirinden ayırt edilebilir 9 renk (Yi Q + MF Q paylaşır).
+/// Vivid, saturated, 9 distinguishable colors (shared by Yi Q + MF Q).
 const STRIKE_PALETTE: [(u8, u8, u8); 9] = [
-    (255,  35,  35), // kırmızı
-    (255, 140,  20), // turuncu
-    (255, 240,  35), // sarı
-    ( 45, 255,  70), // yeşil
-    ( 30, 230, 255), // turkuaz
-    ( 45,  90, 255), // mavi
-    (175,  35, 255), // mor
-    (255,  70, 180), // pembe
-    (255, 255, 255), // beyaz
+    (255,  35,  35), // red
+    (255, 140,  20), // orange
+    (255, 240,  35), // yellow
+    ( 45, 255,  70), // green
+    ( 30, 230, 255), // turquoise
+    ( 45,  90, 255), // blue
+    (175,  35, 255), // purple
+    (255,  70, 180), // pink
+    (255, 255, 255), // white
 ];
 
-/// Birbirinden farklı rastgele renkli `strikes` adet hızlı flaş çalar.
-/// Yi Q (4 darbe) ve MF Q (2 darbe) tarafından paylaşılır.
+/// Plays `strikes` fast flashes in distinct random colors.
+/// Shared by Yi Q (4 strikes) and MF Q (2 strikes).
 fn run_random_color_strikes<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -167,7 +167,7 @@ where
     let seed = next_alpha_strike_seed() | 1;
     let mut rng = XorShift(seed);
     let palette_len = STRIKE_PALETTE.len();
-    let mut last_idx: usize = palette_len; // ilk turda eşleşemez
+    let mut last_idx: usize = palette_len; // cannot match on first round
 
     for _ in 0..strikes {
         let mut idx = (rng.next_u32() as usize) % palette_len;
@@ -194,8 +194,8 @@ where
     false
 }
 
-/// Master Yi **Alpha Strike (Q)** — 4 hızlı darbe ("dın dın dın dın"); her darbe
-/// canlı paletteden rastgele, bir öncekinden farklı bir renk. Toplam ~500 ms.
+/// Master Yi **Alpha Strike (Q)** — 4 fast strikes ("ding ding ding ding"); each strike
+/// is a random color from the vivid palette, different from the previous. Total ~500 ms.
 pub fn run_yi_alpha_strike<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -207,11 +207,11 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // Darbe başına 35 + 90 = 125 ms → 4 × 125 ms = 500 ms. Eskinin yarısı; LED gecikmesi minimize.
+    // 35 + 90 = 125 ms per strike → 4 × 125 ms = 500 ms. Half the old duration; minimizes LED lag.
     run_random_color_strikes(led, delay, rx_drain, acc, 4, 35, 90)
 }
 
-/// Miss Fortune **Double Up (Q)** — 2 hızlı rastgele renkli darbe (sıçrayan mermi: ilk hedef → ricochet).
+/// Miss Fortune **Double Up (Q)** — 2 fast random-color strikes (bouncing bullet: first target → ricochet).
 /// Toplam ~170 ms.
 pub fn run_mf_double_up<W, F>(
     led: &mut W,
@@ -224,11 +224,11 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // 2 darbe × (30 + 55) ≈ 170 ms.
+    // 2 strikes × (30 + 55) ≈ 170 ms.
     run_random_color_strikes(led, delay, rx_drain, acc, 2, 30, 55)
 }
 
-/// Basit gökkuşağı: hue (0..=255) → RGB (6 dilim).
+/// Simple rainbow: hue (0..=255) → RGB (6 segments).
 #[inline]
 fn hue_to_rgb(h: u8) -> (u8, u8, u8) {
     let region = (h / 43).min(5);
@@ -245,8 +245,8 @@ fn hue_to_rgb(h: u8) -> (u8, u8, u8) {
     }
 }
 
-/// Master Yi **Wuju Style (E)** — kırmızı↔altın saldırgan nabız; tüm halka aynı anda
-/// pulslar (kılıcın "ısınması" hissi). Süre = buff süresi (~5 sn).
+/// Master Yi **Wuju Style (E)** — red↔gold aggressive pulse; entire ring pulses
+/// together (sword "heating up" feel). Duration = buff duration (~5 s).
 pub fn run_yi_wuju_style<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -274,7 +274,7 @@ where
             (period - cycle_t) * 256 / half
         };
         let phase = phase.min(255);
-        // Kırmızı zemin → altın doruğa.
+        // Red base → gold peak.
         let r = (200 + phase * 55 / 256).min(255) as u8;
         let g = (15 + phase * 175 / 256).min(255) as u8;
         let b = 0u8;
@@ -293,8 +293,8 @@ where
     false
 }
 
-/// Master Yi **Highlander (R)** — halka boyunca dönen gökkuşağı (epik buff hissi).
-/// Süre = buff süresi (~7 sn). Her LED farklı hue offset alır, faz zamanla kayar.
+/// Master Yi **Highlander (R)** — rainbow rotating around the ring (epic buff feel).
+/// Duration = buff duration (~7 s). Each LED gets a different hue offset; phase shifts over time.
 pub fn run_yi_highlander<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -311,7 +311,7 @@ where
     let total_ms = total_ms.max(1);
     let mut spent: u32 = 0;
     const TICK: u32 = 28;
-    /// Küçük değer → hızlı dönüş. ~256 hue / (TICK/SPEED) → tam dönüş süresi.
+    /// Smaller value → faster rotation. ~256 hue / (TICK/SPEED) → full rotation time.
     const SPEED_DIV: u32 = 6;
     let led_count = crate::constants::LED_COUNT as u16;
     let hue_step = (256u16 / led_count) as u16;
@@ -337,7 +337,7 @@ where
     false
 }
 
-/// Master Yi **Meditate** — oyun içi yeşil iyileşme aurası: koyu orman → canlı jade, yumuşak nefes.
+/// Master Yi **Meditate** — in-game green heal aura: dark forest → vivid jade, soft breath.
 pub fn run_yi_w_meditate<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -351,7 +351,7 @@ pub fn run_yi_w_meditate<W, F>(
 {
     acc.reset_line_buffer_only();
     let total_ms = total_ms.max(1);
-    // Yavaş meditasyon nefesi (~1 sn tam döngü).
+    // Slow meditation breath (~1 s full cycle).
     let period = 960u32.max(2);
     let half = period / 2;
     let mut spent: u32 = 0;
@@ -369,7 +369,7 @@ pub fn run_yi_w_meditate<W, F>(
 
         let mut frame = [RGB8::new(0, 0, 0); crate::constants::LED_COUNT];
         for (i, px) in frame.iter_mut().enumerate() {
-            // Halkada hafif dalga — oyundaki yeşil enerji halkası hissi.
+            // Slight wave around the ring — in-game green energy ring feel.
             let wave = ((i as u32).wrapping_mul(28).wrapping_add(spent / 18)) % 256;
             let blend = (p.saturating_add(wave) / 2).min(255);
             let r = (6u32 + blend as u32 * 22 / 256).min(255) as u8;
@@ -387,11 +387,11 @@ pub fn run_yi_w_meditate<W, F>(
 }
 
 // ============================================================================
-// Shaco efektleri
+// Shaco effects
 // ============================================================================
 
-/// Shaco **Deceive (Q)** — kademeli kayboluş → sönük mor "hayalet" ambient → tekrar belirme.
-/// Süre = görünmezlik süresi (~3.5 sn).
+/// Shaco **Deceive (Q)** — gradual vanish → dim purple "ghost" ambient → reappear.
+/// Duration = invisibility duration (~3.5 s).
 pub fn run_shaco_deceive<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -407,7 +407,7 @@ where
     acc.reset_line_buffer_only();
     let total_ms = total_ms.max(800);
 
-    // 1) Vanish: parlak mor patlama → kademeli sönüm (gözden kayboluş hissi).
+    // 1) Vanish: bright purple burst → gradual fade (slipping out of sight).
     if run_flash(led, delay, rx_drain, acc, 210, 70, 240, 255, 85, 25, 1) {
         clear_leds(led);
         return true;
@@ -429,7 +429,7 @@ where
     let reappear_ms: u32 = 280;
     let invisible_ms = total_ms.saturating_sub(vanish_ms + reappear_ms);
 
-    // 2) Görünmez ambient: çok sönük mor (hayalet hissi). Tek frame + uzun bekleme.
+    // 2) Invisible ambient: very dim purple (ghost feel). Single frame + long wait.
     if invisible_ms > 0 {
         let dim_frame = [RGB8::new(20, 6, 28); crate::constants::LED_COUNT];
         write_frame(led, &dim_frame, 30);
@@ -439,7 +439,7 @@ where
         }
     }
 
-    // 3) Reappear: kademeli geri parlamayla "buradayım" hissi.
+    // 3) Reappear: gradual glow-back "I'm here" feel.
     if run_flash(led, delay, rx_drain, acc, 55, 15, 75, 85, 50, 25, 1) {
         clear_leds(led);
         return true;
@@ -457,8 +457,8 @@ where
     false
 }
 
-/// Shaco **Jack In The Box (W)** — palyaço renkleri wind-up → büyük "POP!" → sahte gülüş.
-/// Toplam ~1.1 sn (kutu deploy animasyonu).
+/// Shaco **Jack In The Box (W)** — clown colors wind-up → big "POP!" → fake laugh.
+/// Total ~1.1 s (box deploy animation).
 pub fn run_shaco_jack_in_box<W, F>(
     led: &mut W,
     delay: &Delay,

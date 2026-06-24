@@ -1,4 +1,4 @@
-//! Q/W/E mana ipucu için genel komşu slot sıçrama kontrolleri (tüm şampiyonlar).
+//! Shared neighbor-slot spike checks for Q/W/E mana hints (all champions).
 use super::common::OTHER_SLOT_CD_STABLE_EPS;
 
 #[inline]
@@ -6,7 +6,7 @@ pub fn slot_cd_not_spiking(i: usize, last_cd: &[f64; 4], cds: &[f64; 4], eps: f6
     cds[i] <= last_cd[i] + eps
 }
 
-/// Swiftplay vb.: tüm levelli yeteneklerde CD sıfır okuma — mana yoluna düş (Yi).
+/// Swiftplay etc.: all leveled abilities read CD zero — fall back to mana path (Yi).
 pub fn abilities_cds_unreliable(levels: &[u64; 4], cds: &[f64; 4]) -> bool {
     let mut any_leveled = false;
     for i in 0..4 {

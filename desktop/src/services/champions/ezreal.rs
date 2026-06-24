@@ -1,4 +1,4 @@
-//! Ezreal algılama — championName veya yetenek `id`'lerinde "ezreal" içermesiyle.
+//! Ezreal detection — when `championName` or ability `id` fields contain "ezreal".
 
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ fn abilities_suggest(json: &Value) -> bool {
     false
 }
 
-/// Aktif oyuncu Ezreal mi? (NeoPixel teması **`X*` satırları** — E single-char ile çakışmasın).
+/// Is the active player Ezreal? (NeoPixel theme **`X*` lines** — avoids clash with single-char E).
 pub fn active_player_is_ezreal(json: &Value) -> bool {
     if let Some(name) = active_player_champion_name(json) {
         if name_suggests(name) {

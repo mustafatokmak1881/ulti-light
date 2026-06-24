@@ -1,4 +1,4 @@
-//! Thresh algılama — championName veya yetenek `id`'lerinde "thresh" içermesiyle.
+//! Thresh detection — when `championName` or ability `id` fields contain "thresh".
 
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ fn abilities_suggest(json: &Value) -> bool {
     false
 }
 
-/// Aktif oyuncu Thresh mi? (NeoPixel teması **`T*` satırları**).
+/// Is the active player Thresh? (NeoPixel theme **`T*` lines**).
 pub fn active_player_is_thresh(json: &Value) -> bool {
     if let Some(name) = active_player_champion_name(json) {
         if name_suggests(name) {

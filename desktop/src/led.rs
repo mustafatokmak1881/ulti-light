@@ -1,21 +1,21 @@
-//! Yalnızca LED stand için anlamlı LCU kilometre taşları (gürültüsüz).
+//! LCU milestones that matter for the LED stand only (noise-free).
 
 use league_link::LcuEvent;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub enum Milestone {
-    /// LCU oturumu görüldü — League istemcisi hazır.
+    /// LCU session seen — League client is ready.
     LeagueClientReady,
-    /// Lobide veya eşleşme kuyruğunda bekleniyor.
+    /// Waiting in lobby or matchmaking queue.
     LobbyOrQueueWaiting { phase: String },
-    /// Şampiyon seçim ekranına girildi (pick/ban).
+    /// Entered champion select screen (pick/ban).
     ChampSelectEntered,
-    /// Şampiyon seçiminde yerel hücrede şampiyon kilitlendi.
+    /// Local cell locked a champion during champion select.
     ChampionLocked { champion_id: u64 },
-    /// Maç / oyun içi fazdan istemci lobisine veya boş faza dönüş (bye / çıkış).
+    /// Returned from in-match / in-game phase to client lobby or empty phase (bye / exit).
     ExitedMatchToClient { from_phase: String },
-    /// LCU `eog-stats-block`: oyuncu takımı galibiyet / yenilgi (aynı `gameId` iki kez duyurulmaz).
+    /// LCU `eog-stats-block`: player team win / loss (`gameId` is not announced twice).
     MatchOutcome { won: bool },
 }
 
@@ -24,9 +24,9 @@ pub struct LedTracker {
     in_lobby_wait_group: bool,
     in_champ_select: bool,
     last_local_champion_id: u64,
-    /// Son bilinen `gameflow.phase` (çıkış tespiti için).
+    /// Last known `gameflow.phase` (for exit detection).
     last_gameflow_phase: String,
-    /// Son maç için EOG neon kilidi (`gameId` tekrarında `MatchOutcome` üretme).
+    /// EOG neon lock for the last match (do not emit `MatchOutcome` again for the same `gameId`).
     last_eog_announced_game_id: Option<u64>,
 }
 
@@ -59,7 +59,7 @@ impl LedTracker {
         }
     }
 
-    /// Maç / oyun akışı sırasında şamp seçimi REST’i gecikmeli veya kirli gelebilir; yanlış `ChampionLocked` → `c`+`3` kesmesin.
+    /// During match / game flow, champ-select REST can arrive late or stale; avoid wrong `ChampionLocked` → `c`+`3` cut.
     fn should_ignore_champ_select_during_match(&self) -> bool {
         matches!(
             self.last_gameflow_phase.as_str(),
@@ -103,7 +103,7 @@ impl LedTracker {
             .and_then(|p| p.as_str())
             .unwrap_or("");
 
-        // Boş faz: LCU ara güncellemelerinde yanlış "istemciye dönüş" (c+4) tetiklenmesin; son fazı koru.
+        // Empty phase: keep last phase so interim LCU updates do not trigger a false "return to client" (c+4).
         if phase.is_empty() {
             return out;
         }
@@ -149,8 +149,8 @@ impl LedTracker {
         out
     }
 
-    /// `GameStart` / `InProgress` iken LCU kilometre taşı LED’i (`0`…`6`) seriye gönderme — E/R yağmuru ile
-    /// çakışıp kısa flaş + sönüm yaratıyordu. EOG sonucu (`5`/`6`) yine gönderilir.
+    /// During `GameStart` / `InProgress`, do not send LCU milestone LED (`0`…`6`) to serial — it collided with
+    /// E/R bursts and caused short flashes + fade. EOG outcome (`5`/`6`) is still sent.
     pub fn should_skip_milestone_led_serial(&self, ms: &Milestone) -> bool {
         let live = matches!(
             self.last_gameflow_phase.as_str(),
@@ -183,7 +183,7 @@ fn champion_id(v: &Value) -> Option<u64> {
         .and_then(|c| c.as_u64().or_else(|| c.as_i64().map(|i| i as u64)))
 }
 
-/// Bazı yapılandırmalar sonuç bloğunu dizi olarak iletebilir; `teams` kök dizide ara.
+/// Some configs deliver the results block as an array; find `teams` at the root array.
 fn eog_payload_root(v: &Value) -> Option<&Value> {
     if v.get("teams").is_some() {
         return Some(v);
@@ -197,7 +197,7 @@ fn json_u64(v: &Value) -> Option<u64> {
         .or_else(|| v.as_i64().filter(|i| *i >= 0).map(|i| i as u64))
 }
 
-/// `teams` içinde oyuncunun takımında `isWinningTeam`.
+/// `isWinningTeam` on the player's team inside `teams`.
 fn parse_player_team_won(eog: &Value) -> Option<bool> {
     let teams = eog.get("teams")?.as_array()?;
     for t in teams {
@@ -209,7 +209,7 @@ fn parse_player_team_won(eog: &Value) -> Option<bool> {
     None
 }
 
-/// Yerel oyuncunun hücresinde kilitli şampiyon id (0 = henüz yok).
+/// Locked champion id in the local player's cell (0 = not yet locked).
 fn local_locked_champion_id(session: &Value) -> Option<u64> {
     let local_cell = session
         .get("localPlayerCellId")

@@ -1,4 +1,4 @@
-//! Lux algılama — championName veya yetenek `id`'lerinde "lux" içermesiyle.
+//! Lux detection — when `championName` or ability `id` fields contain "lux".
 
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ fn abilities_suggest(json: &Value) -> bool {
     false
 }
 
-/// Aktif oyuncu Lux mu? (NeoPixel teması **`L*` satırları**).
+/// Is the active player Lux? (NeoPixel theme **`L*` lines**).
 pub fn active_player_is_lux(json: &Value) -> bool {
     if let Some(name) = active_player_champion_name(json) {
         if name_suggests(name) {

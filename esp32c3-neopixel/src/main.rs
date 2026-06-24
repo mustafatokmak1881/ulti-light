@@ -42,12 +42,12 @@ fn main() -> ! {
     println!("[neopixel] ULTI-LIGHT | idle i0–i9 + host: c, 0–6, QWER, YQ–YR, A, B, D + PROBE");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
-    let mut rmt_buffer = smart_led_buffer!(12); // constants::LED_COUNT ile eşleşmeli
+    let mut rmt_buffer = smart_led_buffer!(12); // must match constants::LED_COUNT
     let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO21, &mut rmt_buffer);
 
-    // Açılışta LED'leri kesin sıfır frame ile kapat: önceki çalıştırmadan kalan renk veya
-    // RMT/WS2812 belirsiz başlangıç durumu (soluk turkuaz vb.) gözükmesin.
-    // Bazı kartlarda ilk frame'in tam oturması için iki kez yazıp aralarda kısa bekliyoruz.
+    // On boot, force LEDs off with a zero frame: avoid leftover color from a prior run or
+    // RMT/WS2812 uncertain startup state (faint turquoise, etc.).
+    // On some boards we write twice with a short pause so the first frame fully settles.
     clear_leds(&mut led);
     delay.delay_millis(2);
     clear_leds(&mut led);
@@ -61,7 +61,7 @@ fn main() -> ! {
     let mut line_len: usize = 0;
     let mut acc = LineAccumulator::new();
     let mut idle = IdleAnimator::new();
-    // Boot sonrası hemen idle (ilk döngü beklemesin).
+    // Idle immediately after boot (don't wait for first loop iteration).
     idle.render(&mut led);
 
     loop {

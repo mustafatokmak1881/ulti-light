@@ -1,4 +1,4 @@
-//! Morgana algılama.
+//! Morgana detection.
 use serde_json::Value;
 use super::helpers::{ability_block, active_player_champion_name};
 

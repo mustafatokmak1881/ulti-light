@@ -1,4 +1,4 @@
-//! Oturum açılışında çalıştırma (`auto-launch`): Electron `auto-launch` benzeri davranış.
+//! Launch at login (`auto-launch`): behavior similar to Electron `auto-launch`.
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
@@ -10,7 +10,7 @@ fn build_auto_launch() -> Result<AutoLaunch, auto_launch::Error> {
     let path = exe.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "yürütülebilir yol UTF-8 değil",
+            "executable path is not valid UTF-8",
         )
     })?;
     AutoLaunchBuilder::new()
@@ -20,7 +20,7 @@ fn build_auto_launch() -> Result<AutoLaunch, auto_launch::Error> {
         .build()
 }
 
-/// `None` → normal uygulama akışı. `Some(code)` → `main` bu kodla çıkmalı.
+/// `None` → normal app flow. `Some(code)` → `main` should exit with this code.
 pub fn maybe_cli_exit() -> Result<Option<i32>, Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
@@ -37,14 +37,14 @@ pub fn maybe_cli_exit() -> Result<Option<i32>, Box<dyn std::error::Error>> {
             a.as_str(),
             "--launch-at-login" | "--disable-launch-at-login" | "--launch-at-login-status"
         ) {
-            eprintln!("ulti-light: bilinmeyen seçenek '{a}'");
-            eprintln!("Yardım için: ulti-light --help");
+            eprintln!("ulti-light: unknown option '{a}'");
+            eprintln!("For help: ulti-light --help");
             return Ok(Some(2));
         }
     }
 
     if !AutoLaunch::is_support() {
-        eprintln!("Oturum açılışında çalıştırma bu işletim sisteminde desteklenmiyor.");
+        eprintln!("Launch at login is not supported on this operating system.");
         return Ok(Some(1));
     }
 
@@ -54,12 +54,12 @@ pub fn maybe_cli_exit() -> Result<Option<i32>, Box<dyn std::error::Error>> {
         match arg.as_str() {
             "--launch-at-login" => {
                 auto.enable()?;
-                println!("Oturum açılışında çalıştırma etkinleştirildi.");
+                println!("Launch at login enabled.");
                 return Ok(Some(0));
             }
             "--disable-launch-at-login" => {
                 auto.disable()?;
-                println!("Oturum açılışında çalıştırma kapatıldı.");
+                println!("Launch at login disabled.");
                 return Ok(Some(0));
             }
             "--launch-at-login-status" => {
@@ -67,9 +67,9 @@ pub fn maybe_cli_exit() -> Result<Option<i32>, Box<dyn std::error::Error>> {
                 println!(
                     "{}",
                     if on {
-                        "Oturum açılışında çalıştırma: açık"
+                        "Launch at login: on"
                     } else {
-                        "Oturum açılışında çalıştırma: kapalı"
+                        "Launch at login: off"
                     }
                 );
                 return Ok(Some(0));
@@ -82,13 +82,13 @@ pub fn maybe_cli_exit() -> Result<Option<i32>, Box<dyn std::error::Error>> {
 }
 
 fn print_help() {
-    println!("ulti-light — LoL → seri/LED köprüsü\n");
-    println!("Kullanım: ulti-light [seçenek]\n");
-    println!("Seçenekler:");
-    println!("  --launch-at-login          Oturum açılışında bu yürütülebilir dosyayı çalıştır");
-    println!("  --disable-launch-at-login  Oturum açılışında çalıştırmayı kapat");
-    println!("  --launch-at-login-status   Şu anki oturum açılışı ayarını yazdır");
-    println!("  -h, --help                 Bu metni göster");
+    println!("ulti-light — LoL → serial/LED bridge\n");
+    println!("Usage: ulti-light [option]\n");
+    println!("Options:");
+    println!("  --launch-at-login          Run this executable at login");
+    println!("  --disable-launch-at-login  Disable launch at login");
+    println!("  --launch-at-login-status   Print current launch-at-login setting");
+    println!("  -h, --help                 Show this help text");
     println!();
-    println!("macOS’ta özel Dock simgesi için: scripts/build_macos_app.sh ile .app paketi oluşturun.");
+    println!("For a custom Dock icon on macOS: build a .app bundle with scripts/build_macos_app.sh.");
 }

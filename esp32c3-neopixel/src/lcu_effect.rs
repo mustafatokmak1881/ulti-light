@@ -1,13 +1,13 @@
-//! Masaüstü `lcu_led_effects`: `0`…`6` tek satır.
+//! Desktop `lcu_led_effects`: single lines `0`…`6`.
 //!
-//! Her aşama oyundaki anla eşleşen ayırt edilebilir bir karakterde:
-//! - `0` League açıldı  → yumuşak mavi yükselen aydınlanma (booting)
-//! - `1` lobi/kuyruk    → yavaş amber nabız (bekleme)
-//! - `2` champ select   → 3 hızlı mor flaş (karar zamanı)
-//! - `3` şampiyon kilit → güçlü altın "lock-in" + sürekli altın hold
-//! - `4` maçtan çıkış   → kısa turkuaz iniş (lobiye dönüş)
-//! - `5` ZAFER          → patlama: beyaz → altın → yeşil → pearl + sürdürülen altın
-//! - `6` YENİLGİ        → ağır kırmızı vuruş + yavaş mor-mavi sönüm
+//! Each stage has a distinct character matching the in-game moment:
+//! - `0` League opened  → soft blue rising glow (booting)
+//! - `1` lobby/queue    → slow amber pulse (waiting)
+//! - `2` champ select   → 3 fast purple flashes (decision time)
+//! - `3` champion lock  → strong gold "lock-in" + sustained gold hold
+//! - `4` exit match     → short turquoise fade (return to lobby)
+//! - `5` VICTORY        → burst: white → gold → green → pearl + sustained gold
+//! - `6` DEFEAT         → heavy red hit + slow purple-blue fade
 
 use crate::host_protocol::LineAccumulator;
 use crate::primitives::{run_flash, run_solid};
@@ -37,116 +37,116 @@ pub fn run_lcu_milestone<W, F>(
     }
 }
 
-/// 0 — League istemcisi hazır: yumuşak mavi açılış aydınlanması.
+/// 0 — League client ready: soft blue boot-up glow.
 fn run_league_ready<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // Karanlıktan ışığa kademeli yükselen mavi (boot up).
+    // Gradual blue rise from darkness to light (boot up).
     let _ = run_solid(led, delay, rx_drain, acc, 20, 60, 150, 100, 180);
     let _ = run_solid(led, delay, rx_drain, acc, 40, 110, 200, 180, 200);
     let _ = run_solid(led, delay, rx_drain, acc, 70, 170, 240, 240, 220);
     let _ = run_solid(led, delay, rx_drain, acc, 90, 200, 255, 250, 280);
-    // Yumuşak iniş.
+    // Soft fade-out.
     let _ = run_solid(led, delay, rx_drain, acc, 40, 110, 180, 150, 240);
     let _ = run_solid(led, delay, rx_drain, acc, 15, 50, 100, 80, 220);
 }
 
-/// 1 — Lobi / kuyrukta bekleme: yavaş amber nabız (anticipation).
+/// 1 — Lobby / queue wait: slow amber pulse (anticipation).
 fn run_queue_waiting<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // 2 ağır nabız: parlak amber → karanlık → parlak → karanlık.
+    // 2 heavy pulses: bright amber → dark → bright → dark.
     let _ = run_solid(led, delay, rx_drain, acc, 255, 140, 30, 220, 280);
     let _ = run_solid(led, delay, rx_drain, acc, 90, 50, 12, 110, 260);
     let _ = run_solid(led, delay, rx_drain, acc, 255, 140, 30, 220, 280);
     let _ = run_solid(led, delay, rx_drain, acc, 60, 30, 8, 80, 320);
 }
 
-/// 2 — Şampiyon seçimi: 3 hızlı mor flaş + kısa hold.
+/// 2 — Champion select: 3 fast purple flashes + short hold.
 fn run_champ_select<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // Mor patlama: karar zamanının enerjisi.
+    // Purple burst: energy of decision time.
     let _ = run_flash(led, delay, rx_drain, acc, 175, 70, 230, 240, 70, 55, 3);
     let _ = run_solid(led, delay, rx_drain, acc, 110, 50, 190, 170, 280);
     let _ = run_solid(led, delay, rx_drain, acc, 50, 25, 95, 90, 220);
 }
 
-/// 3 — Şampiyon kilitlendi: güçlü altın flaş + sürdürülen altın hold.
+/// 3 — Champion locked: strong gold flash + sustained gold hold.
 fn run_champion_locked<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // Tek büyük lock-in flaşı.
+    // One big lock-in flash.
     let _ = run_flash(led, delay, rx_drain, acc, 255, 235, 80, 255, 130, 70, 1);
-    // 2 küçük doğrulama flaşı.
+    // 2 small confirmation flashes.
     let _ = run_flash(led, delay, rx_drain, acc, 255, 210, 60, 240, 75, 50, 2);
-    // Uzun altın hold (bu şampiyonsun).
+    // Long gold hold (this is your champion).
     let _ = run_solid(led, delay, rx_drain, acc, 255, 195, 50, 235, 520);
-    // Yumuşak iniş.
+    // Soft fade-out.
     let _ = run_solid(led, delay, rx_drain, acc, 130, 95, 25, 130, 260);
     let _ = run_solid(led, delay, rx_drain, acc, 55, 40, 10, 70, 220);
 }
 
-/// 4 — Maçtan istemciye dönüş: kısa turkuaz iniş.
+/// 4 — Return from match to client: short turquoise fade.
 fn run_exit_match<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // 3 adımlı turkuaz iniş: parlak → orta → sönük.
+    // 3-step turquoise fade: bright → mid → dim.
     let _ = run_solid(led, delay, rx_drain, acc, 80, 220, 230, 220, 220);
     let _ = run_solid(led, delay, rx_drain, acc, 40, 140, 160, 140, 220);
     let _ = run_solid(led, delay, rx_drain, acc, 15, 70, 85, 70, 220);
 }
 
-/// 5 — Zafer: patlama + renkli kutlama + sürdürülen altın + iniş.
+/// 5 — Victory: burst + colorful celebration + sustained gold + fade.
 fn run_victory<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // 1) Beyaz patlama (sevinç anı).
+    // 1) White burst (moment of joy).
     let _ = run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 85, 35, 2);
-    // 2) Altın burst (3 büyük flaş).
+    // 2) Gold burst (3 big flashes).
     let _ = run_flash(led, delay, rx_drain, acc, 255, 225, 65, 255, 95, 55, 3);
-    // 3) Renkli kutlama dizisi: yeşil → camgöbeği → pembe → pearl.
+    // 3) Colorful celebration sequence: green → cyan → pink → pearl.
     let _ = run_flash(led, delay, rx_drain, acc,  60, 255, 110, 240, 75, 45, 2);
     let _ = run_flash(led, delay, rx_drain, acc,  90, 220, 255, 240, 70, 45, 1);
     let _ = run_flash(led, delay, rx_drain, acc, 255,  90, 200, 245, 70, 45, 1);
     let _ = run_flash(led, delay, rx_drain, acc, 255, 255, 220, 250, 80, 55, 2);
-    // 4) Uzun altın zafer hold.
+    // 4) Long gold victory hold.
     let _ = run_solid(led, delay, rx_drain, acc, 255, 200, 55, 235, 500);
-    // 5) Yumuşak iniş.
+    // 5) Soft fade-out.
     let _ = run_solid(led, delay, rx_drain, acc, 130, 100, 25, 130, 280);
     let _ = run_solid(led, delay, rx_drain, acc,  50,  40, 10,  60, 240);
 }
 
-/// 6 — Yenilgi: ağır kırmızı vuruş + uzun mor-mavi sönüm.
+/// 6 — Defeat: heavy red hit + long purple-blue fade.
 fn run_defeat<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    // 1) Ağır kırmızı vuruş (kalp düşüyor).
+    // 1) Heavy red hit (heart sinking).
     let _ = run_solid(led, delay, rx_drain, acc, 200, 30, 35, 235, 260);
-    // 2) Kısa karanlık (yutkunma).
+    // 2) Brief darkness (swallowing hard).
     let _ = run_solid(led, delay, rx_drain, acc,   8,  3,  4,  20, 140);
-    // 3) Yavaş kademeli mor-mavi sönüm (umutsuzluğa iniş).
+    // 3) Slow gradual purple-blue fade (descent into despair).
     let _ = run_solid(led, delay, rx_drain, acc, 110, 30, 90, 180, 340);
     let _ = run_solid(led, delay, rx_drain, acc,  75, 25, 85, 140, 360);
     let _ = run_solid(led, delay, rx_drain, acc,  50, 20, 70, 100, 380);

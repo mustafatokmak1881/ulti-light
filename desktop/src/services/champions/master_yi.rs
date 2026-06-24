@@ -1,9 +1,9 @@
-//! Master Yi doğrulama + mana‑path tahmini (yetenek `id`, WujuStyle, vb.).
+//! Master Yi validation + mana-path inference (ability `id`, WujuStyle, etc.).
 use serde_json::Value;
 
 use super::helpers::{ability_block, active_player_champion_name};
 
-/// Riot Live Client’da çoğu sürümde bu kimlikler; prefix `MasterYi*` veya VG sonrası farkları `masteryi` ile yakalıyoruz.
+/// These ids appear in most Riot Live Client versions; we catch `MasterYi*` prefix or post-VG differences via `masteryi`.
 const YI_ABILITY_SPELL_IDS: &[&str] = &[
     "AlphaStrike",
     "Meditate",
@@ -29,7 +29,7 @@ fn champion_name_suggests_master_yi(name: &str) -> bool {
         || t.contains("maître yi")
 }
 
-/// Her slot `id`; Miss Fortune modülündeki gibi (`championName` boş / yerelleştirme uyumsuz).
+/// Each slot `id`; same approach as the Miss Fortune module (`championName` empty / locale mismatch).
 fn abilities_suggest_master_yi(json: &Value) -> bool {
     for key in ["Q", "W", "E", "R"] {
         let Some(id) = ability_block(json, key)
@@ -69,12 +69,12 @@ pub fn has_wuju_style_e(json: &Value) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case("WujuStyle"))
 }
 
-/// Swiftplay’de `championName` boş olabiliyor; yetenek `id` ile doğrulanır.
+/// In Swiftplay, `championName` may be empty; validate via ability `id`.
 pub fn is_master_yi_for_mana_infer(json: &Value) -> bool {
     is_master_yi(json)
 }
 
-/// Aktif olarak Master Yi (NeoPixel teması **`Y*` satırları**).
+/// Active player is Master Yi (NeoPixel theme **`Y*` lines**).
 pub fn active_player_is_master_yi(json: &Value) -> bool {
     is_master_yi(json)
 }
@@ -87,13 +87,13 @@ pub fn yi_q_mana_cost(level: u64) -> Option<f64> {
     Some([50_f64, 55., 60., 65., 70.][idx])
 }
 
-/// Meditate (W) ve Wuju (E) aynı ~50 mana — API tek başına ayırt edemez.
+/// Meditate (W) and Wuju (E) both cost ~50 mana — the API cannot distinguish them alone.
 #[inline]
 pub fn yi_near_meditate_or_wuju_cost(mana: f64) -> bool {
     (mana - 50.0).abs() <= 16.0
 }
 
-/// W kullanımı: hazır→CD veya Q/W/E tipik sıçrama.
+/// W cast: ready→CD or typical Q/W/E spike.
 #[must_use]
 pub fn yi_w_cd_spiked(prev_w: f64, now_w: f64) -> bool {
     const EPS: f64 = 0.08;
@@ -136,7 +136,7 @@ fn yi_slot_tie_priority(slot: usize, levels: &[u64; 4], mana_lost: f64) -> i32 {
     }
 }
 
-/// CD okunamadığında Yi için mana düşümü + bilinen maliyetler.
+/// When CD cannot be read: mana drop + known costs for Yi.
 pub fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usize> {
     if mana_lost < 4.0 {
         return None;
@@ -181,7 +181,7 @@ pub fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usi
     Some(hits[0].slot)
 }
 
-/// ~50 mana: W CD sıçraması veya meditate sırasında can artışı → Meditate (W), Wuju (E) değil.
+/// ~50 mana: W CD spike or HP gain during meditate → Meditate (W), not Wuju (E).
 #[must_use]
 pub fn yi_infer_mana_spell_slot_ex(
     mana_lost: f64,
@@ -217,7 +217,7 @@ pub fn yi_wuju_e_mana_fallback(mana: f64, levels: &[u64; 4]) -> Option<usize> {
     Some(2)
 }
 
-/// Wuju yedeği: meditate kanalı / ~50 mana kümesinde E sanma.
+/// Wuju fallback: do not treat E as cast during meditate channel / ~50 mana cluster.
 #[must_use]
 pub fn yi_wuju_e_mana_fallback_ex(
     mana: f64,

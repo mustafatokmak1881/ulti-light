@@ -1,4 +1,4 @@
-/// `main` içindeki `smart_led_buffer!(N)` ile aynı olmalı.
+/// Must match `smart_led_buffer!(N)` in `main`.
 pub const LED_COUNT: usize = 12;
 pub const USB_SAFE_MAX_BRIGHTNESS: u8 = 100;
 
@@ -7,89 +7,89 @@ pub const MF_E_RAIN_MS: u32 = 2000;
 /// Miss Fortune **R — Bullet Time**.
 pub const MF_R_RAIN_MS: u32 = 3000;
 
-/// Master Yi **Q — Alpha Strike**: 4 darbe × ~250 ms ≈ 1 sn.
-/// (Fonksiyon içinde sabit; bilgi amaçlı.)
+/// Master Yi **Q — Alpha Strike**: 4 strikes × ~250 ms ≈ 1 s.
+/// (Fixed inside the function; informational.)
 #[allow(dead_code)]
 pub const YI_Q_TOTAL_MS: u32 = 1000;
-/// Master Yi **W — Meditate**: oyun içi kanal süresi (4 sn).
+/// Master Yi **W — Meditate**: in-game channel duration (4 s).
 pub const YI_W_MEDITATE_MS: u32 = 4000;
-/// Master Yi **E — Wuju Style**: oyun içi buff (5 sn).
+/// Master Yi **E — Wuju Style**: in-game buff (5 s).
 pub const YI_E_WUJU_MS: u32 = 5000;
-/// Master Yi **R — Highlander**: oyun içi buff (7 sn).
+/// Master Yi **R — Highlander**: in-game buff (7 s).
 pub const YI_R_HIGHLANDER_MS: u32 = 7000;
 
-/// Shaco **Q — Deceive**: oyun içi görünmezlik süresi (~3.5 sn).
+/// Shaco **Q — Deceive**: in-game invisibility duration (~3.5 s).
 pub const SHACO_Q_DECEIVE_MS: u32 = 3500;
-/// Shaco **W — Jack In The Box**: palyaço deploy animasyonu (~1.1 sn).
-/// (Fonksiyon içinde sabit; bilgi amaçlı.)
+/// Shaco **W — Jack In The Box**: clown deploy animation (~1.1 s).
+/// (Fixed inside the function; informational.)
 #[allow(dead_code)]
 pub const SHACO_W_JACK_MS: u32 = 1100;
-/// Shaco **E — Two-Shiv Poison**: zehir slow süresi (~2.5 sn).
+/// Shaco **E — Two-Shiv Poison**: poison slow duration (~2.5 s).
 pub const SHACO_E_POISON_MS: u32 = 2500;
-/// Shaco **R — Hallucinate**: klon ömrü (18 sn — uzun blok!).
+/// Shaco **R — Hallucinate**: clone lifetime (18 s — long block!).
 pub const SHACO_R_CLONE_MS: u32 = 18000;
 
-// ── Lux (ışık mage'i — sarı/altın/cyan) ──
-/// Lux **Q — Light Binding**: root süresi (~1.5 sn).
-/// (Fonksiyon içinde sabit; bilgi amaçlı.)
+// ── Lux (light mage — yellow/gold/cyan) ──
+/// Lux **Q — Light Binding**: root duration (~1.5 s).
+/// (Fixed inside the function; informational.)
 #[allow(dead_code)]
 pub const LUX_Q_BIND_MS: u32 = 1500;
-/// Lux **W — Prismatic Barrier**: kalkan + bumerang süresi (~3 sn).
+/// Lux **W — Prismatic Barrier**: shield + boomerang duration (~3 s).
 pub const LUX_W_BARRIER_MS: u32 = 3000;
-/// Lux **E — Lucent Singularity**: tekillik alanı (~5 sn).
+/// Lux **E — Lucent Singularity**: singularity field (~5 s).
 pub const LUX_E_SINGULARITY_MS: u32 = 5000;
-/// Lux **R — Final Spark**: dev lazer (~1 sn).
+/// Lux **R — Final Spark**: giant laser (~1 s).
 pub const LUX_R_FINAL_SPARK_MS: u32 = 1000;
 
-// ── Jinx (delikanlı ADC — pembe/turuncu/patlama) ──
-/// Jinx **Q — Switcheroo**: hızlı pembe rafale (~0.8 sn).
+// ── Jinx (chaotic ADC — pink/orange/explosion) ──
+/// Jinx **Q — Switcheroo**: fast pink burst (~0.8 s).
 #[allow(dead_code)]
 pub const JINX_Q_SWITCH_MS: u32 = 800;
-/// Jinx **W — Zap!**: uzun menzilli şok (~0.6 sn).
+/// Jinx **W — Zap!**: long-range shock (~0.6 s).
 #[allow(dead_code)]
 pub const JINX_W_ZAP_MS: u32 = 600;
-/// Jinx **E — Flame Chompers**: yere atılan ısırgan dişler (~1.5 sn).
+/// Jinx **E — Flame Chompers**: ground-placed biting teeth (~1.5 s).
 pub const JINX_E_CHOMPERS_MS: u32 = 1500;
-/// Jinx **R — Super Mega Death Rocket**: uçuş + patlama (~2 sn).
+/// Jinx **R — Super Mega Death Rocket**: flight + explosion (~2 s).
 pub const JINX_R_ROCKET_MS: u32 = 2000;
 
-// ── Ahri (charm mage'i — pembe/magenta) ──
-/// Ahri **Q — Orb of Deception**: orb gidiş+dönüş (~1.2 sn).
+// ── Ahri (charm mage — pink/magenta) ──
+/// Ahri **Q — Orb of Deception**: orb out+back (~1.2 s).
 #[allow(dead_code)]
 pub const AHRI_Q_ORB_MS: u32 = 1200;
-/// Ahri **W — Fox-Fire**: 3 yörünge alevi (~3 sn).
+/// Ahri **W — Fox-Fire**: 3 orbiting flames (~3 s).
 pub const AHRI_W_FOXFIRE_MS: u32 = 3000;
-/// Ahri **E — Charm**: pembe kalp çekim (~1.5 sn).
+/// Ahri **E — Charm**: pink heart pull (~1.5 s).
 pub const AHRI_E_CHARM_MS: u32 = 1500;
-/// Ahri **R — Spirit Rush**: 3 dash penceresi (~7 sn).
+/// Ahri **R — Spirit Rush**: 3 dash windows (~7 s).
 pub const AHRI_R_RUSH_MS: u32 = 7000;
 
-// ── Ezreal (arcane archer — mavi/cyan) ──
-/// Ezreal **Q — Mystic Shot**: mavi ok (~0.5 sn).
+// ── Ezreal (arcane archer — blue/cyan) ──
+/// Ezreal **Q — Mystic Shot**: blue bolt (~0.5 s).
 #[allow(dead_code)]
 pub const EZREAL_Q_SHOT_MS: u32 = 500;
-/// Ezreal **W — Essence Flux**: işaret süresi (~3.5 sn).
+/// Ezreal **W — Essence Flux**: mark duration (~3.5 s).
 pub const EZREAL_W_FLUX_MS: u32 = 3500;
-/// Ezreal **E — Arcane Shift**: blink + ok (~0.4 sn).
+/// Ezreal **E — Arcane Shift**: blink + bolt (~0.4 s).
 #[allow(dead_code)]
 pub const EZREAL_E_SHIFT_MS: u32 = 400;
-/// Ezreal **R — Trueshot Barrage**: dev mavi lazer (~1.5 sn).
+/// Ezreal **R — Trueshot Barrage**: giant blue laser (~1.5 s).
 pub const EZREAL_R_TRUESHOT_MS: u32 = 1500;
 
-// ── Thresh (ruh savaşçısı — yeşil alev) ──
-/// Thresh **Q — Death Sentence**: kanca menzili (~1.75 sn).
+// ── Thresh (soul warden — green flame) ──
+/// Thresh **Q — Death Sentence**: hook range (~1.75 s).
 #[allow(dead_code)]
 pub const THRESH_Q_HOOK_MS: u32 = 1750;
-/// Thresh **W — Dark Passage**: fener süresi (6 sn).
+/// Thresh **W — Dark Passage**: lantern duration (6 s).
 pub const THRESH_W_LANTERN_MS: u32 = 6000;
-/// Thresh **E — Flay**: süpürme darbesi (~1 sn).
+/// Thresh **E — Flay**: sweep strike (~1 s).
 #[allow(dead_code)]
 pub const THRESH_E_FLAY_MS: u32 = 1000;
-/// Thresh **R — The Box**: ruh hapishanesi (4 sn).
+/// Thresh **R — The Box**: soul prison (4 s).
 pub const THRESH_R_BOX_MS: u32 = 4000;
 
-// ── Themed (paylaşılan palette) efektleri için ortak süreler ──
-/// Themed W (sürdürülen kalkan/buff) süresi.
+// ── Shared durations for themed (shared palette) effects ──
+/// Themed W (sustained shield/buff) duration.
 pub const THEMED_W_MS: u32 = 3500;
-/// Themed R (ultimate) süresi.
+/// Themed R (ultimate) duration.
 pub const THEMED_R_MS: u32 = 4500;

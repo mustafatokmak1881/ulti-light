@@ -1,5 +1,5 @@
-//! Yeni görsel olay: nesil artır + ESP `c`; `c` ile sonraki satır **tek seri kilidinde** yazılır
-//! (tokio görevleri arasına başka `send_line` sıkışmasın).
+//! New visual event: bump generation + ESP `c`; the line after `c` is written under a **single serial lock**
+//! (so no other `send_line` can slip between tokio tasks).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

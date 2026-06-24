@@ -1,18 +1,18 @@
-//! Maç içi olaylar: **Q/W/E/R**, **oto atış (fiziksel hasar sayacı)**, can / mana eşikleri (`allgamedata`). **LCU değil** — yetenekler **`127.0.0.1:2999/liveclientdata/allgamedata`** CD/mana/olaylarından çıkarılır.
+//! In-match events: **Q/W/E/R**, **auto attack (physical damage counter)**, HP / mana thresholds (). **Not LCU** — abilities are derived from **** CD/mana/events.
 //!
-//! - **HTTPS 2999** — kısa aralıklı poll (bu API için resmi WebSocket yok). Varsayılan **`ULTI_LIGHT_GAME_POLL_MS=50`**; önceki örnekle farkları görmek için **`ULTI_LIGHT_GAME_DIFF_LOG=1`** (konsola `[GAME-DIFF]` satırları). MF Q/W/E **aynı tick’te birden fazla aday** olduğunda belirsizlik uyarısı: **`ULTI_LIGHT_UNCERTAIN_ABILITY_LOG=1`** → `[ABILITY-UNCERTAIN]`.
-//! - Şampiyon tema LED’i (`themed_ability_wire_line`) seriye yazıldığı anda **`spawn_gameplay_event_feed`** içi HTTP **süre dolana kadar durur** (`ability_serial_led_hold`); çakışmayı keser. Kapatmak için **`ULTI_LIGHT_GAME_POLL_HOLD_OFF=1`**.
-//! - Yetenek: CD sıfıra yakınken artış, “sıçrama” eşikleri, iç içe JSON’dan CD okuma; Q/W/E için ek sıçrama
-//!   ve (CD hâlâ ~0 görünürken) diğer slotlar sabitken **mana düşümü** ipucu (`QWE_MANA_CD_NOW_MAX` gecikmeli API için gevşek).
-//!   Master Yi **E**: mana yolu + CD bir arada tutulur; Wuju sık sık mana/CD göstermez → `abilities.E` JSON parmak izi ile toggle da yakalanır. R için ayrıca olay listesi + mana ipucu.
-//! - **Miss Fortune Q/W/E:** Aynı poll’da birden fazla `fire` ise aday listesi; **kenar (hazır→CD)**, sonra **en büyük Δ**, sonra (yeterince ayrışırsa) **mana düşümüne yakın tipik maliyet**. Hâlâ birden fazla aday eşitse **hiçbiri seçilmez**. **MF R olay-akışı + sürekli `Events` güncellenmesinde** küçük R CD gürültüsü ile sahte ulti oluşması kökünü kesmek için olay-ipucunu **ΔR CD ≥ `MF_R_CD_DELTA_MIN`** ile birlikte kullanıyoruz (`r_hint` tek başına QWE listesi silmeye yetmez). **E vs R:** `mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN` (~98) ile QWE mana/E sıçrama; R mana/CD ayrı.
-//! - **Oto atış:** `championStats` içinde `physicalDamageDealt` / `physicalDamageDealtToChampions` (varsa) artışı;
-//!   aynı tick’te yetenek algısı yoksa ve debounce geçtiyse olay üretilir (API’de alan yoksa sessiz kalır).
-//! - **Şampiyona vuruş:** `*DealtToChampions` + `totalDamageDealtToChampions` (varsa). Swiftplay / bazı modlarda bu alanlar **hiç gelmez** → vuruş LED’i devreye giremez; isteğe bağlı yedek: `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` (tüm hedeflere hasar, minyon gürültüsü olabilir).
-//! - **Cooldown yok:** `abilities` içinde CD alanı yoksa tüm CD’ler 0 kalır; Master Yi için **mana maliyeti + öncelik** ile tek slot tahmini (Wuju / Swiftplay).
-//! - Q/W/E ve R için **mana düşümü** ipuçları yalnızca `resourceType == MANA` iken kullanılır; Yasuo (WIND/flow)
-//!   gibi kaynaklarda `resourceValue` oynayınca yanlış yetenek + “ateşte LED yok” (yetenek sanılıp AA kesilir) oluşmaz.
-//! - **Recall:** Snapshot (`isRecalling`/`isBacking`…) + olay akışı; oyuncu adı ile eşleşmezse yerelleştirme yüzünden bile summoner/`riotId` string’leri denenir.
+//! - **HTTPS 2999** — short-interval poll (no official WebSocket for this API). Default ****; use **** to print [GAME-DIFF] lines vs the previous sample. When MF Q/W/E has **multiple candidates in the same tick**, uncertainty warning: **** → [ABILITY-UNCERTAIN].
+//! - Champion theme LED (): when written to serial, HTTP inside **** **pauses until the hold expires** (); prevents collisions. Disable with ****.
+//! - Abilities: CD increase near zero, spike thresholds, nested JSON CD reads; extra Q/W/E spikes
+//!   and (while CD still reads ~0) **mana drop** hints when other slots are stable ( is relaxed for delayed API).
+//!   Master Yi **E**: mana path + CD kept together; Wuju often omits mana/CD → toggle also caught via  JSON fingerprint. R also uses event list + mana hint.
+//! - **Miss Fortune Q/W/E:** Multiple fire in one poll → candidate list; **edge (ready→CD)**, then **largest Δ**, then (if separated enough) **typical cost near mana drop**. If multiple candidates still tie, **none is chosen**. For **MF R event feed + continuous Events updates**, combine event hint with **ΔR CD ≥ ** to stop fake ults from small R CD noise ( alone cannot clear the QWE list). **E vs R:** QWE mana/E spikes use  (~98); R uses separate mana/CD.
+//! - **Auto attack:** increase in  /  inside  (if present);
+//!   emits when no ability detected in the same tick and debounce elapsed (silent if API fields missing).
+//! - **Champion hit:** *DealtToChampions +  (if present). In Swiftplay / some modes these fields **never arrive** → strike LED cannot fire; optional fallback:  (damage to all targets, minion noise possible).
+//! - **No cooldown:** if  lacks CD fields, all CDs stay 0; for Master Yi use **mana cost + priority** for single-slot guess (Wuju / Swiftplay).
+//! - Q/W/E and R **mana drop** hints only when ; on resources like Yasuo (WIND/flow),
+//!   changing  would cause wrong ability + no LED on cast (ability assumed, AA suppressed).
+//! - **Recall:** snapshot (/…) + event feed; if player name mismatches, still tries summoner/ strings due to localization.
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,49 +40,49 @@ use crate::services::champions::helpers::{
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const PLAYER_SUMMONER_SPELLS: &str = "https://127.0.0.1:2999/liveclientdata/playersummonerspells";
 const ABILITY_KEYS: [&str; 4] = ["Q", "W", "E", "R"];
-/// “Hazır” kabulü (API float + bir tick gecikme).
+/// Treat as "ready" (API float + one-tick delay).
 const CD_EPS: f64 = 0.08;
-/// Önceki CD küçükken, bir karede büyük artış = kullanım (0 okuması kaçtıysa).
+/// Previous CD was small, large jump in one frame = cast (missed zero read).
 const CD_SPIKE_PREV_MAX: f64 = 0.35;
 const CD_SPIKE_DELTA_MIN: f64 = 0.55;
 const CD_SPIKE_NOW_MIN: f64 = 0.45;
-/// Q/W/E: CD bir karede küçük artışla gelir (API gecikmesi); R’de genel `CD_SPIKE_*` + ult kuralları.
+/// Q/W/E: CD arrives as a small single-frame increase (API delay); R uses general `CD_SPIKE_*` + ult rules.
 const QWE_SPIKE_PREV_MAX: f64 = 1.6;
 const QWE_SPIKE_DELTA_MIN: f64 = 0.18;
 const QWE_SPIKE_NOW_MIN: f64 = 0.28;
-/// Q/W/E: API CD ~0 iken mana düşümü (diğer slotların CD’si bu tick’te sıçramadan).
+/// Q/W/E: mana drop while API CD ~0 (other slots' CD did not spike this tick).
 const QWE_MANA_DROP_MIN: f64 = 38.0;
 const QWE_MANA_DROP_MAX: f64 = 118.0;
-/// Q/W/E mana ipucu: API’de CD hâlâ çok küçük kabulü (Live Client bazen bir tick geciktirir).
+/// Q/W/E mana hint: still treat API CD as very small (Live Client sometimes lags one tick).
 const QWE_MANA_CD_NOW_MAX: f64 = 0.55;
-/// E slotu için mana ipucu alt sınırı (Q/W’den düşük maliyetli E’ler; örn. Master Yi Wuju ~50).
+/// E-slot mana hint floor (lower-cost E than Q/W; e.g. Master Yi Wuju ~50).
 const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
-/// R: ulti ile birlikte görülen tipik tek tick mana düşümü alt sınırı (genel şampiyonlar).
+/// R: typical single-tick mana drop floor seen with ult (generic champions).
 const R_MANA_DROP_MIN: f64 = 90.0;
 
 const AA_DAMAGE_STAT_KEYS: [&str; 2] =
     ["physicalDamageDealt", "physicalDamageDealtToChampions"];
-/// Tek poll’da “fiziksel hasar arttı” eşiği (gürültü / kayan nokta).
+/// Single-poll "physical damage increased" threshold (noise / floating point).
 const AA_DAMAGE_DELTA_MIN: f64 = 2.5;
-/// Aynı tick’te birleşen çok büyük sıçramaları atış sayma (yetenek burst vb.).
+/// Do not count as auto attack when huge spikes merge in one tick (ability burst etc.).
 const AA_DAMAGE_DELTA_MAX: f64 = 900.0;
-/// Ardışık oto-atış LED’leri arası minimum süre.
+/// Minimum time between consecutive auto-attack LEDs.
 const AA_DEBOUNCE: Duration = Duration::from_millis(170);
-/// Aynı skill için tekrar LED tetiklerini filtrele.
+/// Filter repeat LED triggers for the same skill.
 const ABILITY_DEBOUNCE: Duration = Duration::from_millis(120);
-/// Yi **Meditate (W)**: kanal süresince mana sürekli azalır → aynı slotta mana‑path tekrar `fire`; seri iki `YW` ve uzun görünüm.
-/// Firmware YI_W_MEDITATE_MS (4000) + ufak pay.
+/// Yi **Meditate (W)**: mana drains continuously during channel → same slot mana-path fires again; back-to-back `YW` and long display.
+/// Firmware YI_W_MEDITATE_MS (4000) + small margin.
 const YI_W_LED_DEBOUNCE: Duration = Duration::from_millis(4100);
 const RECALL_LED_DEBOUNCE: Duration = Duration::from_millis(2500);
-/// CD’siz modda mana düşümü bazen birkaç tick’e bölünür (~12 + ~38 vb.); Yi tahmini için toplama penceresi.
+/// In no-CD modes mana drop may split across ticks (~12 + ~38 etc.); accumulation window for Yi inference.
 const YI_MANA_ACC_WINDOW: Duration = Duration::from_millis(220);
-/// Şampiyona hasar sayaç artışı (minion hariç); DoT gürültüsünü kesmek için alt sınır.
+/// Champion damage counter increase (excluding minions); floor to cut DoT noise.
 const STRIKE_DELTA_MIN: f64 = 2.0;
 const STRIKE_DELTA_MAX: f64 = 4000.0;
 const STRIKE_DEBOUNCE: Duration = Duration::from_millis(95);
-/// Themali MF/Yi LED’inden sonra **`ChampionStrike`** — `crate::services::champions::THEMED_POST_ABILITY_STRIKE_SUPPRESS`
-/// kullanılıyor (`update` içi).
-/// `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1` iken fizik+büyü+gerçek toplam hasar (minyon dahil) eşiği.
+/// After themed MF/Yi LED, suppress **`ChampionStrike`** — `crate::services::champions::THEMED_POST_ABILITY_STRIKE_SUPPRESS`
+/// (inside `update`).
+/// When `ULTI_LIGHT_STRIKE_TOTAL_DEALT=1`: phys+magic+true total damage threshold (minions included).
 const STRIKE_TOTAL_DEALT_DELTA_MIN: f64 = 45.0;
 
 #[inline]
@@ -134,7 +134,7 @@ impl AbilitySlot {
 
 }
 
-/// Klavye **D** / **F** yuvaları (çoğunlukla sol/sağ büyücü; API’de genelde birinci / ikinci büyücü).
+/// Keyboard **D** / **F** slots (usually left/right summoner; API is typically first / second summoner).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SummonerSlot {
     D,
@@ -162,21 +162,21 @@ impl SummonerSlot {
 pub enum GameplayEvent {
     AbilityCast {
         slot: AbilitySlot,
-        /// Maç içi themali NeoPixel: MF `Q`…`R`, Master Yi `YQ`…`YR`; `None` ise sadece konsol.
+        /// In-match themed NeoPixel: MF `Q`…`R`, Master Yi `YQ`…`YR`; `None` = console only.
         champion_led: ChampionLedVisual,
     },
-    /// Sağ tık / oto atış ipucu (`physicalDamageDealt*`).
+    /// Right-click / auto-attack hint (`physicalDamageDealt*`).
     BasicAttack,
-    /// Recall kanalı / eve dönüş (Live Client olayı veya `recall` alanı yükselen kenar).
+    /// Recall channel / return to base (Live Client event or rising edge on `recall` field).
     RecallStarted,
-    /// Şampiyonlara verilen toplam hasar arttı (minyona değil).
+    /// Total damage to champions increased (not to minions).
     ChampionStrike,
     Died,
     HpLow { pct: u8 },
     HpRecovered { pct: u8 },
     ManaLow { pct: u8 },
     ManaRecovered { pct: u8 },
-    /// Büyücü D veya F kullanımı (CD yükselen kenar / sıçrama); konsolda loglanır, NeoPixel yok.
+    /// Summoner D or F cast (CD rising edge / spike); logged to console, no NeoPixel.
     SummonerCast {
         slot: SummonerSlot,
         champion_led: ChampionLedVisual,
@@ -364,35 +364,35 @@ struct GameMachine {
     cd_warmed_up: bool,
     last_mp: f64,
     last_hp: f64,
-    /// İşlenmiş en yüksek `events.Events[].EventID` (R ipucu + recall taraması).
+    /// Highest processed `events.Events[].EventID` (R hint + recall scan).
     last_event_id: i64,
     first_sample: bool,
     hp_low: bool,
     dead: bool,
     mana_low: bool,
-    /// `physicalDamageDealt*` en yüksek değeri (yoksa `None` = oto atış devre dışı).
+    /// Peak `physicalDamageDealt*` value (`None` = auto attack disabled).
     last_physical_damage: Option<f64>,
     last_basic_attack_led: Option<Instant>,
     last_ability_led: [Option<Instant>; 4],
     last_damage_to_champions: Option<f64>,
     last_champion_strike_led: Option<Instant>,
-    /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT` yedeği: tüm hedeflere toplam hasar.
+    /// `ULTI_LIGHT_STRIKE_TOTAL_DEALT` fallback: total damage to all targets.
     last_total_damage_dealt: Option<f64>,
-    /// Swiftplay: mana maliyeti birden fazla örneklemde bölünür → Yi için kısa süreli toplam.
+    /// Swiftplay: mana cost split across samples → short-lived sum for Yi.
     yi_mana_acc: f64,
     yi_mana_acc_since: Option<Instant>,
     recall_flag_prev: bool,
     last_recall_led: Option<Instant>,
-    /// İlk başarılı `events.Events` görülünce max EventID yazılır — geçmiş olaylar recall olarak tekrar oynanmaz.
+    /// On first successful `events.Events`, max EventID is set — past events are not replayed as recall.
     events_bootstrapped: bool,
-    /// Ardışık poll karşılaştırması (`ULTI_LIGHT_GAME_DIFF_LOG`).
+    /// Consecutive poll comparison (`ULTI_LIGHT_GAME_DIFF_LOG`).
     diff_prev: Option<GameDiffSnapshot>,
     yi_e_fp_initialized: bool,
     last_yi_e_fingerprint: u64,
-    /// Büyücü D (0) / F (1) kalan CD (yetenek CD’si ile aynı `ability_cooldown` ailesi).
+    /// Summoner D (0) / F (1) remaining CD (same `ability_cooldown` family as abilities).
     last_sum_cd: [f64; 2],
     last_summoner_led: [Option<Instant>; 2],
-    /// Themali yetenek LED (MF / Master Yi) tetiklendi — `ChampionStrike` kısa süre bastırılır.
+    /// Themed ability LED (MF / Master Yi) fired — `ChampionStrike` suppressed briefly.
     last_themed_champion_ability_led_at: Option<Instant>,
 }
 
@@ -467,8 +467,8 @@ impl GameMachine {
             if !ability_fired {
                 self.detect_basic_attack_damage(json, &mut out);
             }
-            // Büyücü D/F önce: aynı örneklemde hasar artışı `ChampionStrike` üretirse MF LED iki kez
-            // (summoner görevi + kılıç) binmesin diye `last_themed_champion_ability_led_at` güncel kalsın.
+            // Summoner D/F first: if damage increase in same sample would emit `ChampionStrike`, keep
+            // `last_themed_champion_ability_led_at` current so MF LED does not double (summoner + sword).
             self.detect_summoner_casts(json, summoner_spell_doc, &mut out);
             self.detect_champion_strike(json, &mut out);
             self.last_cd = cds;
@@ -478,7 +478,7 @@ impl GameMachine {
         self.last_hp = current_hp;
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
-        // Aynı örneklemde hem themali yetenek hem kılıç aynı tick’te — LED çift tepki / MF+Yi bastırması.
+        // Themed ability and sword in same sample/tick — suppress double LED / MF+Yi overlap.
         if out.iter().any(|e| {
             match e {
                 GameplayEvent::AbilityCast {
@@ -526,8 +526,8 @@ impl GameMachine {
         let w_cd_spiked = yi_w_cd_spiked(self.last_cd[1], cds[1]);
         let w_on_cd = yi_w_on_cooldown(cds[1]);
         let cds_flaky = abilities_cds_unreliable(&levels, &cds);
-        // Bazı istemcilerde CD alanı yok sayılırken `ability_cooldown` yine de küçük çöp >0 okuyabiliyor →
-        // WujuStyle varken mana yolunu her zaman kullan (Swiftplay / Yi E).
+        // Some clients ignore CD fields but `ability_cooldown` still reads small garbage >0 →
+        // always use mana path when WujuStyle present (Swiftplay / Yi E).
         let yi_mana_path = use_mana_drop_hints
             && is_master_yi_for_mana_infer(json)
             && (cds_flaky || has_wuju_style_e(json));
@@ -564,7 +564,7 @@ impl GameMachine {
 
         let champ_led = champion_led_for_active(json);
 
-        // Miss Fortune: aynı poll’da Q/W/E birden `fire` → aday listesi; `mf_pick_best_qwe_candidate` yalnızca net tek kazanan varsa seçer.
+        // Miss Fortune: Q/W/E all `fire` in same poll → candidate list; `mf_pick_best_qwe_candidate` picks only with a clear single winner.
         let mf_r_cd_tick = active_player_is_miss_fortune(json)
             && levels[3] > 0
             && self.last_cd[3] <= MF_R_CD_PREV_READY_MAX
@@ -608,7 +608,7 @@ impl GameMachine {
                     && mana_lost >= mana_min
                     && mana_lost <= QWE_MANA_DROP_MAX
                     && others_ok;
-                // MF R ~100 mana: aynı tick’te E (yüksek mana) ipucu R sanılıyordu.
+                // MF R ~100 mana: same tick E (high mana) hint was mistaken for R.
                 let mf_mana_looks_like_r = active_player_is_miss_fortune(json)
                     && mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN;
                 fire |= qwe_mana_hint && !mf_mana_looks_like_r;
@@ -628,8 +628,8 @@ impl GameMachine {
                 {
                     fire = true;
                 }
-                // MF: yeni Events her tick’te; R sıfırdayken küçük gürültü `nr> eps` ulti sanıyor → QWE adayları silinirdi.
-                // Yi: Meditate (W) aynı örneklemde Events güncellenir; MF’deki gibi anlamlı ΔR CD olmadan R ipucu kullanma.
+                // MF: new Events every tick; small noise at R zero `nr> eps` looked like ult → QWE candidates cleared.
+                // Yi: Events update in same sample as Meditate (W); like MF, no R hint without meaningful ΔR CD.
                 let r_ev_hint = if active_player_is_miss_fortune(json) {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
                 } else if yi_mana_path {
@@ -646,7 +646,7 @@ impl GameMachine {
                 fire = mana_fire || fire;
             }
 
-            // MF: ~R mana düşümünde E sıçraması API gecikmesinde R’den önce geliyor; yalnızca gerçek hazır→CD kenarı.
+            // MF: on ~R mana drop, E spike from API delay arrives before R; only real ready→CD edge.
             if active_player_is_miss_fortune(json)
                 && i == 2
                 && use_mana_drop_hints
@@ -683,7 +683,7 @@ impl GameMachine {
 
             if fire {
                 if active_player_is_miss_fortune(json) && i == 3 {
-                    // R `can_emit` false olsa da QWE kazananı basılmasın (debounce + E mana-ipucu).
+                    // Do not emit QWE winner even if R `can_emit` false (debounce + E mana hint).
                     mf_qwe_clear_for_r = true;
                 }
                 if active_player_is_miss_fortune(json) && i <= 2 {
@@ -736,12 +736,12 @@ impl GameMachine {
                 Some((wi, wd, we)) => {
                     let slot_ch = ['Q', 'W', 'E'][wi];
                     println!(
-                        "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçilen={} (ΔCD={:.3}, hazır→CD kenarı={})",
+                        "[ABILITY-UNCERTAIN] MF: {} QWE candidates in same poll → picked={} (ΔCD={:.3}, ready→CD edge={})",
                         mf_qwe_same_tick_fire_count, slot_ch, wd, we
                     );
                 }
                 None => println!(
-                    "[ABILITY-UNCERTAIN] MF: aynı poll’da {} QWE adayı → seçim yok (eşikler eşit, varsayılan yok)",
+                    "[ABILITY-UNCERTAIN] MF: {} QWE candidates in same poll → no pick (tied thresholds, no default)",
                     mf_qwe_same_tick_fire_count
                 ),
             }
@@ -767,7 +767,7 @@ impl GameMachine {
         }
     }
 
-    /// Yi WujuStyle (E): toggle bazen CD/mana ipucu göstermez — `abilities.E` JSON özeti değişince tetikle.
+    /// Yi WujuStyle (E): toggle sometimes shows no CD/mana hint — fire when `abilities.E` JSON summary changes.
     fn detect_yi_wuju_e_fingerprint(
         &mut self,
         json: &Value,
@@ -814,7 +814,7 @@ impl GameMachine {
         }
     }
 
-    /// Büyücü D/F: kalan CD artışı (Flash ~300 sn; yeteneklerle aynı spike eşikleri).
+    /// Summoner D/F: remaining CD increase (Flash ~300 s; same spike thresholds as abilities).
     fn detect_summoner_casts(
         &mut self,
         json: &Value,
@@ -854,7 +854,7 @@ impl GameMachine {
         self.last_sum_cd = cur;
     }
 
-    /// `physicalDamageDealt*` artışı; API’de alan yoksa veya aynı tick’te yetenek varsa (çağıran dışarıda) çağrılmaz.
+    /// `physicalDamageDealt*` increase; not called if API field missing or ability in same tick (caller checks).
     fn detect_basic_attack_damage(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
         let stats = match json
             .get("activePlayer")
@@ -896,7 +896,7 @@ impl GameMachine {
         out.push(GameplayEvent::BasicAttack);
     }
 
-    /// Şampiyona toplam hasar (fizik+büyü+gerçek) arttı → kılıç efekti.
+    /// Total damage to champions (phys+magic+true) increased → sword effect.
     fn detect_champion_strike(&mut self, json: &Value, out: &mut Vec<GameplayEvent>) {
         let led = champion_led_for_active(json);
         if champions_needs_led_theme(led) {
@@ -973,7 +973,7 @@ impl GameMachine {
     }
 }
 
-/// Recall olayları + R ipucu: `prev_cursor`’dan büyük tüm kayıtlar recall için taranır; `last_event_id` listenin global max EventID’sine çıkarılır.
+/// Recall events + R hint: scan all records with EventID > `prev_cursor`; `last_event_id` advances to global max EventID.
 fn process_event_feed_for_r_and_recall(
     json: &Value,
     machine: &mut GameMachine,
@@ -1045,7 +1045,7 @@ fn event_name_hints_recall_start(ev: &Value) -> bool {
         || l.contains("backing")
 }
 
-/// Bazı patch’lerde recall sadece `EventName` dışında (örn. hamename / spell kimliği) görünür.
+/// On some patches recall appears outside `EventName` only (e.g. raw name / spell id).
 fn event_feed_object_hints_recall(ev: &Value) -> bool {
     if ev
         .get("EventName")
@@ -1074,7 +1074,7 @@ fn event_feed_object_hints_recall(ev: &Value) -> bool {
 }
 
 fn lowercase_json_truthy_kv(hay: &str, key_lower: &str) -> bool {
-    // `hay` küçük harf; camelCase anahtarlar da küçük harfe düşürülmüş kesitte aranır.
+    // `hay` is lowercase; camelCase keys are searched in the lowercased slice.
     if !hay.contains(key_lower) {
         return false;
     }
@@ -1082,7 +1082,7 @@ fn lowercase_json_truthy_kv(hay: &str, key_lower: &str) -> bool {
         || hay.contains(&format!("\"{key_lower}\": true"))
 }
 
-/// `activePlayer` + eşleşen `allPlayers` satırı — yanlışlıkla takım arkadaşının recall’ını yakalamayı azaltır.
+/// `activePlayer` + matching `allPlayers` row — reduces catching a teammate's recall by mistake.
 fn focal_player_recall_snapshot_lc(json: &Value) -> String {
     let mut parts: Vec<u8> = Vec::with_capacity(24_576);
     if let Some(ap) = json.get("activePlayer") {
@@ -1177,7 +1177,7 @@ fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
         if actor.trim().eq_ignore_ascii_case(me.trim()) {
             return true;
         }
-        // Yerelleştirilmiş `championName` (örn. TR) ile etkinlikteki isim sık uyumsuz; summoner’a düş.
+        // Localized `championName` (e.g. TR) often mismatches event name; fall back to summoner.
     }
     let aliases = active_aliases_for_match(json);
     if !aliases.is_empty() {
@@ -1269,7 +1269,7 @@ fn recall_signal_truthy(v: &Value) -> bool {
 }
 
 
-/// Oto atış ipucu: Riot bazen yalnızca birini doldurur; varsa en büyük değeri kullan.
+/// Auto-attack hint: Riot sometimes fills only one field; use the largest value if present.
 fn max_physical_damage_stats(stats: &Value) -> Option<f64> {
     let mut best: Option<f64> = None;
     for k in AA_DAMAGE_STAT_KEYS {
@@ -1377,7 +1377,7 @@ fn summoner_extra_http_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// Live Client `playersummonerspells` için sorgu adı (`summonerName` uyumsuzsa `riotId` / `game#tag`).
+/// Query name for Live Client `playersummonerspells` (`riotId` / `game#tag` if `summonerName` mismatches).
 fn active_player_summoner_query_name(json: &Value) -> Option<String> {
     let ap = json.get("activePlayer")?;
     if let Some(s) = ap.get("summonerName").and_then(|v| v.as_str()) {
@@ -1448,7 +1448,7 @@ fn merge_max_summoner_cds(acc: &mut [f64; 2], b: &[f64; 2]) {
     }
 }
 
-/// Tek düğüm: `[spell, spell]`, `summonerSpells`, `summonerSpellOne`/`Two`, vb.
+/// Single node: `[spell, spell]`, `summonerSpells`, `summonerSpellOne`/`Two`, etc.
 fn summoner_cds_from_container(container: &Value) -> [f64; 2] {
     let mut out = [0.0f64; 2];
 
@@ -1530,7 +1530,7 @@ fn summoner_cds_from_container(container: &Value) -> [f64; 2] {
     out
 }
 
-/// `playersummonerspells` yanıtı: düzen bilinmiyorsa anahtar adında `summoner`/`spell` geçen ilk iki alt nesne.
+/// `playersummonerspells` response: if layout unknown, first two child objects whose key contains `summoner`/`spell`.
 fn summoner_cds_from_endpoint_doc(doc: &Value) -> [f64; 2] {
     let base = summoner_cds_from_container(doc);
     if base.iter().any(|&x| x > 0.0) {
@@ -1564,7 +1564,7 @@ fn summoner_cds_from_endpoint_doc(doc: &Value) -> [f64; 2] {
     }
 }
 
-/// İlk büyücü = **D**, ikinci = **F**; kaynaklar birleştirilir (`max` per slot).
+/// First summoner = **D**, second = **F**; sources merged (`max` per slot).
 fn read_summoner_spell_cds(json: &Value, summoner_endpoint: Option<&Value>) -> [f64; 2] {
     let mut out = [0.0f64; 2];
 
@@ -1663,7 +1663,7 @@ fn ability_level(ab: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Tüm olası CD alanlarından **kalan süre** için en güvenilir büyük değer.
+/// Most reliable large value for **remaining time** across all possible CD fields.
 fn ability_cooldown(ab: &Value) -> f64 {
     let mut best = 0.0f64;
     let explicit = [
@@ -1754,7 +1754,7 @@ fn game_poll_hold_during_ability_led_enabled() -> bool {
     )
 }
 
-/// Seri ile gönderilen yetenek satırına karşılık LED süresi (`esp32c3-neopixel` ile eşleşmeli).
+/// LED duration matching ability line sent on serial (must match `esp32c3-neopixel`).
 #[must_use]
 pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     let s = line.trim();
@@ -1765,26 +1765,26 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
         match prefix {
             b'Y' => {
                 return match slot {
-                    // run_yi_alpha_strike: 4 darbe × 125 ms ≈ 500 ms + pay
+                    // run_yi_alpha_strike: 4 hits × 125 ms ≈ 500 ms + margin
                     b'Q' => Some(Duration::from_millis(600)),
-                    // YI_W_MEDITATE_MS (4000) + pay
+                    // YI_W_MEDITATE_MS (4000) + margin
                     b'W' => Some(Duration::from_millis(4100)),
-                    // YI_E_WUJU_MS (5000) + pay
+                    // YI_E_WUJU_MS (5000) + margin
                     b'E' => Some(Duration::from_millis(5100)),
-                    // YI_R_HIGHLANDER_MS (7000) + pay
+                    // YI_R_HIGHLANDER_MS (7000) + margin
                     b'R' => Some(Duration::from_millis(7100)),
                     _ => None,
                 };
             }
             b'S' => {
                 return match slot {
-                    // SHACO_Q_DECEIVE_MS (3500) — görünmezlik süresi + pay
+                    // SHACO_Q_DECEIVE_MS (3500) — invisibility duration + margin
                     b'Q' => Some(Duration::from_millis(3600)),
-                    // SHACO_W_JACK_MS (1100) — kutu deploy animasyonu + pay
+                    // SHACO_W_JACK_MS (1100) — box deploy animation + margin
                     b'W' => Some(Duration::from_millis(1200)),
-                    // SHACO_E_POISON_MS (2500) — zehir slow süresi + pay
+                    // SHACO_E_POISON_MS (2500) — poison slow duration + margin
                     b'E' => Some(Duration::from_millis(2600)),
-                    // SHACO_R_CLONE_MS (18000) — klon ömrü + pay
+                    // SHACO_R_CLONE_MS (18000) — clone lifetime + margin
                     b'R' => Some(Duration::from_millis(18100)),
                     _ => None,
                 };
@@ -1839,8 +1839,8 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
                     _ => None,
                 };
             }
-            // Themed efektli şampiyonların ortak hold süreleri:
-            //   themed Q ≈ 280 ms, W ≈ 3500 ms, E ≈ 350 ms, R ≈ 4500 ms (+ pay)
+            // Shared hold durations for themed-effect champions:
+            //   themed Q ≈ 280 ms, W ≈ 3500 ms, E ≈ 350 ms, R ≈ 4500 ms (+ margin)
             // Annie, Brand, Veigar, Ashe, Caitlyn, Vayne, Diana, Morgana, Sona, Janna, Lulu
             b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z' => {
                 return match slot {
@@ -1856,13 +1856,13 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     }
     if s.len() == 1 {
         return match s.as_bytes()[0].to_ascii_uppercase() {
-            // MF Q (run_mf_double_up): 2 darbe × 85 ms ≈ 170 ms + pay
+            // MF Q (run_mf_double_up): 2 hits × 85 ms ≈ 170 ms + margin
             b'Q' => Some(Duration::from_millis(220)),
-            // MF W (run_blip): kısa flaş
+            // MF W (run_blip): short flash
             b'W' => Some(Duration::from_millis(120)),
-            // MF_E_RAIN_MS + pay
+            // MF_E_RAIN_MS + margin
             b'E' => Some(Duration::from_millis(2100)),
-            // MF_R_RAIN_MS + pay
+            // MF_R_RAIN_MS + margin
             b'R' => Some(Duration::from_millis(3100)),
             _ => None,
         };
@@ -1870,7 +1870,7 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     None
 }
 
-/// LED yetenek süresi boyunca 2999 polling’ini uzat (`hold_until` = en geç bitecek an).
+/// Extend 2999 polling for LED ability duration (`hold_until` = latest end time).
 pub fn game_poll_extend_hold(hold_until: &Arc<Mutex<Option<Instant>>>, hold: Duration) {
     let end = Instant::now() + hold;
     let mut g = hold_until.lock().unwrap();

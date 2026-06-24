@@ -6,7 +6,7 @@ use crate::timing::{blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
-/// Make It Rain / Bullet Time: sönüm + damlacıklar + sis. `allow_preempt`: yeni satır gelince kesilir.
+/// Make It Rain / Bullet Time: decay + droplets + mist. `allow_preempt`: interrupted when a new line arrives.
 pub fn run_rain<W, F>(
     led: &mut W,
     delay: &Delay,

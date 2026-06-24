@@ -1,4 +1,4 @@
-//! Idle ambient tema (`i0`…`i9`) — ESP firmware ile eşleşmeli.
+//! Idle ambient themes (`i0`…`i9`) — must match ESP firmware.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -10,59 +10,59 @@ static THEME: AtomicU8 = AtomicU8::new(0);
 pub struct IdleThemeMeta {
     pub id: u8,
     pub name: &'static str,
-    /// Arayüz önizleme rengi (#RRGGBB).
+    /// UI preview color (#RRGGBB).
     pub preview_hex: &'static str,
 }
 
 pub const IDLE_THEMES: [IdleThemeMeta; 10] = [
     IdleThemeMeta {
         id: 0,
-        name: "Alacakaranlık",
+        name: "Twilight",
         preview_hex: "#3a7590",
     },
     IdleThemeMeta {
         id: 1,
-        name: "Kehribar",
+        name: "Amber",
         preview_hex: "#c46e1a",
     },
     IdleThemeMeta {
         id: 2,
-        name: "Gün batımı",
+        name: "Sunset",
         preview_hex: "#c44a28",
     },
     IdleThemeMeta {
         id: 3,
-        name: "Bal",
+        name: "Honey",
         preview_hex: "#c9a030",
     },
     IdleThemeMeta {
         id: 4,
-        name: "Yosun",
+        name: "Moss",
         preview_hex: "#3d8a45",
     },
     IdleThemeMeta {
         id: 5,
-        name: "Orkide",
+        name: "Orchid",
         preview_hex: "#8a4a9a",
     },
     IdleThemeMeta {
         id: 6,
-        name: "Gül",
+        name: "Rose",
         preview_hex: "#b84a62",
     },
     IdleThemeMeta {
         id: 7,
-        name: "Buz",
+        name: "Frost",
         preview_hex: "#5a98b0",
     },
     IdleThemeMeta {
         id: 8,
-        name: "Lavanta",
+        name: "Lavender",
         preview_hex: "#7a68a8",
     },
     IdleThemeMeta {
         id: 9,
-        name: "Mercan",
+        name: "Coral",
         preview_hex: "#c87050",
     },
 ];

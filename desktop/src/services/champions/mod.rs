@@ -1,9 +1,9 @@
-//! Şampiyon başına doğrulama + Miss Fortune karmaşık seçimi (2999 polling).
+//! Per-champion validation + Miss Fortune complex selection (2999 polling).
 //!
-//! Özel (hand-tuned) efektler: MF (`Q…R`), Master Yi (`YQ…YR`), Shaco (`SQ…SR`),
+//! Custom (hand-tuned) effects: MF (`Q…R`), Master Yi (`YQ…YR`), Shaco (`SQ…SR`),
 //! Lux (`LQ…LR`), Jinx (`JQ…JR`), Ahri (`HQ…HR`), Ezreal (`XQ…XR`), Thresh (`TQ…TR`).
 //!
-//! Themed (paylaşılan palette efektleri):
+//! Themed (shared palette effects):
 //! - FIRE: Annie (`NQ…NR`), Brand (`OQ…OR`)
 //! - ICE: Ashe (`FQ…FR`), Janna (`IQ…IR`)
 //! - SHADOW: Veigar (`GQ…GR`), Vayne (`VQ…VR`), Morgana (`PQ…PR`)
@@ -60,7 +60,7 @@ pub use master_yi::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChampionLedVisual {
     None,
-    // Hand-tuned özel efektler
+    // Hand-tuned custom effects
     MissFortune,
     MasterYi,
     Shaco,
@@ -147,7 +147,7 @@ pub fn themed_ability_wire_line(led: ChampionLedVisual, slot_index: usize) -> Op
     let ix = slot_index.min(3);
     match led {
         ChampionLedVisual::None => None,
-        // Hand-tuned özel efektler
+        // Hand-tuned custom effects
         ChampionLedVisual::MissFortune => Some(["Q", "W", "E", "R"][ix]),
         ChampionLedVisual::MasterYi => Some(["YQ", "YW", "YE", "YR"][ix]),
         ChampionLedVisual::Shaco => Some(["SQ", "SW", "SE", "SR"][ix]),

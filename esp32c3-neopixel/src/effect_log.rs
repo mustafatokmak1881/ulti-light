@@ -1,4 +1,4 @@
-//! `[EFFECT] esp START/END …` — kısa host olayı izleri.
+//! `[EFFECT] esp START/END …` — short host event traces.
 
 use esp_println::println;
 

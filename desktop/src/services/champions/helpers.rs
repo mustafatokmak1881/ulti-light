@@ -1,4 +1,4 @@
-//! JSON içinden yetenek / şampiyon satırı (şampiyon modülleri ortak kullanır).
+//! Ability / champion row helpers from JSON (shared by champion modules).
 use serde_json::Value;
 
 pub(crate) fn live_player_row_matches_active(pl: &Value, ap: &Value) -> bool {

@@ -1,5 +1,5 @@
 pub const LINE_CAP: usize = 192;
-/// Tam satır kuyruğu: tek `pending` yerine FIFO — aynı `drain` içinde `A\nc\n` gibi dizilerde son satır bir öncekini silmez.
+/// Complete-line queue: FIFO instead of a single `pending` — in one `drain`, sequences like `A\nc\n` no longer drop the prior line.
 pub const LINE_QUEUE_CAP: usize = 16;
 
 #[inline]
@@ -30,7 +30,7 @@ pub fn ascii_upper_byte(b: u8) -> u8 {
     }
 }
 
-/// Seri satır biriktirme (ana döngü + animasyon içi RX poll ortak).
+/// Serial line accumulation (shared by main loop + in-animation RX poll).
 pub struct LineAccumulator {
     line: [u8; LINE_CAP],
     len: usize,
@@ -74,13 +74,13 @@ impl LineAccumulator {
         self.q_count -= 1;
     }
 
-    /// Tamamlanmış satır kuyruğunda bekleyen var mı (animasyon kes / milestone vb.).
+    /// Whether the completed-line queue has a pending entry (animation cut / milestone, etc.).
     #[inline]
     pub fn has_pending_line(&self) -> bool {
         self.q_count > 0
     }
 
-    /// Kuyruğun başındaki tam satırı çıkarmadan kopyalar.
+    /// Copy the front complete line without dequeuing.
     #[must_use]
     pub fn peek_front_line(&self, out: &mut [u8; LINE_CAP]) -> Option<usize> {
         if self.q_count == 0 {
@@ -92,7 +92,7 @@ impl LineAccumulator {
         Some(n)
     }
 
-    /// Kuyruğun başındaki tam satırı kopyalayıp çıkar; yoksa `None`.
+    /// Copy and dequeue the front complete line; `None` if empty.
     pub fn pop_front_line(&mut self, out: &mut [u8; LINE_CAP]) -> Option<usize> {
         if self.q_count == 0 {
             return None;
@@ -105,7 +105,7 @@ impl LineAccumulator {
         Some(n)
     }
 
-    /// Tek bayt (ana döngüyle aynı kurallar). Tam satır gelince FIFO’ya eklenir.
+    /// Single byte (same rules as main loop). Complete lines are enqueued in FIFO order.
     pub fn push_byte(&mut self, byte: u8) {
         match byte {
             b'\r' => {}
@@ -137,7 +137,7 @@ impl LineAccumulator {
         }
     }
 
-    /// Tamamlanmış kuyruk korunur; yalnızca yarım satır tamponunu sıfırla (yağmur başında).
+    /// Completed queue is preserved; only reset the partial-line buffer (at rain start).
     pub fn reset_line_buffer_only(&mut self) {
         self.len = 0;
     }

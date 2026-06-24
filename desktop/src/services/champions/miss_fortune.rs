@@ -1,4 +1,4 @@
-//! Miss Fortune algı seçim mantığı + kimlik (LCU değil, 2999 `activePlayer`).
+//! Miss Fortune detection/selection logic + identity (not LCU — 2999 `activePlayer`).
 use serde_json::Value;
 
 use super::cooldown::slot_cd_not_spiking;
@@ -143,7 +143,7 @@ fn abilities_suggest_miss_fortune(json: &Value) -> bool {
     false
 }
 
-/// Live Client `championName` boş olabildiği için yetenek `id` ile de doğrulanır.
+/// Also validated via ability `id` because Live Client `championName` may be empty.
 pub fn active_player_is_miss_fortune(json: &Value) -> bool {
     if let Some(n) = active_player_champion_name(json) {
         if is_miss_fortune_champion_name(n) {

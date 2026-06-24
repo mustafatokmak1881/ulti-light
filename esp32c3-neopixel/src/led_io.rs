@@ -14,7 +14,7 @@ where
     let _ = led.write(brightness(frame.iter().cloned(), usb_safe(level)));
 }
 
-/// Idle ambient: doğrudan düşük parlaklık (oyun efektlerinden ayrı; nabız ritmi korunur).
+/// Idle ambient: direct low brightness (separate from game effects; pulse rhythm preserved).
 pub fn write_idle_frame<W>(led: &mut W, frame: &[RGB8; LED_COUNT], breath: u8)
 where
     W: SmartLedsWrite,

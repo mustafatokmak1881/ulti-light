@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,44 +13,44 @@
       <header>
         <p class="eyebrow">LoL → NeoPixel</p>
         <h1>Ulti Light</h1>
-        <p class="subtitle" id="subtitle">Kurulum sihirbazı</p>
+        <p class="subtitle" id="subtitle">Setup wizard</p>
       </header>
 
       <section id="setup-panel">
         <ul class="steps">
-          <li>ESP32’yi USB ile bilgisayara tak</li>
-          <li>League of Legends’ı her zamanki gibi aç</li>
-          <li>Uygulama arka planda LED köprüsünü çalıştırır</li>
+          <li>Plug the ESP32 into your PC via USB</li>
+          <li>Open League of Legends as usual</li>
+          <li>The app runs the LED bridge in the background</li>
         </ul>
 
         <div class="theme-block">
-          <p class="section-label">Idle ışık teması</p>
-          <div id="theme-grid-setup" class="theme-grid" role="radiogroup" aria-label="Idle teması"></div>
+          <p class="section-label">Idle light theme</p>
+          <div id="theme-grid-setup" class="theme-grid" role="radiogroup" aria-label="Idle theme"></div>
         </div>
 
         <label class="check">
           <input type="checkbox" id="autostart" checked />
-          <span>Windows açılışında otomatik başlat</span>
+          <span>Launch automatically when Windows starts</span>
         </label>
 
-        <button type="button" class="primary" id="start-btn">Kur ve arka planda çalıştır</button>
-        <p class="hint">Kurulumdan sonra simge sistem tepsisinde kalır. Kapatınca gizlenir, çıkmaz.</p>
+        <button type="button" class="primary" id="start-btn">Install and run in background</button>
+        <p class="hint">After setup the icon stays in the system tray. Closing the window hides it; the app keeps running.</p>
       </section>
 
       <section id="running-panel" class="hidden">
-        <p class="status-dot">● Çalışıyor</p>
-        <p class="running-copy">LED köprüsü arka planda aktif. Bardak altı idle rengini buradan seç.</p>
+        <p class="status-dot">● Running</p>
+        <p class="running-copy">LED bridge is active in the background. Pick the coaster idle color here.</p>
 
         <div class="theme-block">
-          <p class="section-label">Idle ışık teması</p>
-          <div id="theme-grid-running" class="theme-grid" role="radiogroup" aria-label="Idle teması"></div>
+          <p class="section-label">Idle light theme</p>
+          <div id="theme-grid-running" class="theme-grid" role="radiogroup" aria-label="Idle theme"></div>
         </div>
 
         <label class="check">
           <input type="checkbox" id="autostart-running" />
-          <span>Otomatik başlat</span>
+          <span>Launch at startup</span>
         </label>
-        <button type="button" class="ghost" id="hide-btn">Tepsiye gizle</button>
+        <button type="button" class="ghost" id="hide-btn">Hide to tray</button>
       </section>
 
       <p class="error hidden" id="error"></p>

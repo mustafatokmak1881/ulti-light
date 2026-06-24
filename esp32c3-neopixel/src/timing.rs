@@ -1,7 +1,7 @@
 use crate::host_protocol::LineAccumulator;
 use esp_hal::delay::Delay;
 
-/// Animasyon sırasında gelen yeni satır → `true` (hemen çık, `acc` içinde bekleyen satır var).
+/// New line during animation → `true` (exit immediately; pending line in `acc`).
 pub fn interruptible_ms<F>(
     delay: &Delay,
     rx_drain: &mut F,
@@ -26,7 +26,7 @@ where
     false
 }
 
-/// RX okumadan bekle — kısa bloklar veya preempt kapalı tick’ler.
+/// Wait without reading RX — short blocks or ticks with preempt disabled.
 pub fn blocking_ms(delay: &Delay, total_ms: u32) {
     let mut left = total_ms;
     while left > 0 {
@@ -36,7 +36,7 @@ pub fn blocking_ms(delay: &Delay, total_ms: u32) {
     }
 }
 
-/// Beklerken UART’ı kuyruğa boşalt — uzun yağmur sırasında donanım RX taşmasını ve satır kaybını önler (kesinti yok).
+/// Drain UART into queue while waiting — prevents hardware RX overflow and line loss during long rain (no interrupt).
 pub fn blocking_ms_drain_rx<F>(
     delay: &Delay,
     rx_drain: &mut F,

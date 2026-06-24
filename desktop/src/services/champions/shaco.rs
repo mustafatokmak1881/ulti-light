@@ -1,13 +1,13 @@
-//! Shaco algılama — `championName` veya yetenek `id`'leri ile.
+//! Shaco detection — via `championName` or ability `id` fields.
 //!
-//! Live Client API'sinde yetenek `id` alanları Riot'un dahili isimleridir
-//! (yerelleştirmeden bağımsız), bu yüzden championName boş veya çevirili gelse de yakalanır.
+//! In the Live Client API, ability `id` fields use Riot's internal names
+//! (locale-independent), so detection works even when `championName` is empty or localized.
 
 use serde_json::Value;
 
 use super::helpers::{ability_block, active_player_champion_name};
 
-/// Riot dahili Shaco spell id'leri (yakın League sürümleri).
+/// Riot internal Shaco spell ids (recent League versions).
 const SHACO_ABILITY_SPELL_IDS: &[&str] = &[
     "Deceive",
     "JackInTheBox",
@@ -20,7 +20,7 @@ fn champion_name_suggests_shaco(name: &str) -> bool {
     t == "shaco" || t.contains("shaco")
 }
 
-/// Her slotta `id` alanını dener; `championName` boş veya yerelleştirilmiş olsa da çalışır.
+/// Tries the `id` field in each slot; works when `championName` is empty or localized.
 fn abilities_suggest_shaco(json: &Value) -> bool {
     for key in ["Q", "W", "E", "R"] {
         let Some(id) = ability_block(json, key)
@@ -44,7 +44,7 @@ fn abilities_suggest_shaco(json: &Value) -> bool {
     false
 }
 
-/// Aktif oyuncu Shaco mu? (NeoPixel teması **`S*` satırları**).
+/// Is the active player Shaco? (NeoPixel theme **`S*` lines**).
 pub fn active_player_is_shaco(json: &Value) -> bool {
     if let Some(name) = active_player_champion_name(json) {
         if champion_name_suggests_shaco(name) {

@@ -1,6 +1,6 @@
-//! Bardak altı ambient: düşük parlaklıkta yavaş renk geçişi + yumuşak nabız.
+//! Coaster ambient: slow color crossfade at low brightness + soft pulse.
 //!
-//! Temalar `i0`…`i9` seri satırı ile seçilir (varsayılan 0 = alacakaranlık).
+//! Themes are selected via serial lines `i0`…`i9` (default 0 = twilight).
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_idle_frame;
@@ -8,10 +8,10 @@ use smart_leds::{RGB8, SmartLedsWrite};
 
 pub const IDLE_THEME_COUNT: u8 = 10;
 
-/// Tek idle karesi arası (seri okuma + animasyon).
+/// Between idle frames (serial read + animation).
 pub const IDLE_TICK_MS: u32 = 70;
 
-/// Tam nabız döngüsü (~3,5 sn @ 70 ms tick).
+/// Full pulse cycle (~3.5 s @ 70 ms tick).
 const PULSE_PERIOD: u32 = 50;
 
 pub struct IdleAnimator {
@@ -38,19 +38,19 @@ impl IdleAnimator {
         (a as u16 + (b as u16 - a as u16) * t / span.max(1)) as u8
     }
 
-    /// Üç duraklı yavaş gradient (koyu → orta → açık).
+    /// Three-stop slow gradient (dark → mid → light).
     fn palette_rgb(theme: u8, t: u8) -> RGB8 {
         let (d, m, h) = match theme {
-            0 => ((18u8, 32, 72), (58, 118, 130), (40, 95, 115)), // alacakaranlık
-            1 => ((42, 20, 4), (130, 62, 14), (105, 50, 12)),     // kehribar
-            2 => ((52, 12, 8), (145, 48, 20), (115, 35, 14)),    // gün batımı
-            3 => ((48, 36, 8), (155, 120, 28), (120, 92, 20)),   // bal
-            4 => ((14, 32, 12), (48, 105, 40), (36, 82, 30)),    // yosun
-            5 => ((38, 14, 48), (100, 48, 120), (78, 38, 95)),   // orkide
-            6 => ((48, 14, 24), (125, 48, 70), (98, 38, 55)),    // gül
-            7 => ((20, 38, 52), (78, 118, 138), (62, 98, 118)),  // buz
-            8 => ((30, 24, 58), (92, 75, 130), (72, 58, 102)),   // lavanta
-            9 => ((52, 20, 16), (140, 72, 52), (110, 55, 40)),   // mercan
+            0 => ((18u8, 32, 72), (58, 118, 130), (40, 95, 115)), // twilight
+            1 => ((42, 20, 4), (130, 62, 14), (105, 50, 12)),     // amber
+            2 => ((52, 12, 8), (145, 48, 20), (115, 35, 14)),    // sunset
+            3 => ((48, 36, 8), (155, 120, 28), (120, 92, 20)),   // honey
+            4 => ((14, 32, 12), (48, 105, 40), (36, 82, 30)),    // moss
+            5 => ((38, 14, 48), (100, 48, 120), (78, 38, 95)),   // orchid
+            6 => ((48, 14, 24), (125, 48, 70), (98, 38, 55)),    // rose
+            7 => ((20, 38, 52), (78, 118, 138), (62, 98, 118)),  // ice
+            8 => ((30, 24, 58), (92, 75, 130), (72, 58, 102)),   // lavender
+            9 => ((52, 20, 16), (140, 72, 52), (110, 55, 40)),   // coral
             _ => ((18, 32, 72), (58, 118, 130), (40, 95, 115)),
         };
         let t = t as u16;

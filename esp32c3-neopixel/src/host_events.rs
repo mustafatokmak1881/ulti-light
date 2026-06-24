@@ -35,7 +35,7 @@ fn log_slot_duration_ms(label: &str, started: Instant) {
     println!("[neopixel] {} {} ms", label, ms);
 }
 
-/// Themed palette ile generic Q/W/E/R efektleri çalıştır + slot timing logla.
+/// Run generic Q/W/E/R effects with themed palette + log slot timing.
 fn handle_themed_dispatch<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -109,12 +109,12 @@ pub fn handle_host_event<W, F, Tx>(
                         log_slot_duration_ms("YiW", t0);
                     }
                     b'E' => {
-                        // Wuju Style buff — kırmızı/altın pulslayan saldırgan nabız (~5 sn).
+                        // Wuju Style buff — red/gold aggressive pulse (~5 s).
                         let _ = run_yi_wuju_style(led, delay, rx_drain, acc, YI_E_WUJU_MS);
                         log_slot_duration_ms("YiE", t0);
                     }
                     b'R' => {
-                        // Highlander buff — dönen gökkuşağı (~7 sn).
+                        // Highlander buff — rotating rainbow (~7 s).
                         let _ = run_yi_highlander(led, delay, rx_drain, acc, YI_R_HIGHLANDER_MS);
                         log_slot_duration_ms("YiR", t0);
                     }
@@ -127,22 +127,22 @@ pub fn handle_host_event<W, F, Tx>(
                 let t0 = Instant::now();
                 match raw {
                     b'Q' => {
-                        // Deceive — kayboluş, görünmez ambient, tekrar belirme (~3.5 sn).
+                        // Deceive — vanish, invisible ambient, reappear (~3.5 s).
                         let _ = run_shaco_deceive(led, delay, rx_drain, acc, SHACO_Q_DECEIVE_MS);
                         log_slot_duration_ms("ShacoQ", t0);
                     }
                     b'W' => {
-                        // Jack In The Box — palyaço wind-up + POP! + sahte gülüş (~1.1 sn).
+                        // Jack In The Box — clown wind-up + POP! + fake laugh (~1.1 s).
                         let _ = run_shaco_jack_in_box(led, delay, rx_drain, acc);
                         log_slot_duration_ms("ShacoW", t0);
                     }
                     b'E' => {
-                        // Two-Shiv Poison — hançer flaşı + zehir nabzı (~2.5 sn).
+                        // Two-Shiv Poison — dagger flash + poison pulse (~2.5 s).
                         let _ = run_shaco_two_shiv(led, delay, rx_drain, acc, SHACO_E_POISON_MS);
                         log_slot_duration_ms("ShacoE", t0);
                     }
                     b'R' => {
-                        // Hallucinate — Shaco ↔ klon alternasyonu (~18 sn).
+                        // Hallucinate — Shaco ↔ clone alternation (~18 s).
                         let _ = run_shaco_hallucinate(led, delay, rx_drain, acc, SHACO_R_CLONE_MS);
                         log_slot_duration_ms("ShacoR", t0);
                     }
@@ -169,7 +169,7 @@ pub fn handle_host_event<W, F, Tx>(
                     b'R' => {
                         let _ = run_lux_final_spark(led, delay, rx_drain, acc);
                         log_slot_duration_ms("LuxR", t0);
-                        let _ = LUX_R_FINAL_SPARK_MS; // sabit referansı tutulsun.
+                        let _ = LUX_R_FINAL_SPARK_MS; // keep const referenced.
                     }
                     _ => {}
                 }
@@ -274,7 +274,7 @@ pub fn handle_host_event<W, F, Tx>(
                 }
                 return;
             }
-            // ── Themed palette şampiyonları (her biri kendi karaktere özgü palet kullanır) ──
+            // ── Themed palette champions (each uses its own character-specific palette) ──
             b'N' => {
                 let _trace = EffectTrace::start("annie");
                 handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_ANNIE, "Annie");
@@ -345,7 +345,7 @@ pub fn handle_host_event<W, F, Tx>(
     }
 
     if raw == b'i' || raw == b'I' {
-        // Açık idle isteği: efekt yok; ana döngü ambient'e döner.
+        // Explicit idle request: no effect; main loop returns to ambient.
         return;
     }
 
@@ -356,19 +356,19 @@ pub fn handle_host_event<W, F, Tx>(
 
     match ascii_upper_byte(raw) {
         b'Q' => {
-            // MF Double Up — 2 hızlı rastgele renkli darbe (sıçrayan mermi).
+            // MF Double Up — 2 fast random-color strikes (bouncing bullet).
             let t0 = Instant::now();
             let _ = run_mf_double_up(led, delay, rx_drain, acc);
             log_slot_duration_ms("Q", t0);
         }
         b'W' => {
-            // MF Strut — hızlı parlak camgöbeği "hız" flaşı (movement burst).
+            // MF Strut — quick bright cyan "speed" flash (movement burst).
             let t0 = Instant::now();
             let _ = run_blip(led, delay, rx_drain, acc, 80, 220, 255, 255, 12);
             log_slot_duration_ms("W", t0);
         }
         b'E' => {
-            // MF Make It Rain — turuncu/kırmızı mermi yağmuru.
+            // MF Make It Rain — orange/red bullet rain.
             let t0 = Instant::now();
             let _ = run_rain(
                 led,
@@ -386,7 +386,7 @@ pub fn handle_host_event<W, F, Tx>(
             log_slot_duration_ms("E", t0);
         }
         b'R' => {
-            // MF Bullet Time — yoğun ateş rengi sürekli mermi akışı.
+            // MF Bullet Time — dense fire-colored continuous bullet stream.
             let t0 = Instant::now();
             let _ = run_rain(
                 led,
@@ -404,11 +404,11 @@ pub fn handle_host_event<W, F, Tx>(
             log_slot_duration_ms("R", t0);
         }
         b'A' => {
-            // Oto atış — sıcak sarı kısa parıltı (vuruşa eşlik).
+            // Auto attack — warm yellow short glint (on hit).
             let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6);
         }
         b'B' => {
-            // Recall — sakin mavi parıltı (eve dönüş).
+            // Recall — calm blue glint (returning home).
             let _ = run_blip(led, delay, rx_drain, acc, 80, 200, 255, 255, 12);
         }
         b'D' => run_death_heartbeat(led, delay, rx_drain, acc),

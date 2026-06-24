@@ -31,7 +31,7 @@ where
     }
 }
 
-/// FIFO’da biriken tam satırlar `LineAccumulator` kuyruğunda sırayla işlenir.
+/// Complete lines accumulated in the FIFO are processed in order in the `LineAccumulator` queue.
 pub fn dispatch_line<W, F, Tx>(
     trimmed: &[u8],
     led: &mut W,
@@ -55,9 +55,9 @@ pub fn dispatch_line<W, F, Tx>(
     drain_serial_into_accumulator(rx_drain, acc);
 
     let mut peel = [0u8; LINE_CAP];
-    // Önce bu satırı (`trimmed`) işle. Eskiden `pending` öncelikliydi: host `E\r\n` sonra hemen
-    // `c\r\n` / `A\r\n` gönderince UART’ta ikinci satır birikir; drain `pending` doldurur ve `E`
-    // atlanıp yağmur hiç / anında kesilmiş gibi görünürdü.
+    // Process this line (`trimmed`) first. Previously `pending` took priority: host sends `E\r\n` then
+    // immediately `c\r\n` / `A\r\n`, the second line piles up on UART; drain fills `pending` and `E`
+    // is skipped so rain never runs / looks instantly cut off.
     if !trimmed.is_empty() {
         peel_identical_consecutive_hosts(acc, trimmed, &mut peel);
         handle_host_event(trimmed, led, delay, rx_drain, acc, tx, idle);

@@ -70,7 +70,7 @@ pub fn mfult_fire_bullet(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Master Yi **E** — çimen / wuju yeşili.
+/// Master Yi **E** — grass / wuju green.
 #[inline]
 pub fn yi_e_grass_drop(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;
@@ -85,7 +85,7 @@ pub fn yi_e_grass_drop(rng: &mut XorShift) -> RGB8 {
     }
 }
 
-/// Master Yi **R** — altın‑yeşil Highlander izi.
+/// Master Yi **R** — gold-green Highlander trail.
 #[inline]
 pub fn yi_r_gold_green_drop(rng: &mut XorShift) -> RGB8 {
     let t = rng.next_u32() % 100;

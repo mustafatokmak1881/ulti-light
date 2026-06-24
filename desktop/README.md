@@ -1,23 +1,23 @@
-# ulti-light (masaüstü)
+# ulti-light (desktop)
 
-LoL Live Client verisinden ESP’ye USB-serial ile gider; **yalnızca R (ulti)** atılınca tek bayt gönderilir.
+Sends LoL Live Client data to the ESP over USB-serial; **only when R (ultimate) is cast** a single byte is sent.
 
-## Seri kablo (ulti)
+## Serial cable (ultimate)
 
-Satır sonu `\n` ile biter.
+Lines end with `\n`.
 
-| Değer | Anlam |
+| Value | Meaning |
 |-------|--------|
-| `0x01` | Ulti kullanıldı (`abilities.R` `cooldownRawValue` kenarı + MP / olay ipuçları) |
+| `0x01` | Ultimate used (`abilities.R` `cooldownRawValue` edge + MP / event hints) |
 
-## ESP onayı (firmware → masaüstü)
+## ESP acknowledgment (firmware → desktop)
 
-`0x80 \| 0x01` yani **`0x81`**, ardından `\n`.
+`0x80 \| 0x01` i.e. **`0x81`**, followed by `\n`.
 
-## Diğer satırlar
+## Other lines
 
-- **El sıkışma:** `ULTI-LIGHT:PROBE\r\n` → `ULTI-LIGHT:OK`
-- **Uyumluluk:** metin `ULTI` → R gibi; onay `0x81` + `\n`
-- **Özet:** `STAT:…` → firmware `[LOL] …`
+- **Handshake:** `ULTI-LIGHT:PROBE\r\n` → `ULTI-LIGHT:OK`
+- **Compatibility:** text `ULTI` → same as R; ack `0x81` + `\n`
+- **Summary:** `STAT:…` → firmware `[LOL] …`
 
-Ulti baytı sabiti: `WIRE_BIT_R` (`desktop/src/serial_link.rs`). ESP davranışı: `hardwareside/src/main.rs` (firmware hâlâ diğer bayrakları da anlayabilir; masaüstü artık göndermez).
+Ultimate byte constant: `WIRE_BIT_R` (`desktop/src/serial_link.rs`). ESP behavior: `hardwareside/src/main.rs` (firmware may still understand other flags; desktop no longer sends them).

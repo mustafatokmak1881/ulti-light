@@ -1,7 +1,7 @@
-//! LCU kilometre taşları → ESP’ye tek bayt (`0`…`6`).
+//! LCU milestones → single byte to ESP (`0`…`6`).
 //!
-//! Ön `c` (preempt) gönderilmez. **`GameStart` / `InProgress`** sırasında bu satırlar `main` + `LedTracker`
-//! ile seriye hiç yazılmaz (E/R ile çakışan kısa LCU flaşı yok); yalnızca EOG **`5`/`6`** gönderilir.
+//! No leading `c` (preempt) is sent. During **`GameStart` / `InProgress`**, `main` + `LedTracker`
+//! skip writing these lines to serial (no short LCU flash colliding with E/R); only EOG **`5`/`6`** is sent.
 
 use crate::led::Milestone;
 use crate::serial_link::AutoSerialPort;
