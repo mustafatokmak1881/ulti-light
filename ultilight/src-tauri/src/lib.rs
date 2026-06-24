@@ -1,7 +1,8 @@
-use std::fs;
-use std::path::PathBuf;
+mod db;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use db::AppDb;
 use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -33,56 +34,45 @@ struct IdleThemeDto {
     preview_hex: String,
 }
 
-fn setup_marker_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(dir.join("setup_done"))
-}
-
-fn idle_theme_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(dir.join("idle_theme"))
-}
-
-fn load_idle_theme(app: &AppHandle) -> u8 {
-    let t = idle_theme_path(app)
+fn load_idle_theme(db: &AppDb) -> u8 {
+    let t = db
+        .get("idle_theme")
         .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| s.trim().parse::<u8>().ok())
+        .flatten()
+        .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(0);
     let t = idle_theme::clamp_theme(t);
     idle_theme::set(t);
     t
 }
 
-fn save_idle_theme(app: &AppHandle, theme: u8) -> Result<(), String> {
-    let path = idle_theme_path(app)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+fn save_idle_theme(db: &AppDb, theme: u8) -> Result<(), String> {
     let t = idle_theme::clamp_theme(theme);
-    fs::write(path, t.to_string()).map_err(|e| e.to_string())?;
+    db.set("idle_theme", &t.to_string())?;
     idle_theme::set(t);
     Ok(())
 }
 
-fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) {
+fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), String> {
     let t = idle_theme::clamp_theme(theme);
     idle_theme::set(t);
-    let _ = serial.send_line(&idle_theme::wire_line_for(t));
-}
-
-fn is_setup_done(app: &AppHandle) -> bool {
-    setup_marker_path(app)
-        .ok()
-        .is_some_and(|p| p.is_file())
-}
-
-fn mark_setup_done(app: &AppHandle) -> Result<(), String> {
-    let path = setup_marker_path(app)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let line = idle_theme::wire_line_for(t);
+    if serial.send_line_reliable(&line) {
+        Ok(())
+    } else {
+        Err("seri kuyruğa tema gönderilemedi".into())
     }
-    fs::write(path, b"1").map_err(|e| e.to_string())
+}
+
+fn is_setup_done(db: &AppDb) -> bool {
+    db.get("setup_done")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "1")
+}
+
+fn mark_setup_done(db: &AppDb) -> Result<(), String> {
+    db.set("setup_done", "1")
 }
 
 fn background_launch() -> bool {
@@ -107,11 +97,11 @@ fn ensure_bridge_running(state: &BridgeState, serial: AutoSerialPort) {
 }
 
 #[tauri::command]
-fn get_setup_status(app: AppHandle) -> Result<SetupStatus, String> {
+fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus, String> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    let idle_theme = load_idle_theme(&app);
+    let idle_theme = load_idle_theme(&db);
     Ok(SetupStatus {
-        setup_done: is_setup_done(&app),
+        setup_done: is_setup_done(&db),
         autostart_enabled,
         background_launch: background_launch(),
         idle_theme,
@@ -131,18 +121,18 @@ fn list_idle_themes() -> Vec<IdleThemeDto> {
 }
 
 #[tauri::command]
-fn get_idle_theme(app: AppHandle) -> Result<u8, String> {
-    Ok(load_idle_theme(&app))
+fn get_idle_theme(db: State<'_, AppDb>) -> Result<u8, String> {
+    Ok(load_idle_theme(&db))
 }
 
 #[tauri::command]
 fn set_idle_theme(
-    app: AppHandle,
+    db: State<'_, AppDb>,
     serial: State<'_, AppSerial>,
     theme: u8,
 ) -> Result<u8, String> {
-    save_idle_theme(&app, theme)?;
-    push_idle_theme_to_esp(&serial.0, theme);
+    save_idle_theme(&db, theme)?;
+    push_idle_theme_to_esp(&serial.0, theme)?;
     Ok(idle_theme::get())
 }
 
@@ -151,6 +141,7 @@ fn complete_setup(
     app: AppHandle,
     state: State<'_, BridgeState>,
     serial: State<'_, AppSerial>,
+    db: State<'_, AppDb>,
     autostart: bool,
     idle_theme: u8,
 ) -> Result<(), String> {
@@ -161,10 +152,10 @@ fn complete_setup(
     } else {
         let _ = app.autolaunch().disable();
     }
-    save_idle_theme(&app, idle_theme)?;
-    mark_setup_done(&app)?;
+    save_idle_theme(&db, idle_theme)?;
+    mark_setup_done(&db)?;
     ensure_bridge_running(&state, serial.0.clone());
-    push_idle_theme_to_esp(&serial.0, idle_theme);
+    push_idle_theme_to_esp(&serial.0, idle_theme)?;
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
@@ -252,12 +243,17 @@ pub fn run() {
         .setup(|app| {
             build_tray(app.handle())?;
 
-            let _theme = load_idle_theme(app.handle());
+            let db = AppDb::open(app.handle())?;
+            let theme = load_idle_theme(&db);
+            let setup_done = is_setup_done(&db);
+            app.manage(db);
+
             let serial = AutoSerialPort::start();
+            idle_theme::set(theme);
+            let _ = serial.send_line_reliable(&idle_theme::wire_line_for(theme));
             app.manage(AppSerial(serial.clone()));
 
             let state = app.state::<BridgeState>();
-            let setup_done = is_setup_done(app.handle());
             let bg = background_launch();
 
             if setup_done {

@@ -72,7 +72,7 @@ async function refresh() {
     themes = await invoke("list_idle_themes");
     const status = await invoke("get_setup_status");
     selectedTheme = status.idle_theme ?? 0;
-    renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, false));
+    renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, true));
     renderThemeGrid(themeGridRunning, selectedTheme, (id) => applyTheme(id, true));
     if (status.setup_done) {
       showRunning(status.autostart_enabled, selectedTheme);

@@ -29,7 +29,8 @@ impl AutoSerialPort {
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         thread::spawn({
             let inner = inner.clone();
-            move || reconnect_loop(inner)
+            let tx = tx.clone();
+            move || reconnect_loop(inner, tx)
         });
         spawn_drain_rx(inner.clone());
         spawn_serial_writer(inner, rx);
@@ -38,6 +39,14 @@ impl AutoSerialPort {
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {
         self.tx.try_send(payload).is_ok()
+    }
+
+    /// Tema gibi düşük hacimli, kaybolmaması gereken satırlar (kuyruk dolana kadar bekler).
+    pub fn send_line_reliable(&self, line: &str) -> bool {
+        let mut v = Vec::with_capacity(line.len() + 2);
+        v.extend_from_slice(line.as_bytes());
+        v.extend_from_slice(b"\r\n");
+        self.tx.send(v).is_ok()
     }
 
     /// Kuyruk doluysa `false` (yüksek burst; `ULTI_LIGHT_GAME_POLL_MS` ile oyna).
@@ -69,14 +78,29 @@ fn spawn_serial_writer(
 ) {
     thread::spawn(move || {
         while let Ok(payload) = rx.recv() {
-            let mut guard = match inner.lock() {
-                Ok(g) => g,
-                Err(_) => continue,
-            };
-            let Some(port) = guard.as_mut() else {
-                continue;
-            };
-            if port.write_all(&payload).is_err() || port.flush().is_err() {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if Instant::now() >= deadline {
+                    eprintln!("[serial] TX atıldı (port 30 sn içinde hazır olmadı)");
+                    break;
+                }
+                let mut guard = match inner.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                let Some(port) = guard.as_mut() else {
+                    drop(guard);
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
+                match port.write_all(&payload) {
+                    Ok(()) => {
+                        if port.flush().is_ok() {
+                            break;
+                        }
+                    }
+                    Err(_) => {}
+                }
                 *guard = None;
             }
         }
@@ -202,7 +226,7 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
     false
 }
 
-fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
+fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx: SyncSender<Vec<u8>>) {
     let forced = forced_port_from_env_or_argv();
 
     loop {
@@ -232,12 +256,12 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
             if let Ok(mut g) = inner.lock() {
                 if g.is_none() {
                     *g = Some(p);
-                    if let Some(port) = g.as_mut() {
-                        let line = crate::idle_theme::wire_line();
-                        let payload = format!("{line}\r\n");
-                        let _ = port.write_all(payload.as_bytes());
-                        let _ = port.flush();
-                    }
+                    drop(g);
+                    let line = crate::idle_theme::wire_line();
+                    let mut payload = Vec::with_capacity(line.len() + 2);
+                    payload.extend_from_slice(line.as_bytes());
+                    payload.extend_from_slice(b"\r\n");
+                    let _ = tx.send(payload);
                 }
             }
         }
