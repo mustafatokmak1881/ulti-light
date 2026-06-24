@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use crate::services::champions::{
     champion_led_for_active,
     champions_needs_led_theme,
-    cooldown::{abilities_cds_unreliable, other_slots_stable_for_qwe},
+    cooldown::{other_slots_stable_for_qwe},
     master_yi::{
         has_alpha_strike_q, has_wuju_style_e, is_master_yi_for_mana_infer,
         yi_infer_mana_spell_slot_ex, yi_w_cd_spiked, yi_w_on_cooldown,
@@ -525,12 +525,9 @@ impl GameMachine {
             self.first_sample && self.last_hp > 1.0 && current_hp > self.last_hp + 0.5;
         let w_cd_spiked = yi_w_cd_spiked(self.last_cd[1], cds[1]);
         let w_on_cd = yi_w_on_cooldown(cds[1]);
-        let cds_flaky = abilities_cds_unreliable(&levels, &cds);
-        // Some clients ignore CD fields but `ability_cooldown` still reads small garbage >0 →
-        // always use mana path when WujuStyle present (Swiftplay / Yi E).
-        let yi_mana_path = use_mana_drop_hints
-            && is_master_yi_for_mana_infer(json)
-            && (cds_flaky || has_wuju_style_e(json));
+        let is_yi = is_master_yi_for_mana_infer(json);
+        // Master Yi always uses mana path + R guards (W meditate must not fake ult).
+        let yi_mana_path = use_mana_drop_hints && is_yi;
         let yi_mana_for_infer = if yi_mana_path {
             let now_t = Instant::now();
             let reset_window = self
@@ -626,13 +623,21 @@ impl GameMachine {
                     && pr <= CD_EPS
                     && (self.last_mp - current_mp) >= r_mana_floor
                 {
-                    fire = true;
+                    let block_r_for_yi_w = is_yi
+                        && (w_on_cd
+                            || w_cd_spiked
+                            || self.last_ability_led[1].is_some_and(|t| {
+                                Instant::now().duration_since(t) < YI_W_LED_DEBOUNCE
+                            }));
+                    if !block_r_for_yi_w {
+                        fire = true;
+                    }
                 }
                 // MF: new Events every tick; small noise at R zero `nr> eps` looked like ult → QWE candidates cleared.
                 // Yi: Events update in same sample as Meditate (W); like MF, no R hint without meaningful ΔR CD.
                 let r_ev_hint = if active_player_is_miss_fortune(json) {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
-                } else if yi_mana_path {
+                } else if is_yi {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
                 } else {
                     r_from_events
@@ -665,7 +670,7 @@ impl GameMachine {
                 }
             }
 
-            if yi_mana_path && i == 3 {
+            if is_yi && i == 3 {
                 let r_mana_ok =
                     yi_mana_pick == Some(3) && yi_mana_for_infer >= (100.0 - 14.0);
                 if !r_mana_ok {
@@ -676,7 +681,7 @@ impl GameMachine {
                         fire = false;
                     }
                 }
-                if w_on_cd {
+                if w_on_cd || w_cd_spiked {
                     fire = false;
                 }
             }

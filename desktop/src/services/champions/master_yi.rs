@@ -193,7 +193,8 @@ pub fn yi_infer_mana_spell_slot_ex(
     if levels[1] > 0 && yi_near_meditate_or_wuju_cost(mana_lost) && (w_cd_spiked || hp_healing) {
         return Some(1);
     }
-    if w_on_cd && mana_lost < 80.0 {
+    // Meditate channel: mana ticks must not add up to a fake ~100 mana ult.
+    if w_on_cd {
         return None;
     }
     yi_infer_mana_spell_slot(mana_lost, levels)
