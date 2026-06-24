@@ -1,14 +1,14 @@
-# Ulti Light (Tauri masaüstü)
+# Ulti Light (Tauri desktop)
 
-LoL LED köprüsünün kurulumlu masaüstü sürümü: tek tık kurulum, sistem tepsisi, Windows açılışında otomatik başlatma.
+Installable desktop build of the LoL LED bridge: one-click setup, system tray, launch at Windows login.
 
-## Gereksinimler
+## Requirements
 
-- [Rust](https://rustup.rs/)
-- [Node.js](https://nodejs.org/) (Tauri CLI için)
-- Windows: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (Win10/11’de genelde yüklü)
+- Rust (same as the rest of the repo)
+- [Node.js](https://nodejs.org/) (for the Tauri CLI)
+- Windows: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (usually preinstalled on Win10/11)
 
-## Geliştirme
+## Development
 
 ```bash
 cd ultilight
@@ -16,28 +16,27 @@ npm install
 npm run tauri dev
 ```
 
-## Kurulum paketi (.exe / .msi)
+## Installer (.exe / .msi)
 
 ```bash
 cd ultilight
-npm install
 npm run tauri build
 ```
 
-Çıktı: `ultilight/src-tauri/target/release/bundle/` altında NSIS kurulum dosyası.
+Output: NSIS installer under `ultilight/src-tauri/target/release/bundle/`.
 
-Kullanıcı kurulumu bitirince **“Kur ve arka planda çalıştır”** der; uygulama tepsiye iner ve LED köprüsü çalışır. Sonraki Windows açılışlarında `--background` ile sessiz başlar.
+After setup the user clicks **Install and run in background**; the app moves to the tray and the LED bridge starts. Later Windows sessions start silently with `--background`.
 
-## CLI (geliştirici)
+## CLI (developers)
 
-Eski konsol sürümü hâlâ `desktop/` içinde:
+The console build still lives in `desktop/`:
 
 ```bash
 cd desktop
-cargo run
+cargo run --release
 ```
 
-## Mimari
+## Layout
 
-- `desktop/` — `ulti_light` kütüphanesi (LCU + Live Client + seri)
-- `ultilight/` — Tauri kabuğu (kurulum UI, tray, autostart)
+- `desktop/` — `ulti_light` library (LCU + Live Client + serial)
+- `ultilight/` — Tauri shell (setup UI, tray, autostart)

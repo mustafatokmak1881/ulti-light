@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS .app paketi: Dock / Finder simgesi (AppIcon.icns) ve çift tıklanabilir uygulama.
+# macOS .app bundle: Dock / Finder icon (AppIcon.icns) and double-clickable app.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,12 +9,12 @@ ICON_SRC="${ROOT}/assets/icon.png"
 ICONSET="${DIST}/AppIcon.iconset"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "Bu betik yalnızca macOS üzerinde çalışır." >&2
+  echo "This script only runs on macOS." >&2
   exit 1
 fi
 
 if [[ ! -f "${ICON_SRC}" ]]; then
-  echo "Simge bulunamadı: ${ICON_SRC}" >&2
+  echo "Icon not found: ${ICON_SRC}" >&2
   exit 1
 fi
 
@@ -44,6 +44,6 @@ cp "${ROOT}/target/release/ulti-light" "${APP}/Contents/MacOS/ulti-light"
 chmod +x "${APP}/Contents/MacOS/ulti-light"
 cp "${ROOT}/packaging/macos/Info.plist" "${APP}/Contents/Info.plist"
 
-echo "==> Tamam: ${APP}"
-echo "    Oturum açılışında çalıştırmayı açmak için:"
+echo "==> Done: ${APP}"
+echo "    To enable launch at login:"
 echo "    open \"${APP}\" --args --launch-at-login"

@@ -61,7 +61,7 @@ async function applyTheme(id, persist) {
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
-  subtitle.textContent = "Arka planda çalışıyor";
+  subtitle.textContent = "Running in background";
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
   renderThemeGrid(themeGridRunning, themeId, (id) => applyTheme(id, true));

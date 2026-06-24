@@ -1,18 +1,18 @@
-//! In-match events: **Q/W/E/R**, **auto attack (physical damage counter)**, HP / mana thresholds (). **Not LCU** — abilities are derived from **** CD/mana/events.
+//! In-match events: **Q/W/E/R**, **auto attack (physical damage counter)**, HP / mana thresholds (`allgamedata`). **Not LCU** — abilities are derived from **`127.0.0.1:2999/liveclientdata/allgamedata`** CD/mana/events.
 //!
-//! - **HTTPS 2999** — short-interval poll (no official WebSocket for this API). Default ****; use **** to print [GAME-DIFF] lines vs the previous sample. When MF Q/W/E has **multiple candidates in the same tick**, uncertainty warning: **** → [ABILITY-UNCERTAIN].
-//! - Champion theme LED (): when written to serial, HTTP inside **** **pauses until the hold expires** (); prevents collisions. Disable with ****.
+//! - **HTTPS 2999** — short-interval poll (no official WebSocket for this API). Default **`ULTI_LIGHT_GAME_POLL_MS=50`**; use **`ULTI_LIGHT_GAME_DIFF_LOG=1`** to print `[GAME-DIFF]` lines vs the previous sample. When MF Q/W/E has **multiple candidates in the same tick**, uncertainty warning: **`ULTI_LIGHT_UNCERTAIN_ABILITY_LOG=1`** → `[ABILITY-UNCERTAIN]`.
+//! - Champion theme LED (`themed_ability_wire_line`): when written to serial, HTTP inside **`spawn_gameplay_event_feed`** **pauses until the hold expires** (`ability_serial_led_hold`); prevents collisions. Disable with **`ULTI_LIGHT_GAME_POLL_HOLD_OFF=1`**.
 //! - Abilities: CD increase near zero, spike thresholds, nested JSON CD reads; extra Q/W/E spikes
-//!   and (while CD still reads ~0) **mana drop** hints when other slots are stable ( is relaxed for delayed API).
-//!   Master Yi **E**: mana path + CD kept together; Wuju often omits mana/CD → toggle also caught via  JSON fingerprint. R also uses event list + mana hint.
-//! - **Miss Fortune Q/W/E:** Multiple fire in one poll → candidate list; **edge (ready→CD)**, then **largest Δ**, then (if separated enough) **typical cost near mana drop**. If multiple candidates still tie, **none is chosen**. For **MF R event feed + continuous Events updates**, combine event hint with **ΔR CD ≥ ** to stop fake ults from small R CD noise ( alone cannot clear the QWE list). **E vs R:** QWE mana/E spikes use  (~98); R uses separate mana/CD.
-//! - **Auto attack:** increase in  /  inside  (if present);
+//!   and (while CD still reads ~0) **mana drop** hints when other slots are stable (`QWE_MANA_CD_NOW_MAX` is relaxed for delayed API).
+//!   Master Yi **E**: mana path + CD kept together; Wuju often omits mana/CD → toggle also caught via `abilities.E` JSON fingerprint. R also uses event list + mana hint.
+//! - **Miss Fortune Q/W/E:** Multiple `fire` in one poll → candidate list; **edge (ready→CD)**, then **largest Δ**, then (if separated enough) **typical cost near mana drop**. If multiple candidates still tie, **none is chosen**. For **MF R event feed + continuous `Events` updates**, combine event hint with **ΔR CD ≥ `MF_R_CD_DELTA_MIN`** to stop fake ults from small R CD noise (`r_hint` alone cannot clear the QWE list). **E vs R:** QWE mana/E spikes use `mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN` (~98); R uses separate mana/CD.
+//! - **Auto attack:** increase in `physicalDamageDealt` / `physicalDamageDealtToChampions` inside `championStats` (if present);
 //!   emits when no ability detected in the same tick and debounce elapsed (silent if API fields missing).
-//! - **Champion hit:** *DealtToChampions +  (if present). In Swiftplay / some modes these fields **never arrive** → strike LED cannot fire; optional fallback:  (damage to all targets, minion noise possible).
-//! - **No cooldown:** if  lacks CD fields, all CDs stay 0; for Master Yi use **mana cost + priority** for single-slot guess (Wuju / Swiftplay).
-//! - Q/W/E and R **mana drop** hints only when ; on resources like Yasuo (WIND/flow),
-//!   changing  would cause wrong ability + no LED on cast (ability assumed, AA suppressed).
-//! - **Recall:** snapshot (/…) + event feed; if player name mismatches, still tries summoner/ strings due to localization.
+//! - **Champion hit:** `*DealtToChampions` + `totalDamageDealtToChampions` (if present). In Swiftplay / some modes these fields **never arrive** → strike LED cannot fire; optional fallback: **`ULTI_LIGHT_STRIKE_TOTAL_DEALT=1`** (damage to all targets, minion noise possible).
+//! - **No cooldown:** if `abilities` lacks CD fields, all CDs stay 0; for Master Yi use **mana cost + priority** for single-slot guess (Wuju / Swiftplay).
+//! - Q/W/E and R **mana drop** hints only when `resourceType == MANA`; on resources like Yasuo (WIND/flow),
+//!   changing `resourceValue` would cause wrong ability + no LED on cast (ability assumed, AA suppressed).
+//! - **Recall:** snapshot (`isRecalling`/`isBacking`…) + event feed; if player name mismatches, still tries summoner/`riotId` strings due to localization.
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -1,9 +1,9 @@
-//! ESP32-C3 (USB-serial) ile konuşma: port seçimi, el sıkışma, satır gönderimi.
+//! ESP32-C3 (USB-serial) communication: port selection, handshake, line TX.
 //!
-//! Sabit port: `ULTI_LIGHT_PORT` veya `cargo run -- /dev/cu...`
+//! Fixed port: `ULTI_LIGHT_PORT` or `cargo run -- /dev/cu...`
 //!
-//! Tüm TX tek **kuyruk + yazıcı iş parçacığı** üzerinden: `tokio::select!` ile LCU ve oyun
-//! aynı anda `send_line` çağırsa bile satırlar USB’ye gönderim sırasında birbirine karışmaz.
+//! All TX goes through a single **queue + writer thread**: even if LCU and in-game
+//! call `send_line` at once, lines are not interleaved on the wire.
 
 use std::io::{self, Read};
 use std::sync::mpsc::{self, SyncSender};
@@ -41,7 +41,7 @@ impl AutoSerialPort {
         self.tx.try_send(payload).is_ok()
     }
 
-    /// Tema gibi düşük hacimli, kaybolmaması gereken satırlar (kuyruk dolana kadar bekler).
+    /// Low-volume lines that must not be dropped (e.g. theme); blocks until enqueued.
     pub fn send_line_reliable(&self, line: &str) -> bool {
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
@@ -49,7 +49,7 @@ impl AutoSerialPort {
         self.tx.send(v).is_ok()
     }
 
-    /// Kuyruk doluysa `false` (yüksek burst; `ULTI_LIGHT_GAME_POLL_MS` ile oyna).
+    /// Returns `false` when the queue is full (high burst; tune `ULTI_LIGHT_GAME_POLL_MS`).
     pub fn send_line(&self, line: &str) -> bool {
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
@@ -57,7 +57,7 @@ impl AutoSerialPort {
         self.enqueue(v)
     }
 
-    /// Birden çok satır tek USB `write_all` olarak (tek kuyruk girdisi).
+    /// Multiple lines as one USB `write_all` (single queue entry).
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
         if lines.is_empty() {
             return true;
@@ -81,7 +81,7 @@ fn spawn_serial_writer(
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 if Instant::now() >= deadline {
-                    eprintln!("[serial] TX atıldı (port 30 sn içinde hazır olmadı)");
+                    eprintln!("[serial] dropped TX (port not ready within 30s)");
                     break;
                 }
                 let mut guard = match inner.lock() {
@@ -210,7 +210,7 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
                     .windows(HANDSHAKE_OK.len())
                     .any(|w| w == HANDSHAKE_OK)
                 {
-                    println!("Seri port bağlandı.");
+                    println!("Serial port connected.");
                     return true;
                 }
                 if acc.len() > 1024 {
@@ -268,7 +268,7 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx
     }
 }
 
-/// RX’i sürekli oku; tampon dolmasını ve taşan yanıtların yazmayı kilitlemesini önle.
+/// Continuously drain RX so the buffer cannot fill and block writes.
 fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];

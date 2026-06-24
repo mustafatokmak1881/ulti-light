@@ -35,7 +35,7 @@
         "displayLanguageSelector": false
       }
     },
-    "shortDescription": "League of Legends LED köprüsü",
-    "longDescription": "LoL oyun verisini ESP32 NeoPixel LED’lere aktarır. Kurulumdan sonra arka planda çalışır."
+    "shortDescription": "League of Legends LED bridge",
+    "longDescription": "Streams LoL game data to ESP32 NeoPixel LEDs. Runs in the background after setup."
   }
 }

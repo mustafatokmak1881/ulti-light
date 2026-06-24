@@ -690,10 +690,10 @@ where
 }
 
 // ============================================================================
-// Lux efektleri (ışık mage'i — sarı/altın/cyan/beyaz)
+// Lux effects (light mage — yellow/gold/cyan/white)
 // ============================================================================
 
-/// Lux **Light Binding (Q)** — 2 keskin altın flaş + parlak root hold + sönüm. ~1.5 sn.
+/// Lux **Light Binding (Q)** — 2 sharp gold flashes + bright root hold + fade. ~1.5 s.
 pub fn run_lux_light_binding<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -709,7 +709,7 @@ where
     false
 }
 
-/// Lux **Prismatic Barrier (W)** — cast flaşı + nefes alan altın kalkan. ~3 sn.
+/// Lux **Prismatic Barrier (W)** — cast flash + breathing gold shield. ~3 s.
 pub fn run_lux_prismatic_barrier<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -721,7 +721,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (180, 130, 30), 130, (255, 220, 80), 240, 600)
 }
 
-/// Lux **Lucent Singularity (E)** — cast flaşı + nefes alan cyan-teal tekillik. ~5 sn.
+/// Lux **Lucent Singularity (E)** — cast flash + breathing cyan-teal singularity. ~5 s.
 pub fn run_lux_singularity<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -733,7 +733,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (20, 80, 130), 90, (90, 200, 255), 220, 800)
 }
 
-/// Lux **Final Spark (R)** — beyaz patlama → altın peak → sönüm. ~1 sn.
+/// Lux **Final Spark (R)** — white burst → gold peak → fade. ~1 s.
 pub fn run_lux_final_spark<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -750,10 +750,10 @@ where
 }
 
 // ============================================================================
-// Jinx efektleri (delikanlı ADC — pembe/turuncu/patlama)
+// Jinx effects (chaotic ADC — pink/orange/explosion)
 // ============================================================================
 
-/// Jinx **Switcheroo (Q)** — hızlı pembe-turuncu rafale (minigun). ~0.8 sn.
+/// Jinx **Switcheroo (Q)** — fast pink-orange burst (minigun). ~0.8 s.
 pub fn run_jinx_switcheroo<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -761,7 +761,7 @@ where
     W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // 3 pembe + 3 turuncu rafale.
+    // 3 pink + 3 orange bursts.
     if run_flash(led, delay, rx_drain, acc, 255, 70, 180, 250, 45, 30, 3) { clear_leds(led); return true; }
     if run_flash(led, delay, rx_drain, acc, 255, 130, 50, 250, 45, 30, 3) { clear_leds(led); return true; }
     if run_solid(led, delay, rx_drain, acc, 180, 60, 130, 160, 180) { clear_leds(led); return true; }
@@ -769,7 +769,7 @@ where
     false
 }
 
-/// Jinx **Zap! (W)** — uzun menzilli mavi-mor şok. ~0.6 sn.
+/// Jinx **Zap! (W)** — long-range blue-purple shock. ~0.6 s.
 pub fn run_jinx_zap<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -785,7 +785,7 @@ where
     false
 }
 
-/// Jinx **Flame Chompers (E)** — pembe-turuncu ısıran dişler. ~1.5 sn.
+/// Jinx **Flame Chompers (E)** — pink-orange biting teeth. ~1.5 s.
 pub fn run_jinx_chompers<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -797,7 +797,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (180, 50, 30), 130, (255, 100, 40), 230, 400)
 }
 
-/// Jinx **Super Mega Death Rocket (R)** — uçuş, peak, patlama, duman. ~2 sn.
+/// Jinx **Super Mega Death Rocket (R)** — flight, peak, explosion, smoke. ~2 s.
 pub fn run_jinx_rocket<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -805,14 +805,14 @@ where
     W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // Roket havalanıyor: morumsu mor → turuncu peak.
+    // Rocket lifting off: purplish purple → orange peak.
     if run_solid(led, delay, rx_drain, acc, 80, 30, 150, 130, 200) { clear_leds(led); return true; }
     if run_solid(led, delay, rx_drain, acc, 200, 100, 50, 220, 350) { clear_leds(led); return true; }
     if run_solid(led, delay, rx_drain, acc, 255, 200, 80, 250, 200) { clear_leds(led); return true; }
-    // Patlama!
+    // Explosion!
     if run_flash(led, delay, rx_drain, acc, 255, 255, 220, 255, 80, 50, 1) { clear_leds(led); return true; }
     if run_flash(led, delay, rx_drain, acc, 255, 150, 50, 250, 60, 50, 3) { clear_leds(led); return true; }
-    // Duman.
+    // Smoke.
     if run_solid(led, delay, rx_drain, acc, 180, 80, 30, 180, 250) { clear_leds(led); return true; }
     if run_solid(led, delay, rx_drain, acc, 80, 40, 15, 90, 250) { clear_leds(led); return true; }
     clear_leds(led);
@@ -820,10 +820,10 @@ where
 }
 
 // ============================================================================
-// Ahri efektleri (charm mage'i — pembe/magenta/beyaz)
+// Ahri effects (charm mage — pink/magenta/white)
 // ============================================================================
 
-/// Ahri **Orb of Deception (Q)** — pembe orb gidiş + dönüş + iz. ~1.2 sn.
+/// Ahri **Orb of Deception (Q)** — pink orb out + back + trail. ~1.2 s.
 pub fn run_ahri_orb<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -831,21 +831,21 @@ where
     W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // Orb fırlatma (parlak pembe).
+    // Orb launch (bright pink).
     if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 255, 90, 50, 1) { clear_leds(led); return true; }
-    // Orb gidişi.
+    // Orb outbound.
     if run_solid(led, delay, rx_drain, acc, 200, 60, 160, 180, 300) { clear_leds(led); return true; }
-    // Orb dönüşü (mavimsi).
+    // Orb return (bluish).
     if run_solid(led, delay, rx_drain, acc, 180, 100, 200, 170, 300) { clear_leds(led); return true; }
-    // Dönüş hit.
+    // Return hit.
     if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 250, 70, 50, 1) { clear_leds(led); return true; }
-    // Sönüm.
+    // Fade.
     if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 80, 250) { clear_leds(led); return true; }
     clear_leds(led);
     false
 }
 
-/// Ahri **Fox-Fire (W)** — 3 yörünge alevi (nefes alan beyaz-mavi). ~3 sn.
+/// Ahri **Fox-Fire (W)** — 3 orbiting flames (breathing white-blue). ~3 s.
 pub fn run_ahri_foxfire<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -857,7 +857,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (60, 100, 180), 110, (200, 230, 255), 235, 600)
 }
 
-/// Ahri **Charm (E)** — pembe kalp çekim. ~1.5 sn.
+/// Ahri **Charm (E)** — pink heart pull. ~1.5 s.
 pub fn run_ahri_charm<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -873,7 +873,7 @@ where
     false
 }
 
-/// Ahri **Spirit Rush (R)** — 3 dash penceresi (uzun nefes alan pembe-beyaz). ~7 sn.
+/// Ahri **Spirit Rush (R)** — 3 dash windows (long breathing pink-white). ~7 s.
 pub fn run_ahri_spirit_rush<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -884,10 +884,10 @@ where
 }
 
 // ============================================================================
-// Ezreal efektleri (arcane archer — mavi/cyan/altın)
+// Ezreal effects (arcane archer — blue/cyan/gold)
 // ============================================================================
 
-/// Ezreal **Mystic Shot (Q)** — hızlı mavi ok. ~0.5 sn.
+/// Ezreal **Mystic Shot (Q)** — fast blue bolt. ~0.5 s.
 pub fn run_ezreal_mystic_shot<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -902,7 +902,7 @@ where
     false
 }
 
-/// Ezreal **Essence Flux (W)** — altın işaret + nefes alan altın hold. ~3.5 sn.
+/// Ezreal **Essence Flux (W)** — gold mark + breathing gold hold. ~3.5 s.
 pub fn run_ezreal_essence_flux<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -914,7 +914,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (130, 100, 30), 100, (255, 220, 80), 220, 800)
 }
 
-/// Ezreal **Arcane Shift (E)** — hızlı cyan blink. ~0.4 sn.
+/// Ezreal **Arcane Shift (E)** — fast cyan blink. ~0.4 s.
 pub fn run_ezreal_arcane_shift<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -929,7 +929,7 @@ where
     false
 }
 
-/// Ezreal **Trueshot Barrage (R)** — dev beyaz patlama + mavi peak + sönüm. ~1.5 sn.
+/// Ezreal **Trueshot Barrage (R)** — giant white burst + blue peak + fade. ~1.5 s.
 pub fn run_ezreal_trueshot<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -948,10 +948,10 @@ where
 }
 
 // ============================================================================
-// Thresh efektleri (ruh savaşçısı — yeşil alev)
+// Thresh effects (soul warden — green flame)
 // ============================================================================
 
-/// Thresh **Death Sentence (Q)** — yeşil kanca fırlatma + dönüş. ~1.75 sn.
+/// Thresh **Death Sentence (Q)** — green hook throw + return. ~1.75 s.
 pub fn run_thresh_hook<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -968,7 +968,7 @@ where
     false
 }
 
-/// Thresh **Dark Passage (W)** — yeşil fener sürdürülen ışık. ~6 sn.
+/// Thresh **Dark Passage (W)** — green lantern sustained light. ~6 s.
 pub fn run_thresh_lantern<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -980,7 +980,7 @@ where
     run_breathing(led, delay, rx_drain, acc, sustain, (30, 130, 60), 100, (100, 220, 130), 220, 1000)
 }
 
-/// Thresh **Flay (E)** — yeşil süpürme darbesi. ~1 sn.
+/// Thresh **Flay (E)** — green sweep strike. ~1 s.
 pub fn run_thresh_flay<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
 ) -> bool
@@ -996,7 +996,7 @@ where
     false
 }
 
-/// Thresh **The Box (R)** — yeşil ruh hapishanesi (parlak nefes alan duvar). ~4 sn.
+/// Thresh **The Box (R)** — green soul prison (bright breathing walls). ~4 s.
 pub fn run_thresh_box<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
 ) -> bool
@@ -1009,125 +1009,125 @@ where
 }
 
 // ============================================================================
-// Themed palette + 4 farklı motion tipi:
-//   Q = anlık sharp strike (tüm halka aynı, kısa flaş)
-//   W = yavaş smooth nefes (gentle pulse, sürdürülen)
-//   E = halka boyunca koşan comet (yörünge motion)
-//   R = dim build → climax → sert square-wave nabız
+// Themed palette + 4 motion types:
+//   Q = instant sharp strike (entire ring same, short flash)
+//   W = slow smooth breath (gentle pulse, sustained)
+//   E = comet running around the ring (orbit motion)
+//   R = dim build → climax → hard square-wave pulse
 //
-// Her slot KENDİ renk çiftine sahip (q_a/q_b, w_a/w_b, …) → Annie Q kırmızı,
-// W altın, E turuncu, R bordo gibi slot başına belirgin renk farkı.
+// Each slot has its OWN color pair (q_a/q_b, w_a/w_b, …) → Annie Q red,
+// W gold, E orange, R burgundy — distinct per-slot color identity.
 // ============================================================================
 
 #[derive(Clone, Copy)]
 pub struct ThemePalette {
-    /// Q (anlık strike) — peak flash + afterglow.
+    /// Q (instant strike) — peak flash + afterglow.
     pub q_a: (u8, u8, u8),
     pub q_b: (u8, u8, u8),
-    /// W (yavaş nefes) — yüksek peak + dipte düşük renk.
+    /// W (slow breath) — high peak + low color at trough.
     pub w_a: (u8, u8, u8),
     pub w_b: (u8, u8, u8),
-    /// E (koşan comet) — head + trail rengi.
+    /// E (running comet) — head + trail color.
     pub e_a: (u8, u8, u8),
     pub e_b: (u8, u8, u8),
-    /// R (climax + sert nabız) — climax peak + pulse off-phase.
+    /// R (climax + hard pulse) — climax peak + pulse off-phase.
     pub r_a: (u8, u8, u8),
     pub r_b: (u8, u8, u8),
 }
 
-// ── Karakter-spesifik paletler: her şampiyonun Q/W/E/R'si lore'una uygun
-// ── 4 ayrı renk grubu kullanır.
+// ── Character-specific palettes: each champion's Q/W/E/R uses lore-appropriate
+// ── 4 separate color groups.
 
-/// Annie — Q saf ateş topu (kırmızı), W cone alev (altın), E Molten Shield (turuncu), R Tibbers (bordo).
+/// Annie — Q pure fireball (red), W cone flame (gold), E Molten Shield (orange), R Tibbers (burgundy).
 pub const PALETTE_ANNIE: ThemePalette = ThemePalette {
-    q_a: (255,  50,  20), q_b: (130,  30,  10), // Disintegrate kırmızı
-    w_a: (255, 200,  50), w_b: (170, 110,  20), // Incinerate altın
-    e_a: (255, 140,  30), e_b: (110,  50,  10), // Molten Shield turuncu
-    r_a: (200,  50,  80), r_b: ( 80,  20,  40), // Tibbers bordo
+    q_a: (255,  50,  20), q_b: (130,  30,  10), // Disintegrate red
+    w_a: (255, 200,  50), w_b: (170, 110,  20), // Incinerate gold
+    e_a: (255, 140,  30), e_b: (110,  50,  10), // Molten Shield orange
+    r_a: (200,  50,  80), r_b: ( 80,  20,  40), // Tibbers burgundy
 };
 
-/// Brand — Q tek hedef turuncu, W AOE patlama sarı, E yayılma amber, R zincir cehennem kırmızı.
+/// Brand — Q single-target orange, W AOE burst yellow, E spread amber, R chain hellfire red.
 pub const PALETTE_BRAND: ThemePalette = ThemePalette {
-    q_a: (255,  90,   0), q_b: (140,  50,   0), // Sear turuncu
-    w_a: (255, 230,  60), w_b: (160, 130,  20), // Pillar of Flame sarı
+    q_a: (255,  90,   0), q_b: (140,  50,   0), // Sear orange
+    w_a: (255, 230,  60), w_b: (160, 130,  20), // Pillar of Flame yellow
     e_a: (255, 160,  40), e_b: (130,  70,  15), // Conflagration amber
-    r_a: (255,  30,  30), r_b: (110,  10,  20), // Pyroclasm kırmızı
+    r_a: (255,  30,  30), r_b: (110,  10,  20), // Pyroclasm red
 };
 
-/// Veigar — Q mor projektil, W koyu mavi-mor meteor, E pembe-mor kafes, R eflatun nuke.
+/// Veigar — Q purple projectile, W dark blue-purple meteor, E pink-purple cage, R violet nuke.
 pub const PALETTE_VEIGAR: ThemePalette = ThemePalette {
-    q_a: (170,  40, 230), q_b: ( 60,  15, 100), // Baleful Strike mor
-    w_a: (100,  30, 200), w_b: ( 30,   5,  70), // Dark Matter mavi-mor
-    e_a: (210, 100, 240), e_b: ( 90,  30, 130), // Event Horizon pembe-mor
-    r_a: (220,  60, 250), r_b: ( 80,  20, 130), // Primordial Burst eflatun
+    q_a: (170,  40, 230), q_b: ( 60,  15, 100), // Baleful Strike purple
+    w_a: (100,  30, 200), w_b: ( 30,   5,  70), // Dark Matter blue-purple
+    e_a: (210, 100, 240), e_b: ( 90,  30, 130), // Event Horizon pink-purple
+    r_a: (220,  60, 250), r_b: ( 80,  20, 130), // Primordial Burst violet
 };
 
-/// Ashe — Q steroid açık mavi, W cone pembemsi-mavi, E scout gümüş, R büyük ok derin mavi.
+/// Ashe — Q steroid light blue, W cone pinkish-blue, E scout silver, R big arrow deep blue.
 pub const PALETTE_ASHE: ThemePalette = ThemePalette {
-    q_a: (150, 220, 255), q_b: ( 50, 100, 170), // Ranger's Focus açık mavi
-    w_a: (200, 230, 255), w_b: ( 90, 130, 180), // Volley pembemsi-mavi
-    e_a: (220, 230, 240), e_b: ( 90, 100, 130), // Hawkshot gümüş
-    r_a: ( 60, 130, 255), r_b: ( 15,  40, 110), // Crystal Arrow derin mavi
+    q_a: (150, 220, 255), q_b: ( 50, 100, 170), // Ranger's Focus light blue
+    w_a: (200, 230, 255), w_b: ( 90, 130, 180), // Volley pinkish-blue
+    e_a: (220, 230, 240), e_b: ( 90, 100, 130), // Hawkshot silver
+    r_a: ( 60, 130, 255), r_b: ( 15,  40, 110), // Crystal Arrow deep blue
 };
 
-/// Caitlyn — Q şarjlı atış altın, W tuzak kahverengi, E net krem, R saf beyaz lazer.
+/// Caitlyn — Q charged shot gold, W trap brown, E net cream, R pure white laser.
 pub const PALETTE_CAITLYN: ThemePalette = ThemePalette {
-    q_a: (255, 220,  80), q_b: (140, 100,  20), // Piltover Peacemaker altın
-    w_a: (190, 130,  50), w_b: ( 90,  50,  15), // Yordle Snap Trap kahverengi
-    e_a: (255, 240, 200), e_b: (140, 110,  60), // 90 Caliber Net krem
-    r_a: (255, 255, 255), r_b: (130, 130, 110), // Ace in the Hole beyaz
+    q_a: (255, 220,  80), q_b: (140, 100,  20), // Piltover Peacemaker gold
+    w_a: (190, 130,  50), w_b: ( 90,  50,  15), // Yordle Snap Trap brown
+    e_a: (255, 240, 200), e_b: (140, 110,  60), // 90 Caliber Net cream
+    r_a: (255, 255, 255), r_b: (130, 130, 110), // Ace in the Hole white
 };
 
-/// Vayne — Q dash silver-pembe, W silver bolts gümüş, E condemn koyu mor, R Final Hour pembe-violet.
+/// Vayne — Q dash silver-pink, W silver bolts silver, E condemn dark purple, R Final Hour pink-violet.
 pub const PALETTE_VAYNE: ThemePalette = ThemePalette {
-    q_a: (220, 180, 230), q_b: ( 90,  60, 110), // Tumble silver-pembe
-    w_a: (200, 200, 220), w_b: ( 80,  80, 100), // Silver Bolts gümüş
-    e_a: (130,  50, 180), e_b: ( 40,  15,  70), // Condemn mor
-    r_a: (200,  40, 150), r_b: ( 90,  15,  70), // Final Hour pembe-violet
+    q_a: (220, 180, 230), q_b: ( 90,  60, 110), // Tumble silver-pink
+    w_a: (200, 200, 220), w_b: ( 80,  80, 100), // Silver Bolts silver
+    e_a: (130,  50, 180), e_b: ( 40,  15,  70), // Condemn purple
+    r_a: (200,  40, 150), r_b: ( 90,  15,  70), // Final Hour pink-violet
 };
 
-/// Diana — Q crescent gümüş-mavi, W kalkan orb beyaz, E lunar rush saf mavi, R Moonfall ay-gümüş.
+/// Diana — Q crescent silver-blue, W shield orb white, E lunar rush pure blue, R Moonfall moon-silver.
 pub const PALETTE_DIANA: ThemePalette = ThemePalette {
-    q_a: (180, 220, 255), q_b: ( 60, 100, 170), // Crescent Strike gümüş-mavi
-    w_a: (240, 240, 255), w_b: (110, 110, 180), // Pale Cascade beyaz orb
-    e_a: ( 80, 150, 255), e_b: ( 20,  50, 130), // Lunar Rush saf mavi
-    r_a: (200, 220, 255), r_b: ( 80, 110, 200), // Moonfall ay-gümüş
+    q_a: (180, 220, 255), q_b: ( 60, 100, 170), // Crescent Strike silver-blue
+    w_a: (240, 240, 255), w_b: (110, 110, 180), // Pale Cascade white orb
+    e_a: ( 80, 150, 255), e_b: ( 20,  50, 130), // Lunar Rush pure blue
+    r_a: (200, 220, 255), r_b: ( 80, 110, 200), // Moonfall moon-silver
 };
 
-/// Morgana — Q root koyu mor, W gölge DOT mor-kırmızı, E Black Shield eflatun, R Soul Shackles kanlı magenta.
+/// Morgana — Q root dark purple, W shadow DOT purple-red, E Black Shield violet, R Soul Shackles bloody magenta.
 pub const PALETTE_MORGANA: ThemePalette = ThemePalette {
-    q_a: (150,  30, 130), q_b: ( 60,  10,  50), // Dark Binding koyu mor
-    w_a: (180,  50,  80), w_b: ( 70,  15,  30), // Tormented Shadow mor-kırmızı
-    e_a: (110,  30,  90), e_b: ( 30,   5,  25), // Black Shield siyahımsı eflatun
+    q_a: (150,  30, 130), q_b: ( 60,  10,  50), // Dark Binding dark purple
+    w_a: (180,  50,  80), w_b: ( 70,  15,  30), // Tormented Shadow purple-red
+    e_a: (110,  30,  90), e_b: ( 30,   5,  25), // Black Shield blackish violet
     r_a: (220,  60, 130), r_b: ( 90,  15,  50), // Soul Shackles magenta
 };
 
-/// Sona — Q saldırı şarkısı altın, W heal beyaz-yeşil, E hız mavi, R Crescendo mor-altın.
+/// Sona — Q attack hymn gold, W heal white-green, E speed blue, R Crescendo purple-gold.
 pub const PALETTE_SONA: ThemePalette = ThemePalette {
-    q_a: (255, 220,  80), q_b: (140, 110,  30), // Hymn of Valor altın
-    w_a: (220, 255, 220), w_b: ( 90, 140,  90), // Aria heal beyaz-yeşil
-    e_a: (130, 200, 255), e_b: ( 40,  90, 170), // Celerity mavi
-    r_a: (200, 130, 255), r_b: ( 80,  30, 130), // Crescendo mor-altın
+    q_a: (255, 220,  80), q_b: (140, 110,  30), // Hymn of Valor gold
+    w_a: (220, 255, 220), w_b: ( 90, 140,  90), // Aria heal white-green
+    e_a: (130, 200, 255), e_b: ( 40,  90, 170), // Celerity blue
+    r_a: (200, 130, 255), r_b: ( 80,  30, 130), // Crescendo purple-gold
 };
 
-/// Janna — Q tornado koyu mavi, W Zephyr cyan-yeşil, E Eye of Storm altın-yeşil, R Monsoon saf beyaz.
+/// Janna — Q tornado dark blue, W Zephyr cyan-green, E Eye of Storm gold-green, R Monsoon pure white.
 pub const PALETTE_JANNA: ThemePalette = ThemePalette {
-    q_a: (100, 180, 255), q_b: ( 30,  70, 150), // Howling Gale koyu mavi
-    w_a: (180, 240, 230), w_b: ( 50, 130, 130), // Zephyr cyan-yeşil
-    e_a: (220, 255, 180), e_b: ( 90, 130,  70), // Eye of Storm altın-yeşil
-    r_a: (240, 250, 255), r_b: (110, 150, 180), // Monsoon beyaz
+    q_a: (100, 180, 255), q_b: ( 30,  70, 150), // Howling Gale dark blue
+    w_a: (180, 240, 230), w_b: ( 50, 130, 130), // Zephyr cyan-green
+    e_a: (220, 255, 180), e_b: ( 90, 130,  70), // Eye of Storm gold-green
+    r_a: (240, 250, 255), r_b: (110, 150, 180), // Monsoon white
 };
 
-/// Lulu — Q ikili ışın pembe-mor, W polymorph yeşil-pembe, E Pix turkuaz, R Wild Growth magenta.
+/// Lulu — Q twin beam pink-purple, W polymorph green-pink, E Pix turquoise, R Wild Growth magenta.
 pub const PALETTE_LULU: ThemePalette = ThemePalette {
-    q_a: (240, 130, 230), q_b: (110,  40, 130), // Glitterlance pembe-mor
-    w_a: (180, 240, 130), w_b: ( 70, 130,  50), // Whimsy yeşil-pembe
-    e_a: (130, 230, 230), e_b: ( 40, 110, 130), // Help Pix turkuaz
+    q_a: (240, 130, 230), q_b: (110,  40, 130), // Glitterlance pink-purple
+    w_a: (180, 240, 130), w_b: ( 70, 130,  50), // Whimsy green-pink
+    e_a: (130, 230, 230), e_b: ( 40, 110, 130), // Help Pix turquoise
     r_a: (240, 100, 200), r_b: (110,  30,  90), // Wild Growth magenta
 };
 
-/// Q (anlık sharp strike) — TEK keskin flaş + kısa sönük afterglow. ~230 ms.
-/// Sadece **q_a/q_b** kullanır (slot başına ayrı renk grubu).
+/// Q (instant sharp strike) — ONE sharp flash + short dim afterglow. ~230 ms.
+/// Uses only **q_a/q_b** (separate color group per slot).
 pub fn run_themed_q<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
 ) -> bool
@@ -1144,8 +1144,8 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
     false
 }
 
-/// W (yavaş smooth nefes) — cast flaşı + uzun yumuşak sinüs. Gentle, kalkan/buff hissi.
-/// Sadece **w_a/w_b** kullanır.
+/// W (slow smooth breath) — cast flash + long soft sine. Gentle shield/buff feel.
+/// Uses only **w_a/w_b**.
 pub fn run_themed_w<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
 ) -> bool
@@ -1155,12 +1155,12 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
         clear_leds(led); return true;
     }
     let sustain = total_ms.saturating_sub(150);
-    // Yavaş (900 ms), yumuşak, w_b (low) ↔ w_a (high) geçişi.
+    // Slow (900 ms), soft w_b (low) ↔ w_a (high) transition.
     run_breathing(led, delay, rx_drain, acc, sustain, p.w_b, 95, p.w_a, 225, 900)
 }
 
-/// E (halka boyunca koşan comet) — head + 3-LED fading trail, ~1.4 tur.
-/// Sadece **e_a/e_b** kullanır (head a, trail b'den siyaha doğru gradient).
+/// E (comet running around ring) — head + 3-LED fading trail, ~1.4 laps.
+/// Uses only **e_a/e_b** (head a, trail gradient from b toward black).
 pub fn run_themed_e<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
 ) -> bool
@@ -1172,7 +1172,7 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
     const STEP_MS: u32 = 30;
     let mut spent: u32 = 0;
 
-    // Trail rengi b'den siyaha gradient (3 adım): tam-b, yarı-b, çeyrek-b.
+    // Trail color gradient from b to black (3 steps): full-b, half-b, quarter-b.
     let half_b = (p.e_b.0 / 2, p.e_b.1 / 2, p.e_b.2 / 2);
     let quarter_b = (p.e_b.0 / 4, p.e_b.1 / 4, p.e_b.2 / 4);
 
@@ -1182,10 +1182,10 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
         for i in 0..led_count {
             let dist = (i + led_count - pos) % led_count;
             frame[i] = match dist {
-                0 => RGB8::new(p.e_a.0, p.e_a.1, p.e_a.2),         // head: parlak
-                1 => RGB8::new(p.e_b.0, p.e_b.1, p.e_b.2),         // trail-1: koyu ton
-                2 => RGB8::new(half_b.0, half_b.1, half_b.2),       // trail-2: yarı sönük
-                3 => RGB8::new(quarter_b.0, quarter_b.1, quarter_b.2), // trail-3: çok sönük
+                0 => RGB8::new(p.e_a.0, p.e_a.1, p.e_a.2),         // head: bright
+                1 => RGB8::new(p.e_b.0, p.e_b.1, p.e_b.2),         // trail-1: dark tone
+                2 => RGB8::new(half_b.0, half_b.1, half_b.2),       // trail-2: half dim
+                3 => RGB8::new(quarter_b.0, quarter_b.1, quarter_b.2), // trail-3: very dim
                 _ => RGB8::new(0, 0, 0),
             };
         }
@@ -1200,15 +1200,15 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
     false
 }
 
-/// R (dramatik patlama + sert kare-dalga nabız) — pre-burst dim → climax → sharp pulse.
-/// Sadece **r_a/r_b** kullanır.
+/// R (dramatic burst + hard square-wave pulse) — pre-burst dim → climax → sharp pulse.
+/// Uses only **r_a/r_b**.
 pub fn run_themed_r<W, F>(
     led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
 ) -> bool
 where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // Pre-burst: r_b'nin daha sönüğü (yarısı) ile dim build.
+    // Pre-burst: dim build with a dimmer half of r_b.
     let r_b_dim = (p.r_b.0 / 2, p.r_b.1 / 2, p.r_b.2 / 2);
     if run_solid(led, delay, rx_drain, acc, r_b_dim.0, r_b_dim.1, r_b_dim.2, 110, 140) {
         clear_leds(led); return true;
@@ -1227,7 +1227,7 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
     let consumed: u32 = 500;
     let sustain_ms = total_ms.saturating_sub(consumed);
 
-    // Sustained sharp pulse: r_a (on, parlak) ↔ r_b (off, sönük), kare dalga.
+    // Sustained sharp pulse: r_a (on, bright) ↔ r_b (off, dim), square wave.
     const PULSE_ON: u32 = 200;
     const PULSE_OFF: u32 = 280;
     let mut spent: u32 = 0;

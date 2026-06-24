@@ -1,4 +1,4 @@
-//! CLI girişi — geliştirme ve `cargo run` için. Son kullanıcı: `ultilight` (Tauri).
+//! CLI entry — for development and `cargo run`. End users: `ultilight` (Tauri).
 use std::error::Error;
 
 use ulti_light::serial_link::AutoSerialPort;

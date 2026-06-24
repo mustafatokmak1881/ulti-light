@@ -16,7 +16,7 @@ fn ensure_windows_icon() {
     let img = match image::open(png_path) {
         Ok(i) => i.into_rgba8(),
         Err(e) => {
-            println!("cargo:warning=icon.png okunamadı: {e}");
+            println!("cargo:warning=failed to read icon.png: {e}");
             return;
         }
     };
@@ -25,7 +25,7 @@ fn ensure_windows_icon() {
     let entry = match ico::IconDirEntry::encode(&icon) {
         Ok(e) => e,
         Err(e) => {
-            println!("cargo:warning=icon.ico kodlanamadı: {e}");
+            println!("cargo:warning=failed to encode icon.ico: {e}");
             return;
         }
     };

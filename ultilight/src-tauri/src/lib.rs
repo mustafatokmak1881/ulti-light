@@ -60,7 +60,7 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     if serial.send_line_reliable(&line) {
         Ok(())
     } else {
-        Err("seri kuyruğa tema gönderilemedi".into())
+        Err("failed to enqueue theme on serial port".into())
     }
 }
 
@@ -183,19 +183,19 @@ fn show_main_window(app: AppHandle) -> Result<(), String> {
 }
 
 fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = MenuItem::with_id(app, "settings", "Ayarlar", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &quit])?;
 
     let icon = app
         .default_window_icon()
         .cloned()
-        .ok_or("uygulama simgesi yok")?;
+        .ok_or("application icon missing")?;
 
     TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .tooltip("Ulti Light — arka planda çalışıyor")
+        .tooltip("Ulti Light — running in background")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = show_main_window(app.clone());
@@ -275,5 +275,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Ulti Light başlatılamadı");
+        .expect("failed to start Ulti Light");
 }
