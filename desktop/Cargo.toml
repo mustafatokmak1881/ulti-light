@@ -3,7 +3,16 @@ name = "ulti-light"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "ulti_light"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ulti-light"
+path = "src/main.rs"
+
 [dependencies]
+auto-launch = "0.5"
 league-link = "0.1.0"
 reqwest = { version = "0.13.3", features = ["json"] }
 url = "2.5"

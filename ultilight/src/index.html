@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ulti Light</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="main.js" defer></script>
+  </head>
+  <body>
+    <main class="card">
+      <div class="glow" aria-hidden="true"></div>
+      <header>
+        <p class="eyebrow">LoL → NeoPixel</p>
+        <h1>Ulti Light</h1>
+        <p class="subtitle" id="subtitle">Kurulum sihirbazı</p>
+      </header>
+
+      <section id="setup-panel">
+        <ul class="steps">
+          <li>ESP32’yi USB ile bilgisayara tak</li>
+          <li>League of Legends’ı her zamanki gibi aç</li>
+          <li>Uygulama arka planda LED köprüsünü çalıştırır</li>
+        </ul>
+
+        <label class="check">
+          <input type="checkbox" id="autostart" checked />
+          <span>Windows açılışında otomatik başlat</span>
+        </label>
+
+        <button type="button" class="primary" id="start-btn">Kur ve arka planda çalıştır</button>
+        <p class="hint">Kurulumdan sonra simge sistem tepsisinde kalır. Kapatınca gizlenir, çıkmaz.</p>
+      </section>
+
+      <section id="running-panel" class="hidden">
+        <p class="status-dot">● Çalışıyor</p>
+        <p>LED köprüsü arka planda aktif. Ayarları değiştirmek için pencereyi açık tutabilirsin.</p>
+        <label class="check">
+          <input type="checkbox" id="autostart-running" />
+          <span>Otomatik başlat</span>
+        </label>
+        <button type="button" class="ghost" id="hide-btn">Tepsiye gizle</button>
+      </section>
+
+      <p class="error hidden" id="error"></p>
+    </main>
+  </body>
+</html>
