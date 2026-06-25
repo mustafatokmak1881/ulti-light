@@ -689,6 +689,285 @@ where
     false
 }
 
+/// Yasuo **Steel Tempest (Q)** — 3 rising cyan-white slash flashes (stack cadence).
+pub fn run_yasuo_steel_tempest<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 160, 210, 255, 240, 70, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 235, 255, 255, 90, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 240, 250, 255, 255, 110, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Yasuo **Wind Wall (W)** — teal translucent barrier hold.
+pub fn run_yasuo_wind_wall<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 60, 200, 210, 250, 100, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(140);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (15, 90, 110),
+        120,
+        (90, 210, 220),
+        220,
+        750,
+    )
+}
+
+/// Yasuo **Sweeping Blade (E)** — fast steel dash with cyan aftertrail.
+pub fn run_yasuo_sweeping_blade<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 200, 210, 220, 255, 100, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 120, 200, 230, 220, 70, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Yasuo **Last Breath (R)** — grey lift → white cyclone peak → cyan fade.
+pub fn run_yasuo_last_breath<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, 80, 90, 100, 140, 120) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 200, 220, 230, 220, 100) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 120, 55, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 180, 230, 255, 240, 90, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(400);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (40, 120, 150),
+        100,
+        (160, 220, 255),
+        200,
+        500,
+    )
+}
+
+// ============================================================================
+// Zed effects (shadow assassin — crimson shuriken / void shadow / death mark)
+// ============================================================================
+
+/// Zed **Razor Shuriken (Q)** — three crimson blade flashes (fan of shurikens).
+pub fn run_zed_shuriken<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 255, 45, 55, 255, 55, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 220, 25, 40, 245, 50, 30, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 70, 80, 240, 65, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Zed **Living Shadow (W)** — void purple shadow pulse + cyan swap blink.
+pub fn run_zed_living_shadow<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 70, 20, 90, 250, 90, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(200);
+    if run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (25, 8, 45),
+        90,
+        (120, 40, 170),
+        210,
+        700,
+    ) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 60, 210, 220, 255, 80, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Zed **Shadow Slash (E)** — fast crimson ring slash.
+pub fn run_zed_shadow_slash<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, 255, 35, 50, 255, 90) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 200, 20, 35, 220, 70) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 120, 10, 20, 140, 50) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Zed **Death Mark (R)** — dark void → blood-red pop.
+pub fn run_zed_death_mark<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_solid(led, delay, rx_drain, acc, 40, 10, 25, 150, 200) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 80, 15, 35, 180, 180) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 20, 45, 255, 130, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 10, 30, 240, 100, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(700);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (60, 8, 20),
+        100,
+        (180, 25, 40),
+        200,
+        450,
+    )
+}
+
 // ============================================================================
 // Lux effects (light mage — yellow/gold/cyan/white)
 // ============================================================================
@@ -1124,6 +1403,46 @@ pub const PALETTE_LULU: ThemePalette = ThemePalette {
     w_a: (180, 240, 130), w_b: ( 70, 130,  50), // Whimsy green-pink
     e_a: (130, 230, 230), e_b: ( 40, 110, 130), // Help Pix turquoise
     r_a: (240, 100, 200), r_b: (110,  30,  90), // Wild Growth magenta
+};
+
+/// Garen — Q golden strike, W armor steel, E spinning steel, R Demacian justice gold-green.
+pub const PALETTE_GAREN: ThemePalette = ThemePalette {
+    q_a: (255, 210,  70), q_b: (140, 100,  20),
+    w_a: (170, 180, 190), w_b: ( 60,  70,  80),
+    e_a: (210, 215, 225), e_b: ( 80,  85, 100),
+    r_a: (255, 230,  90), r_b: ( 50, 140,  40),
+};
+
+/// Darius — Q axe crimson, W cripple rust, E pull grey-red, R Noxian guillotine deep red.
+pub const PALETTE_DARIUS: ThemePalette = ThemePalette {
+    q_a: (220,  40,  50), q_b: ( 90,  15,  20),
+    w_a: (160,  80,  50), w_b: ( 60,  30,  15),
+    e_a: (140,  50,  55), e_b: ( 50,  15,  20),
+    r_a: (255,  25,  35), r_b: (100,   8,  12),
+};
+
+/// Jhin — Q bounce crimson, W long shot magenta, E lotus trap purple, R curtain call white-red.
+pub const PALETTE_JHIN: ThemePalette = ThemePalette {
+    q_a: (255,  80,  90), q_b: (130,  30,  40),
+    w_a: (240, 120, 180), w_b: (100,  40,  80),
+    e_a: (180,  60, 200), e_b: ( 70,  20,  90),
+    r_a: (255, 240, 240), r_b: (200,  50,  60),
+};
+
+/// Warwick — Q blood hunt red-purple, W howl amber, E lunge crimson, R suppress dark blood.
+pub const PALETTE_WARWICK: ThemePalette = ThemePalette {
+    q_a: (220,  50,  90), q_b: ( 90,  15,  40),
+    w_a: (255, 170,  60), w_b: (140,  80,  20),
+    e_a: (255,  60,  70), e_b: (110,  20,  25),
+    r_a: (160,  20,  80), r_b: ( 50,   5,  30),
+};
+
+/// Karma — Q spirit bolt green-gold, W focus bond white-green, E shield teal, R mantra radiant white.
+pub const PALETTE_KARMA: ThemePalette = ThemePalette {
+    q_a: (180, 255, 120), q_b: ( 60, 140,  40),
+    w_a: (240, 255, 230), w_b: ( 90, 150, 100),
+    e_a: (120, 230, 210), e_b: ( 40, 110,  90),
+    r_a: (255, 255, 240), r_b: (160, 200, 140),
 };
 
 /// Q (instant sharp strike) — ONE sharp flash + short dim afterglow. ~230 ms.

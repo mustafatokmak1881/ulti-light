@@ -7,7 +7,7 @@
 
 use std::io::{self, Read};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -75,6 +75,25 @@ impl AutoSerialPort {
     }
 }
 
+fn is_transient_serial_error(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+/// Only drop the open port when the OS reports the device is really gone.
+fn should_drop_serial_port(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::PermissionDenied
+    )
+}
+
 fn write_payload(
     inner: &Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
     payload: Vec<u8>,
@@ -96,13 +115,27 @@ fn write_payload(
         };
         match port.write_all(&payload) {
             Ok(()) => {
-                if port.flush().is_ok() {
-                    break;
+                // Flush can fail while the ESP is busy (e.g. applying idle theme).
+                // Do not close/reopen the port for that — it causes Windows USB reconnect noise.
+                for _ in 0..10 {
+                    if port.flush().is_ok() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(15));
                 }
+                return;
             }
-            Err(_) => {}
+            Err(ref e) if is_transient_serial_error(e) => {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            Err(ref e) => {
+                if should_drop_serial_port(e) {
+                    *guard = None;
+                }
+                return;
+            }
         }
-        *guard = None;
     }
 }
 
@@ -215,6 +248,8 @@ fn open_and_configure(path: &str) -> Result<Box<dyn serialport::SerialPort>, ser
     Ok(p)
 }
 
+static SERIAL_CONNECTED_LOG: Once = Once::new();
+
 fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
     if port.write_all(HANDSHAKE_PROBE).is_err() || port.flush().is_err() {
         return false;
@@ -233,7 +268,7 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
                     .windows(HANDSHAKE_OK.len())
                     .any(|w| w == HANDSHAKE_OK)
                 {
-                    println!("Serial port connected.");
+                    SERIAL_CONNECTED_LOG.call_once(|| println!("Serial port connected."));
                     return true;
                 }
                 if acc.len() > 1024 {
@@ -305,10 +340,10 @@ fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 continue;
             };
             match port.read(&mut buf) {
-                Ok(n) if n > 0 => {}
+                Ok(_n) => {}
                 Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
-                Err(_) => *guard = None,
-                _ => {}
+                Err(ref e) if should_drop_serial_port(e) => *guard = None,
+                Err(_) => {}
             }
         }
     });

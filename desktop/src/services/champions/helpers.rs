@@ -42,3 +42,31 @@ pub fn ability_block<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
     let m = json.get("activePlayer")?.get("abilities")?.as_object()?;
     m.get(slot).or_else(|| m.get(&slot.to_ascii_lowercase()))
 }
+
+/// Match localized `championName` or any ability `id` substring.
+pub fn champion_detected(json: &Value, name_tokens: &[&str], id_needles: &[&str]) -> bool {
+    if let Some(name) = active_player_champion_name(json) {
+        let t = name.trim().to_ascii_lowercase();
+        for tok in name_tokens {
+            let tok = tok.to_ascii_lowercase();
+            if t == tok || t.contains(&tok) {
+                return true;
+            }
+        }
+    }
+    for key in ["Q", "W", "E", "R"] {
+        let Some(id) = ability_block(json, key)
+            .and_then(|b| b.get("id"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let low = id.to_ascii_lowercase();
+        for needle in id_needles {
+            if low.contains(&needle.to_ascii_lowercase()) {
+                return true;
+            }
+        }
+    }
+    false
+}

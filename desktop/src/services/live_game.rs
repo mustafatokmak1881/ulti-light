@@ -518,7 +518,10 @@ impl GameMachine {
         let resource_type = json["activePlayer"]["championStats"]["resourceType"]
             .as_str()
             .unwrap_or("");
-        let use_mana_drop_hints = resource_type.eq_ignore_ascii_case("mana");
+        let champ_led = champion_led_for_active(json);
+        let use_mana_drop_hints = resource_type.eq_ignore_ascii_case("mana")
+            || (champ_led == ChampionLedVisual::Zed
+                && resource_type.eq_ignore_ascii_case("energy"));
 
         let mana_lost = (self.last_mp - current_mp).max(0.0);
         let hp_healing =
@@ -559,7 +562,7 @@ impl GameMachine {
             None
         };
 
-        let champ_led = champion_led_for_active(json);
+        // champ_led computed above (before mana/energy hints).
 
         // Miss Fortune: Q/W/E all `fire` in same poll → candidate list; `mf_pick_best_qwe_candidate` picks only with a clear single winner.
         let mf_r_cd_tick = active_player_is_miss_fortune(json)
@@ -1763,6 +1766,28 @@ fn game_poll_hold_during_ability_led_enabled() -> bool {
 #[must_use]
 pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
     let s = line.trim();
+    if s.len() == 3 {
+        let b = s.as_bytes();
+        let prefix0 = b[0].to_ascii_uppercase();
+        let prefix1 = b[1].to_ascii_uppercase();
+        let slot = b[2].to_ascii_uppercase();
+        if prefix0 == b'Z' && prefix1 == b'D' {
+            return match slot {
+                b'Q' => Some(Duration::from_millis(450)),
+                b'W' => Some(Duration::from_millis(2600)),
+                b'E' => Some(Duration::from_millis(400)),
+                b'R' => Some(Duration::from_millis(2100)),
+                _ => None,
+            };
+        }
+        return match slot {
+            b'Q' => Some(Duration::from_millis(400)),
+            b'W' => Some(Duration::from_millis(3600)),
+            b'E' => Some(Duration::from_millis(450)),
+            b'R' => Some(Duration::from_millis(4600)),
+            _ => None,
+        };
+    }
     if s.len() == 2 {
         let b = s.as_bytes();
         let prefix = b[0].to_ascii_uppercase();
@@ -1844,10 +1869,22 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
                     _ => None,
                 };
             }
+            // Yasuo: Steel Tempest ~0.35 sn, Wind Wall ~2.5 sn, Sweep ~0.4 sn, Last Breath ~1.8 sn.
+            b'A' => {
+                return match slot {
+                    b'Q' => Some(Duration::from_millis(400)),
+                    b'W' => Some(Duration::from_millis(2600)),
+                    b'E' => Some(Duration::from_millis(450)),
+                    b'R' => Some(Duration::from_millis(1900)),
+                    _ => None,
+                };
+            }
             // Shared hold durations for themed-effect champions:
             //   themed Q ≈ 280 ms, W ≈ 3500 ms, E ≈ 350 ms, R ≈ 4500 ms (+ margin)
-            // Annie, Brand, Veigar, Ashe, Caitlyn, Vayne, Diana, Morgana, Sona, Janna, Lulu
-            b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z' => {
+            // Annie, Brand, Veigar, Ashe, Caitlyn, Vayne, Diana, Morgana, Sona, Janna, Lulu,
+            // Zed, Garen, Darius, Jhin, Warwick, Karma
+            b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z'
+            | b'B' | b'C' | b'D' | b'R' | b'W' => {
                 return match slot {
                     b'Q' => Some(Duration::from_millis(400)),
                     b'W' => Some(Duration::from_millis(3600)),

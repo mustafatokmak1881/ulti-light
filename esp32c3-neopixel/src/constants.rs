@@ -88,6 +88,23 @@ pub const THRESH_E_FLAY_MS: u32 = 1000;
 /// Thresh **R — The Box**: soul prison (4 s).
 pub const THRESH_R_BOX_MS: u32 = 4000;
 
+/// Yasuo **W — Wind Wall**: barrier duration (~2.5 s).
+pub const YASUO_W_WALL_MS: u32 = 2500;
+/// Yasuo **R — Last Breath**: knockup slam (~1.8 s).
+pub const YASUO_R_LAST_BREATH_MS: u32 = 1800;
+
+// ── Zed (shadow assassin — crimson / void purple) ──
+/// Zed **Q — Razor Shuriken**: triple shuriken flash (~0.4 s).
+#[allow(dead_code)]
+pub const ZED_Q_SHURIKEN_MS: u32 = 400;
+/// Zed **W — Living Shadow**: shadow deploy + swap window (~2.5 s).
+pub const ZED_W_SHADOW_MS: u32 = 2500;
+/// Zed **E — Shadow Slash**: 360° slash burst (~0.35 s).
+#[allow(dead_code)]
+pub const ZED_E_SLASH_MS: u32 = 350;
+/// Zed **R — Death Mark**: mark + pop (~2 s).
+pub const ZED_R_DEATH_MARK_MS: u32 = 2000;
+
 // ── Shared durations for themed (shared palette) effects ──
 /// Themed W (sustained shield/buff) duration.
 pub const THEMED_W_MS: u32 = 3500;

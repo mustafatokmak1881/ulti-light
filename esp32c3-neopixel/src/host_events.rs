@@ -1,9 +1,11 @@
+use crate::champion_registry::palette_for_wire_prefix;
 use crate::constants::{
     AHRI_E_CHARM_MS, AHRI_R_RUSH_MS, AHRI_W_FOXFIRE_MS, EZREAL_R_TRUESHOT_MS, EZREAL_W_FLUX_MS,
     JINX_E_CHOMPERS_MS, JINX_R_ROCKET_MS, LUX_E_SINGULARITY_MS, LUX_R_FINAL_SPARK_MS,
     LUX_W_BARRIER_MS, MF_E_RAIN_MS, MF_R_RAIN_MS, SHACO_E_POISON_MS, SHACO_Q_DECEIVE_MS,
     SHACO_R_CLONE_MS, THEMED_R_MS, THEMED_W_MS, THRESH_R_BOX_MS, THRESH_W_LANTERN_MS,
-    YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
+    YASUO_R_LAST_BREATH_MS, YASUO_W_WALL_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
+    ZED_R_DEATH_MARK_MS, ZED_W_SHADOW_MS,
 };
 use crate::death_effect::run_death_heartbeat;
 use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
@@ -17,11 +19,13 @@ use crate::primitives::{
     run_jinx_chompers, run_jinx_rocket, run_jinx_switcheroo, run_jinx_zap, run_lux_final_spark,
     run_lux_light_binding, run_lux_prismatic_barrier, run_lux_singularity, run_mf_double_up,
     run_shaco_deceive, run_shaco_hallucinate, run_shaco_jack_in_box, run_shaco_two_shiv,
+    run_yasuo_last_breath, run_yasuo_steel_tempest, run_yasuo_sweeping_blade, run_yasuo_wind_wall,
+    run_zed_death_mark, run_zed_living_shadow, run_zed_shadow_slash, run_zed_shuriken,
     run_themed_e, run_themed_q, run_themed_r, run_themed_w, run_thresh_box, run_thresh_flay,
     run_thresh_hook, run_thresh_lantern, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
     run_yi_wuju_style, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE, PALETTE_BRAND, PALETTE_CAITLYN,
-    PALETTE_DIANA, PALETTE_JANNA, PALETTE_LULU, PALETTE_MORGANA, PALETTE_SONA, PALETTE_VAYNE,
-    PALETTE_VEIGAR,
+    PALETTE_DARIUS, PALETTE_DIANA, PALETTE_GAREN, PALETTE_JANNA, PALETTE_JHIN, PALETTE_KARMA, PALETTE_LULU,
+    PALETTE_MORGANA, PALETTE_SONA, PALETTE_VAYNE, PALETTE_VEIGAR, PALETTE_WARWICK,
 };
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
@@ -83,6 +87,42 @@ pub fn handle_host_event<W, F, Tx>(
     Tx: embedded_io::Write,
 {
     if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.len() == 3 {
+        let b0 = ascii_upper_byte(trimmed[0]);
+        let b1 = ascii_upper_byte(trimmed[1]);
+        let raw = ascii_upper_byte(trimmed[2]);
+        if b0 == b'Z' && b1 == b'D' {
+            let _trace = EffectTrace::start("zed");
+            let t0 = Instant::now();
+            match raw {
+                b'Q' => {
+                    let _ = run_zed_shuriken(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("ZedQ", t0);
+                }
+                b'W' => {
+                    let _ = run_zed_living_shadow(led, delay, rx_drain, acc, ZED_W_SHADOW_MS);
+                    log_slot_duration_ms("ZedW", t0);
+                }
+                b'E' => {
+                    let _ = run_zed_shadow_slash(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("ZedE", t0);
+                }
+                b'R' => {
+                    let _ = run_zed_death_mark(led, delay, rx_drain, acc, ZED_R_DEATH_MARK_MS);
+                    log_slot_duration_ms("ZedR", t0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if raw.is_ascii_alphabetic() {
+            if let Some(palette) = palette_for_wire_prefix(b0, b1) {
+                let _trace = EffectTrace::start("registry");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, palette, "Reg");
+            }
+        }
         return;
     }
     if trimmed.len() == 2 {
@@ -274,6 +314,30 @@ pub fn handle_host_event<W, F, Tx>(
                 }
                 return;
             }
+            b'A' => {
+                let _trace = EffectTrace::start("yasuo");
+                let t0 = Instant::now();
+                match raw {
+                    b'Q' => {
+                        let _ = run_yasuo_steel_tempest(led, delay, rx_drain, acc);
+                        log_slot_duration_ms("YasuoQ", t0);
+                    }
+                    b'W' => {
+                        let _ = run_yasuo_wind_wall(led, delay, rx_drain, acc, YASUO_W_WALL_MS);
+                        log_slot_duration_ms("YasuoW", t0);
+                    }
+                    b'E' => {
+                        let _ = run_yasuo_sweeping_blade(led, delay, rx_drain, acc);
+                        log_slot_duration_ms("YasuoE", t0);
+                    }
+                    b'R' => {
+                        let _ = run_yasuo_last_breath(led, delay, rx_drain, acc, YASUO_R_LAST_BREATH_MS);
+                        log_slot_duration_ms("YasuoR", t0);
+                    }
+                    _ => {}
+                }
+                return;
+            }
             // ── Themed palette champions (each uses its own character-specific palette) ──
             b'N' => {
                 let _trace = EffectTrace::start("annie");
@@ -328,6 +392,31 @@ pub fn handle_host_event<W, F, Tx>(
             b'Z' => {
                 let _trace = EffectTrace::start("lulu");
                 handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_LULU, "Lulu");
+                return;
+            }
+            b'B' => {
+                let _trace = EffectTrace::start("karma");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_KARMA, "Karma");
+                return;
+            }
+            b'C' => {
+                let _trace = EffectTrace::start("garen");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_GAREN, "Garen");
+                return;
+            }
+            b'D' => {
+                let _trace = EffectTrace::start("darius");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_DARIUS, "Darius");
+                return;
+            }
+            b'R' => {
+                let _trace = EffectTrace::start("jhin");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_JHIN, "Jhin");
+                return;
+            }
+            b'W' => {
+                let _trace = EffectTrace::start("warwick");
+                handle_themed_dispatch(led, delay, rx_drain, acc, raw, PALETTE_WARWICK, "Warwick");
                 return;
             }
             _ => return,
