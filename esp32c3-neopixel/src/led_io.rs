@@ -20,8 +20,8 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    const MIN: u8 = 14;
-    const MAX: u8 = 36;
+    const MIN: u8 = 4;
+    const MAX: u8 = 9;
     let span = (MAX - MIN) as u16;
     let b = MIN + ((breath as u16 * span) / 255) as u8;
     let _ = led.write(brightness(frame.iter().cloned(), b));
