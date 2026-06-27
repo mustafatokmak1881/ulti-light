@@ -109,7 +109,7 @@ pub const ZED_R_DEATH_MARK_MS: u32 = 2000;
 /// Teemo **Q — Blinding Dart**: blind flash (~0.5 s).
 #[allow(dead_code)]
 pub const TEEMO_Q_BLIND_MS: u32 = 500;
-/// Teemo **W — Move Quick**: scout sprint (~3.5 s).
+/// Teemo **W — Move Quick**: vanish + dark-blue stealth hold (~3.5 s).
 pub const TEEMO_W_SPEED_MS: u32 = 3500;
 /// Teemo **E — Toxic Shot**: venom coat pulse (~1.0 s).
 #[allow(dead_code)]

@@ -970,7 +970,7 @@ where
 
 // ============================================================================
 // Teemo effects — each slot has a distinct color identity:
-//   Q white/lavender blind | W cyan sprint | E acid poison | R brown/red mushroom
+//   Q white/lavender blind | W dark-blue stealth | E acid poison | R brown/red mushroom
 // ============================================================================
 
 /// Teemo **Blinding Dart (Q)** — harsh white blind → lavender afterimage (no green).
@@ -1006,7 +1006,7 @@ where
     false
 }
 
-/// Teemo **Move Quick (W)** — cyan/white scout sprint (distinct from poison green).
+/// Teemo **Move Quick (W)** — brief sprint flash → fade into **dark-blue stealth** ambient.
 pub fn run_teemo_move_quick<W, F>(
     led: &mut W,
     delay: &Delay,
@@ -1019,27 +1019,70 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 120, 240, 255, 255, 95, 45, 1) {
+    acc.reset_line_buffer_only();
+    let total_ms = total_ms.max(1500);
+
+    // Scout burst — then slip into brush.
+    if run_flash(led, delay, rx_drain, acc, 160, 210, 255, 240, 70, 35, 1) {
         clear_leds(led);
         return true;
     }
-    if run_flash(led, delay, rx_drain, acc, 200, 250, 255, 250, 75, 40, 1) {
+    if run_flash(led, delay, rx_drain, acc, 70, 120, 200, 190, 55, 30, 1) {
         clear_leds(led);
         return true;
     }
-    let sustain = total_ms.saturating_sub(170);
-    run_breathing(
-        led,
-        delay,
-        rx_drain,
-        acc,
-        sustain,
-        (20, 90, 140),
-        105,
-        (100, 220, 255),
-        240,
-        480,
-    )
+    if run_flash(led, delay, rx_drain, acc, 35, 65, 150, 150, 50, 28, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 18, 35, 95, 110, 48, 28, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 8, 14, 50, 70, 45, 30, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    const VANISH_MS: u32 = 420;
+    const REAPPEAR_MS: u32 = 260;
+    let stealth_ms = total_ms.saturating_sub(VANISH_MS + REAPPEAR_MS);
+
+    // **Stealth active** — deep navy pulse (clearly "you are hidden", not off).
+    if stealth_ms > 0 {
+        if run_breathing(
+            led,
+            delay,
+            rx_drain,
+            acc,
+            stealth_ms,
+            (6, 10, 42),
+            28,
+            (22, 38, 105),
+            58,
+            950,
+        ) {
+            clear_leds(led);
+            return true;
+        }
+    }
+
+    // Step out of stealth — soft blue glint.
+    if run_flash(led, delay, rx_drain, acc, 14, 28, 75, 80, 50, 30, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 40, 70, 150, 150, 55, 30, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 90, 140, 210, 180, 50, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+
+    clear_leds(led);
+    false
 }
 
 /// Teemo **Toxic Shot (E)** — acid chartreuse ↔ deep violet poison drips.
