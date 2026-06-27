@@ -6,6 +6,7 @@ use crate::constants::{
     SHACO_R_CLONE_MS, THEMED_R_MS, THEMED_W_MS, THRESH_R_BOX_MS, THRESH_W_LANTERN_MS,
     YASUO_R_LAST_BREATH_MS, YASUO_W_WALL_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
     ZED_R_DEATH_MARK_MS, ZED_W_SHADOW_MS,
+    TEEMO_R_TRAP_MS, TEEMO_W_SPEED_MS,
 };
 use crate::death_effect::run_death_heartbeat;
 use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
@@ -21,6 +22,7 @@ use crate::primitives::{
     run_shaco_deceive, run_shaco_hallucinate, run_shaco_jack_in_box, run_shaco_two_shiv,
     run_yasuo_last_breath, run_yasuo_steel_tempest, run_yasuo_sweeping_blade, run_yasuo_wind_wall,
     run_zed_death_mark, run_zed_living_shadow, run_zed_shadow_slash, run_zed_shuriken,
+    run_teemo_blinding_dart, run_teemo_move_quick, run_teemo_noxious_trap, run_teemo_toxic_shot,
     run_themed_e, run_themed_q, run_themed_r, run_themed_w, run_thresh_box, run_thresh_flay,
     run_thresh_hook, run_thresh_lantern, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
     run_yi_wuju_style, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE, PALETTE_BRAND, PALETTE_CAITLYN,
@@ -112,6 +114,30 @@ pub fn handle_host_event<W, F, Tx>(
                 b'R' => {
                     let _ = run_zed_death_mark(led, delay, rx_drain, acc, ZED_R_DEATH_MARK_MS);
                     log_slot_duration_ms("ZedR", t0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if b0 == b'T' && b1 == b'M' {
+            let _trace = EffectTrace::start("teemo");
+            let t0 = Instant::now();
+            match raw {
+                b'Q' => {
+                    let _ = run_teemo_blinding_dart(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("TeemoQ", t0);
+                }
+                b'W' => {
+                    let _ = run_teemo_move_quick(led, delay, rx_drain, acc, TEEMO_W_SPEED_MS);
+                    log_slot_duration_ms("TeemoW", t0);
+                }
+                b'E' => {
+                    let _ = run_teemo_toxic_shot(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("TeemoE", t0);
+                }
+                b'R' => {
+                    let _ = run_teemo_noxious_trap(led, delay, rx_drain, acc, TEEMO_R_TRAP_MS);
+                    log_slot_duration_ms("TeemoR", t0);
                 }
                 _ => {}
             }

@@ -2,7 +2,7 @@
 //!
 //! Custom (hand-tuned) effects: MF (`Q…R`), Master Yi (`YQ…YR`), Shaco (`SQ…SR`),
 //! Lux (`LQ…LR`), Jinx (`JQ…JR`), Ahri (`HQ…HR`), Ezreal (`XQ…XR`), Thresh (`TQ…TR`),
-//! Yasuo (`AQ…AR`), Zed (`ZdQ…ZdR`).
+//! Yasuo (`AQ…AR`), Zed (`ZdQ…ZdR`), Teemo (`TmQ…TmR`).
 //!
 //! Themed (shared palette, 2-char wire): Annie, Brand, Ashe, Janna, Veigar, Vayne,
 //! Morgana, Caitlyn, Sona, Karma, Diana, Lulu, Garen, Darius, Jhin, Warwick.
@@ -37,6 +37,7 @@ pub mod morgana;
 pub mod registry_generated;
 pub mod shaco;
 pub mod sona;
+pub mod teemo;
 pub mod thresh;
 pub mod vayne;
 pub mod veigar;
@@ -64,6 +65,7 @@ use morgana::active_player_is_morgana;
 use registry_generated::CHAMPION_REGISTRY;
 use shaco::active_player_is_shaco;
 use sona::active_player_is_sona;
+use teemo::active_player_is_teemo;
 use thresh::active_player_is_thresh;
 use vayne::active_player_is_vayne;
 use veigar::active_player_is_veigar;
@@ -88,6 +90,7 @@ pub enum ChampionLedVisual {
     Thresh,
     Yasuo,
     Zed,
+    Teemo,
     // Themed palette: FIRE
     Annie,
     Brand,
@@ -148,6 +151,8 @@ pub fn champion_led_for_active(json: &Value) -> ChampionLedVisual {
         ChampionLedVisual::Yasuo
     } else if active_player_is_zed(json) {
         ChampionLedVisual::Zed
+    } else if active_player_is_teemo(json) {
+        ChampionLedVisual::Teemo
     } else if active_player_is_annie(json) {
         ChampionLedVisual::Annie
     } else if active_player_is_brand(json) {
@@ -210,6 +215,7 @@ pub fn themed_ability_wire_line(led: ChampionLedVisual, slot_index: usize) -> Op
         ChampionLedVisual::Thresh => Some(["TQ", "TW", "TE", "TR"][ix]),
         ChampionLedVisual::Yasuo => Some(["AQ", "AW", "AE", "AR"][ix]),
         ChampionLedVisual::Zed => Some(["ZdQ", "ZdW", "ZdE", "ZdR"][ix]),
+        ChampionLedVisual::Teemo => Some(["TmQ", "TmW", "TmE", "TmR"][ix]),
         ChampionLedVisual::Annie => Some(["NQ", "NW", "NE", "NR"][ix]),
         ChampionLedVisual::Brand => Some(["OQ", "OW", "OE", "OR"][ix]),
         ChampionLedVisual::Ashe => Some(["FQ", "FW", "FE", "FR"][ix]),

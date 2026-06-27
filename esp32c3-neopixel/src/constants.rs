@@ -105,6 +105,18 @@ pub const ZED_E_SLASH_MS: u32 = 350;
 /// Zed **R — Death Mark**: mark + pop (~2 s).
 pub const ZED_R_DEATH_MARK_MS: u32 = 2000;
 
+// ── Teemo (scout — blind / speed / poison / mushroom) ──
+/// Teemo **Q — Blinding Dart**: blind flash (~0.5 s).
+#[allow(dead_code)]
+pub const TEEMO_Q_BLIND_MS: u32 = 500;
+/// Teemo **W — Move Quick**: scout sprint (~3.5 s).
+pub const TEEMO_W_SPEED_MS: u32 = 3500;
+/// Teemo **E — Toxic Shot**: venom coat pulse (~1.0 s).
+#[allow(dead_code)]
+pub const TEEMO_E_POISON_MS: u32 = 1000;
+/// Teemo **R — Noxious Trap**: mushroom plant (~1.8 s).
+pub const TEEMO_R_TRAP_MS: u32 = 1800;
+
 // ── Shared durations for themed (shared palette) effects ──
 /// Themed W (sustained shield/buff) duration.
 pub const THEMED_W_MS: u32 = 3500;

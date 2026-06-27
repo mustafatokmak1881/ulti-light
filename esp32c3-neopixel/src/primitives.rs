@@ -969,6 +969,162 @@ where
 }
 
 // ============================================================================
+// Teemo effects — each slot has a distinct color identity:
+//   Q white/lavender blind | W cyan sprint | E acid poison | R brown/red mushroom
+// ============================================================================
+
+/// Teemo **Blinding Dart (Q)** — harsh white blind → lavender afterimage (no green).
+pub fn run_teemo_blinding_dart<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 120, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 230, 210, 255, 245, 85, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 170, 120, 230, 200, 250) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 90, 50, 140, 110, 180) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Teemo **Move Quick (W)** — cyan/white scout sprint (distinct from poison green).
+pub fn run_teemo_move_quick<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 120, 240, 255, 255, 95, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 250, 255, 250, 75, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(170);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (20, 90, 140),
+        105,
+        (100, 220, 255),
+        240,
+        480,
+    )
+}
+
+/// Teemo **Toxic Shot (E)** — acid chartreuse ↔ deep violet poison drips.
+pub fn run_teemo_toxic_shot<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 200, 255, 40, 255, 75, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 110, 60, 180, 240, 70, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 180, 255, 30, 250, 70, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 90, 40, 150, 220, 65, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 140, 230, 25, 160, 200) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Teemo **Noxious Trap (R)** — earthy brown stem → cherry-red cap → amber spore haze.
+pub fn run_teemo_noxious_trap<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 110, 70, 35, 240, 95, 55, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 40, 55, 255, 110, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 220, 30, 45, 245, 280) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 140, 50, 240, 80, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(750);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (70, 35, 12),
+        90,
+        (200, 100, 35),
+        175,
+        700,
+    )
+}
+
+// ============================================================================
 // Lux effects (light mage — yellow/gold/cyan/white)
 // ============================================================================
 

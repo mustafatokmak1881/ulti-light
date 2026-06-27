@@ -1780,6 +1780,15 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
                 _ => None,
             };
         }
+        if prefix0 == b'T' && prefix1 == b'M' {
+            return match slot {
+                b'Q' => Some(Duration::from_millis(550)),
+                b'W' => Some(Duration::from_millis(3600)),
+                b'E' => Some(Duration::from_millis(1100)),
+                b'R' => Some(Duration::from_millis(1900)),
+                _ => None,
+            };
+        }
         return match slot {
             b'Q' => Some(Duration::from_millis(400)),
             b'W' => Some(Duration::from_millis(3600)),
