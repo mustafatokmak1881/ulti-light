@@ -1,5 +1,5 @@
 use crate::champion_registry::palette_for_wire_prefix;
-use crate::led_brightness::{self, BRIGHTNESS_LEVEL_COUNT};
+use crate::led_brightness::{self, set_fx_level, set_idle_level};
 use crate::constants::{
     AHRI_E_CHARM_MS, AHRI_R_RUSH_MS, AHRI_W_FOXFIRE_MS, EZREAL_R_TRUESHOT_MS, EZREAL_W_FLUX_MS,
     JINX_E_CHOMPERS_MS, JINX_R_ROCKET_MS, LUX_E_SINGULARITY_MS, LUX_R_FINAL_SPARK_MS,
@@ -42,6 +42,47 @@ use smart_leds::{RGB8, SmartLedsWrite};
 fn log_slot_duration_ms(label: &str, started: Instant) {
     let ms = started.elapsed().as_millis();
     println!("[neopixel] {} {} ms", label, ms);
+}
+
+/// `Bi0`…`Bi100` idle, `Bf0`…`Bf100` game effects.
+fn try_brightness_command<W>(
+    trimmed: &[u8],
+    led: &mut W,
+    idle: &mut IdleAnimator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    if trimmed.len() < 3 {
+        return false;
+    }
+    let b0 = ascii_upper_byte(trimmed[0]);
+    let b1 = ascii_upper_byte(trimmed[1]);
+    if b0 != b'B' || (b1 != b'I' && b1 != b'F') {
+        return false;
+    }
+    let digits = &trimmed[2..];
+    if digits.is_empty() || !digits.iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let mut pct = 0u16;
+    for &d in digits {
+        pct = pct.saturating_mul(10).saturating_add((d - b'0') as u16);
+        if pct > led_brightness::BRIGHTNESS_MAX as u16 {
+            return false;
+        }
+    }
+    let pct = pct as u8;
+    match b1 {
+        b'I' => {
+            set_idle_level(pct);
+            idle.render(led);
+        }
+        b'F' => set_fx_level(pct),
+        _ => return false,
+    }
+    true
 }
 
 /// Run generic Q/W/E/R effects with themed palette + log slot timing.
@@ -94,25 +135,13 @@ pub fn handle_host_event<W, F, Tx>(
     if trimmed.is_empty() {
         return;
     }
+    if try_brightness_command(trimmed, led, idle) {
+        return;
+    }
     if trimmed.len() == 3 {
         let b0 = ascii_upper_byte(trimmed[0]);
         let b1 = ascii_upper_byte(trimmed[1]);
         let raw = ascii_upper_byte(trimmed[2]);
-        if b0 == b'B' && b1 == b'I' && raw.is_ascii_digit() {
-            let digit = raw - b'0';
-            if digit < BRIGHTNESS_LEVEL_COUNT {
-                led_brightness::set_idle_level(digit);
-                idle.render(led);
-            }
-            return;
-        }
-        if b0 == b'B' && b1 == b'F' && raw.is_ascii_digit() {
-            let digit = raw - b'0';
-            if digit < BRIGHTNESS_LEVEL_COUNT {
-                led_brightness::set_fx_level(digit);
-            }
-            return;
-        }
         if b0 == b'Z' && b1 == b'D' {
             let _trace = EffectTrace::start("zed");
             let t0 = Instant::now();
@@ -561,8 +590,12 @@ pub fn handle_host_event<W, F, Tx>(
             log_slot_duration_ms("R", t0);
         }
         b'A' => {
-            // Auto attack — warm yellow short glint (on hit).
+            // LoL auto attack — warm yellow short glint (on hit).
             let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 100, 255, 6);
+        }
+        b'F' => {
+            // CS2 gunshot — indoor muzzle flash (see games/cs2/gunshot.rs).
+            crate::games::cs2::gunshot::run_gunshot(led, delay, rx_drain, acc);
         }
         b'B' => {
             // Recall — calm blue glint (returning home).

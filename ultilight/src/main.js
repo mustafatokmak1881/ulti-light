@@ -13,8 +13,8 @@ const themeGridSetup = document.getElementById("theme-grid-setup");
 const themeGridRunning = document.getElementById("theme-grid-running");
 
 let selectedTheme = 0;
-let idleBrightness = 5;
-let fxBrightness = 5;
+let idleBrightness = 50;
+let fxBrightness = 100;
 let setupDone = false;
 let themes = [];
 
@@ -24,7 +24,7 @@ function showError(msg) {
 }
 
 function levelToPercent(level) {
-  return `${Math.round((level / 9) * 100)}%`;
+  return `${level}%`;
 }
 
 function renderThemeGrid(container, selected, onPick) {
@@ -121,8 +121,8 @@ async function resetBrightnessDefaults() {
       idleBrightness = status.idle;
       fxBrightness = status.fx;
     } else {
-      idleBrightness = 5;
-      fxBrightness = 5;
+      idleBrightness = 50;
+      fxBrightness = 100;
     }
     syncBrightnessUi();
   } catch (e) {
@@ -152,8 +152,8 @@ async function refresh() {
     const status = await invoke("get_setup_status");
     setupDone = status.setup_done;
     selectedTheme = status.idle_theme ?? 0;
-    idleBrightness = status.idle_brightness ?? 5;
-    fxBrightness = status.fx_brightness ?? 5;
+    idleBrightness = status.idle_brightness ?? 50;
+    fxBrightness = status.fx_brightness ?? 100;
     syncBrightnessUi();
     renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, setupDone));
     renderThemeGrid(themeGridRunning, selectedTheme, (id) => applyTheme(id, true));

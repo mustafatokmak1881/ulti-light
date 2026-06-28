@@ -11,7 +11,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
-use ulti_light::led_brightness::{self, DEFAULT_BRIGHTNESS_LEVEL};
+use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::serial_link::AutoSerialPort;
 
 struct BridgeState {
@@ -73,13 +73,14 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     }
 }
 
-fn load_brightness(db: &AppDb, key: &str) -> u8 {
+fn load_brightness(db: &AppDb, key: &str, default: u8) -> u8 {
     db.get(key)
         .ok()
         .flatten()
         .and_then(|s| s.parse::<u8>().ok())
+        .map(led_brightness::migrate_stored_level)
         .map(led_brightness::clamp_level)
-        .unwrap_or(DEFAULT_BRIGHTNESS_LEVEL)
+        .unwrap_or(default)
 }
 
 fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
@@ -89,8 +90,8 @@ fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
 }
 
 fn load_all_brightness(db: &AppDb) -> (u8, u8) {
-    let idle = load_brightness(db, "idle_brightness");
-    let fx = load_brightness(db, "fx_brightness");
+    let idle = load_brightness(db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS);
+    let fx = load_brightness(db, "fx_brightness", DEFAULT_FX_BRIGHTNESS);
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
     (idle, fx)
@@ -224,8 +225,8 @@ fn reset_brightness_defaults(
     db: State<'_, AppDb>,
     serial: State<'_, AppSerial>,
 ) -> Result<BrightnessStatus, String> {
-    let idle = save_brightness(&db, "idle_brightness", DEFAULT_BRIGHTNESS_LEVEL)?;
-    let fx = save_brightness(&db, "fx_brightness", DEFAULT_BRIGHTNESS_LEVEL)?;
+    let idle = save_brightness(&db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS)?;
+    let fx = save_brightness(&db, "fx_brightness", DEFAULT_FX_BRIGHTNESS)?;
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
     push_brightness_to_esp(&serial.0)?;

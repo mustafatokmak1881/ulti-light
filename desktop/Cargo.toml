@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 auto-launch = "0.5"
+axum = "0.8"
 league-link = "0.1.0"
 reqwest = { version = "0.13.3", features = ["json"] }
 url = "2.5"

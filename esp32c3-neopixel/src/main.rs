@@ -6,6 +6,7 @@ mod constants;
 mod death_effect;
 mod dispatch;
 mod effect_log;
+mod games;
 mod host_events;
 mod host_protocol;
 mod idle_effect;
