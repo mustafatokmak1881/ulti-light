@@ -18,7 +18,10 @@
 
       <section id="setup-panel">
         <div class="brightness-block">
-          <p class="section-label">Brightness</p>
+          <div class="brightness-header">
+            <p class="section-label">Brightness</p>
+            <button type="button" class="brightness-default-btn" data-reset-brightness>Defaults</button>
+          </div>
           <label class="slider-row">
             <span class="slider-label">Idle (coaster)</span>
             <input type="range" class="brightness-slider" data-kind="idle" min="0" max="9" step="1" value="5" />
@@ -53,7 +56,10 @@
 
       <section id="running-panel" class="hidden">
         <div class="brightness-block">
-          <p class="section-label">Brightness</p>
+          <div class="brightness-header">
+            <p class="section-label">Brightness</p>
+            <button type="button" class="brightness-default-btn" data-reset-brightness>Defaults</button>
+          </div>
           <label class="slider-row">
             <span class="slider-label">Idle (coaster)</span>
             <input type="range" class="brightness-slider" data-kind="idle" min="0" max="9" step="1" value="5" />

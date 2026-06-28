@@ -1,7 +1,8 @@
-use crate::constants::LED_COUNT;
+use crate::constants::{LED_COUNT, USB_SAFE_MAX_BRIGHTNESS};
 use crate::led_brightness::{fx_brightness_cap, idle_min_max, idle_level};
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
+/// Scale effect frame level (0–255) into 0…[`USB_SAFE_MAX_BRIGHTNESS`].
 #[inline]
 pub fn usb_safe(level: u8) -> u8 {
     let cap = fx_brightness_cap();
@@ -23,8 +24,12 @@ where
     W::Color: From<RGB8>,
 {
     let (min, max) = idle_min_max(idle_level());
+    if min == 0 && max == 0 {
+        clear_leds(led);
+        return;
+    }
     let span = (max - min) as u16;
-    let b = min + ((breath as u16 * span) / 255) as u8;
+    let b = (min + ((breath as u16 * span) / 255) as u8).min(USB_SAFE_MAX_BRIGHTNESS);
     let _ = led.write(brightness(frame.iter().cloned(), b));
 }
 

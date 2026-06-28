@@ -113,6 +113,29 @@ function bindBrightnessSliders() {
   }
 }
 
+async function resetBrightnessDefaults() {
+  errorEl.classList.add("hidden");
+  try {
+    if (setupDone) {
+      const status = await invoke("reset_brightness_defaults");
+      idleBrightness = status.idle;
+      fxBrightness = status.fx;
+    } else {
+      idleBrightness = 5;
+      fxBrightness = 5;
+    }
+    syncBrightnessUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+function bindBrightnessDefaultButtons() {
+  for (const btn of document.querySelectorAll("[data-reset-brightness]")) {
+    btn.addEventListener("click", () => resetBrightnessDefaults());
+  }
+}
+
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
@@ -174,4 +197,5 @@ hideBtn.addEventListener("click", async () => {
 });
 
 bindBrightnessSliders();
+bindBrightnessDefaultButtons();
 refresh();

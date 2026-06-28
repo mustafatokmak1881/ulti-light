@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const BRIGHTNESS_LEVEL_COUNT: u8 = 10;
+/// Slider centre — matches first-ship idle (10…24) + full USB-safe game effects.
 pub const DEFAULT_BRIGHTNESS_LEVEL: u8 = 5;
 
 static IDLE_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_BRIGHTNESS_LEVEL);

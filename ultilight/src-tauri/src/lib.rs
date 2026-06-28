@@ -220,6 +220,19 @@ fn set_fx_brightness(
 }
 
 #[tauri::command]
+fn reset_brightness_defaults(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+) -> Result<BrightnessStatus, String> {
+    let idle = save_brightness(&db, "idle_brightness", DEFAULT_BRIGHTNESS_LEVEL)?;
+    let fx = save_brightness(&db, "fx_brightness", DEFAULT_BRIGHTNESS_LEVEL)?;
+    led_brightness::set_idle_level(idle);
+    led_brightness::set_fx_level(fx);
+    push_brightness_to_esp(&serial.0)?;
+    Ok(BrightnessStatus { idle, fx })
+}
+
+#[tauri::command]
 fn complete_setup(
     app: AppHandle,
     state: State<'_, BridgeState>,
@@ -329,6 +342,7 @@ pub fn run() {
             get_brightness,
             set_idle_brightness,
             set_fx_brightness,
+            reset_brightness_defaults,
             complete_setup,
             set_autostart,
             show_main_window,
