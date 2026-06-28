@@ -65,13 +65,29 @@ impl AutoSerialPort {
         if lines.is_empty() {
             return true;
         }
+        self.send_lines_payload(lines, false)
+    }
+
+    /// Like [`Self::send_lines_concatenated`] but never dropped (priority queue).
+    pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {
+        if lines.is_empty() {
+            return true;
+        }
+        self.send_lines_payload(lines, true)
+    }
+
+    fn send_lines_payload(&self, lines: &[&str], reliable: bool) -> bool {
         let cap: usize = lines.iter().map(|s| s.len() + 2).sum();
         let mut v = Vec::with_capacity(cap);
         for line in lines {
             v.extend_from_slice(line.as_bytes());
             v.extend_from_slice(b"\r\n");
         }
-        self.enqueue(v)
+        if reliable {
+            self.prio_tx.send(v).is_ok()
+        } else {
+            self.enqueue(v)
+        }
     }
 }
 

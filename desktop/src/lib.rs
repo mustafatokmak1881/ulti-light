@@ -4,6 +4,7 @@ mod led;
 mod led_preempt;
 pub mod idle_theme;
 pub mod launch_at_login;
+pub mod led_brightness;
 pub mod serial_link;
 pub mod services;
 
@@ -14,10 +15,10 @@ use lcu_led_effects::send_milestone_led;
 use led::{LedTracker, Milestone};
 use led_preempt::take_led_generation_with_line;
 use serial_link::AutoSerialPort;
-use services::champions::themed_ability_wire_line;
+use services::champions::{champions_needs_led_theme, themed_ability_wire_line};
 use services::live_game::{
-    ability_serial_led_hold, game_poll_extend_hold, AbilitySlot, GameplayEvent,
-    spawn_gameplay_event_feed,
+    ability_serial_led_hold, game_poll_extend_hold, game_poll_hold_active, AbilitySlot,
+    GameplayEvent, spawn_gameplay_event_feed,
 };
 
 /// Main bridge loop — called from CLI or Tauri background.
@@ -87,11 +88,21 @@ fn handle_game_event(
                 println!("[GAME] Ability {c} cast");
             }
             if let Some(line) = themed_ability_wire_line(champion_led, slot.index()) {
-                if serial.send_line(line) {
-                    if let Some(d) = ability_serial_led_hold(line) {
-                        game_poll_extend_hold(ability_led_hold, d);
-                    }
+                let sent = if champions_needs_led_theme(champion_led) {
+                    // `c` + line on priority queue: cuts long effects (Teemo W stealth) and cannot be dropped.
+                    take_led_generation_with_line(serial, line);
+                    true
+                } else {
+                    serial.send_line_reliable(line)
+                };
+                if !sent {
+                    eprintln!("[serial] ability line not queued: {line}");
                 }
+                if let Some(d) = ability_serial_led_hold(line) {
+                    game_poll_extend_hold(ability_led_hold, d);
+                }
+            } else {
+                eprintln!("[serial] no wire line for ability {c} (champion_led={champion_led:?})");
             }
         }
         GameplayEvent::SummonerCast { slot, .. } => {
@@ -100,7 +111,9 @@ fn handle_game_event(
         }
         GameplayEvent::BasicAttack => {
             println!("[GAME] Basic attack (physical damage)");
-            let _ = serial.send_line("A");
+            if !game_poll_hold_active(ability_led_hold) {
+                let _ = serial.send_line("A");
+            }
         }
         GameplayEvent::ChampionStrike => {
             println!("[GAME] Hit on champion");

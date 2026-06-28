@@ -9,6 +9,7 @@ mod effect_log;
 mod host_events;
 mod host_protocol;
 mod idle_effect;
+mod led_brightness;
 mod lcu_effect;
 mod led_io;
 mod primitives;

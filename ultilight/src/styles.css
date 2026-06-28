@@ -159,6 +159,41 @@ h1 {
   margin-bottom: 1.1rem;
 }
 
+.brightness-block {
+  margin-bottom: 1.1rem;
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.85rem;
+  font-size: 0.85rem;
+  color: #c5d4ec;
+}
+
+.slider-label {
+  grid-column: 1 / -1;
+  font-size: 0.82rem;
+}
+
+.brightness-slider {
+  grid-column: 1;
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.slider-value {
+  grid-column: 2;
+  min-width: 2.5rem;
+  text-align: right;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

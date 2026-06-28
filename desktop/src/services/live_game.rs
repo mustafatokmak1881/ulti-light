@@ -31,6 +31,14 @@ use crate::services::champions::{
         active_player_is_miss_fortune, mf_pick_best_qwe_candidate, other_slots_stable_for_mf_qwe,
         MF_MISS_FORTUNE_R_MANA_DROP_MIN, MF_R_CD_DELTA_MIN, MF_R_CD_PREV_READY_MAX,
     },
+    teemo::{
+        active_player_is_teemo, TEEMO_Q_MANA_HINT_MAX, TEEMO_R_MANA_DROP_MIN,
+        TEEMO_R_MANA_HINT_MIN,
+    },
+    themed_qwe::{
+        active_player_uses_strict_qwe, themed_pick_best_qwe_candidate, themed_qwe_fire_ok,
+        THEMED_QWE_R_CD_DELTA_MIN,
+    },
     ChampionLedVisual, THEMED_POST_ABILITY_STRIKE_SUPPRESS,
 };
 use crate::services::champions::helpers::{
@@ -394,6 +402,9 @@ struct GameMachine {
     last_summoner_led: [Option<Instant>; 2],
     /// Themed ability LED (MF / Master Yi) fired — `ChampionStrike` suppressed briefly.
     last_themed_champion_ability_led_at: Option<Instant>,
+    /// Teemo / Anivia: last Q/W/E LED — blocks weak cross-slot CD noise for a short window.
+    last_strict_qwe_led_at: Option<Instant>,
+    last_strict_qwe_led_slot: Option<usize>,
 }
 
 impl GameMachine {
@@ -563,14 +574,22 @@ impl GameMachine {
         };
 
         // champ_led computed above (before mana/energy hints).
+        let strict_qwe = active_player_uses_strict_qwe(json);
+        let is_teemo = active_player_is_teemo(json);
 
         // Miss Fortune: Q/W/E all `fire` in same poll → candidate list; `mf_pick_best_qwe_candidate` picks only with a clear single winner.
         let mf_r_cd_tick = active_player_is_miss_fortune(json)
             && levels[3] > 0
             && self.last_cd[3] <= MF_R_CD_PREV_READY_MAX
             && (cds[3] - self.last_cd[3]) >= MF_R_CD_DELTA_MIN;
+        let teemo_r_cd_tick = is_teemo
+            && levels[3] > 0
+            && self.last_cd[3] <= MF_R_CD_PREV_READY_MAX
+            && (cds[3] - self.last_cd[3]) >= THEMED_QWE_R_CD_DELTA_MIN;
         let mut mf_qwe_cands: Vec<(usize, f64, bool)> = Vec::new();
         let mut mf_qwe_clear_for_r = mf_r_cd_tick;
+        let mut strict_qwe_cands: Vec<(usize, f64, bool)> = Vec::new();
+        let mut strict_qwe_clear_for_r = false;
 
         for i in 0..4 {
             if levels[i] == 0 {
@@ -611,14 +630,22 @@ impl GameMachine {
                 // MF R ~100 mana: same tick E (high mana) hint was mistaken for R.
                 let mf_mana_looks_like_r = active_player_is_miss_fortune(json)
                     && mana_lost >= MF_MISS_FORTUNE_R_MANA_DROP_MIN;
-                fire |= qwe_mana_hint && !mf_mana_looks_like_r;
+                let mut mana_hint_fire = qwe_mana_hint && !mf_mana_looks_like_r;
+                // Teemo Q ~70 vs R ~75: mana-only Q hint only in the low band; overlap needs CD edge/spike.
+                if is_teemo && i == 0 && mana_hint_fire && mana_lost > TEEMO_Q_MANA_HINT_MAX {
+                    mana_hint_fire = edge_ready_to_cd || spike_qwe;
+                }
+                fire |= mana_hint_fire;
             }
 
             if i == 3 && levels[3] > 0 {
                 let pr = self.last_cd[3];
                 let nr = cds[3];
+                let r_cd_jump = nr - pr;
                 let r_mana_floor = if active_player_is_miss_fortune(json) {
                     MF_MISS_FORTUNE_R_MANA_DROP_MIN
+                } else if is_teemo {
+                    TEEMO_R_MANA_DROP_MIN
                 } else {
                     R_MANA_DROP_MIN
                 };
@@ -632,7 +659,11 @@ impl GameMachine {
                             || self.last_ability_led[1].is_some_and(|t| {
                                 Instant::now().duration_since(t) < YI_W_LED_DEBOUNCE
                             }));
-                    if !block_r_for_yi_w {
+                    let strict_r_mana_ok = !strict_qwe
+                        || edge_ready_to_cd
+                        || r_cd_jump >= THEMED_QWE_R_CD_DELTA_MIN
+                        || (is_teemo && mana_lost >= TEEMO_R_MANA_HINT_MIN);
+                    if !block_r_for_yi_w && strict_r_mana_ok {
                         fire = true;
                     }
                 }
@@ -642,11 +673,48 @@ impl GameMachine {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
                 } else if is_yi {
                     r_from_events && (nr - pr) >= MF_R_CD_DELTA_MIN
+                } else if strict_qwe {
+                    r_from_events && r_cd_jump >= THEMED_QWE_R_CD_DELTA_MIN
                 } else {
                     r_from_events
                 };
                 fire |= r_ev_hint;
                 fire |= mf_r_cd_tick;
+                fire |= teemo_r_cd_tick;
+                // Clear QWE when R has real cast evidence (edge or meaningful ΔR CD).
+                if strict_qwe
+                    && i == 3
+                    && fire
+                    && (edge_ready_to_cd || r_cd_jump >= THEMED_QWE_R_CD_DELTA_MIN)
+                {
+                    strict_qwe_clear_for_r = true;
+                }
+            }
+
+            if strict_qwe
+                && i <= 2
+                && fire
+                && !themed_qwe_fire_ok(
+                    i,
+                    edge_ready_to_cd,
+                    now - prev,
+                    self.last_strict_qwe_led_at,
+                    self.last_strict_qwe_led_slot,
+                    is_teemo,
+                )
+            {
+                fire = false;
+            }
+
+            if strict_qwe && i == 3 && fire && !edge_ready_to_cd && (now - prev) < THEMED_QWE_R_CD_DELTA_MIN
+            {
+                let teemo_r_mana_cast = is_teemo
+                    && use_mana_drop_hints
+                    && mana_lost >= TEEMO_R_MANA_HINT_MIN
+                    && prev <= CD_EPS;
+                if !teemo_r_mana_cast {
+                    fire = false;
+                }
             }
 
             if let Some(only) = yi_mana_pick {
@@ -696,6 +764,8 @@ impl GameMachine {
                 }
                 if active_player_is_miss_fortune(json) && i <= 2 {
                     mf_qwe_cands.push((i, now - prev, edge_ready_to_cd));
+                } else if strict_qwe && i <= 2 {
+                    strict_qwe_cands.push((i, now - prev, edge_ready_to_cd));
                 } else {
                     let now_t = Instant::now();
                     let debounce = ability_emit_debounce(champ_led, i);
@@ -722,6 +792,9 @@ impl GameMachine {
 
         if mf_qwe_clear_for_r {
             mf_qwe_cands.clear();
+        }
+        if strict_qwe_clear_for_r {
+            strict_qwe_cands.clear();
         }
         let mf_qwe_same_tick_fire_count = mf_qwe_cands.len().min(255) as u8;
 
@@ -770,6 +843,47 @@ impl GameMachine {
                 if yi_mana_pick == Some(wi) {
                     self.yi_mana_acc = 0.0;
                     self.yi_mana_acc_since = None;
+                }
+            }
+        }
+
+        let r_emitted_this_tick = out.iter().any(|e| {
+            matches!(
+                e,
+                GameplayEvent::AbilityCast {
+                    slot: AbilitySlot::R,
+                    ..
+                }
+            )
+        });
+        let strict_qwe_winner: Option<(usize, f64, bool)> =
+            if strict_qwe && !strict_qwe_cands.is_empty() && !r_emitted_this_tick {
+                themed_pick_best_qwe_candidate(
+                    &strict_qwe_cands,
+                    mana_lost,
+                    use_mana_drop_hints && !yi_mana_path,
+                    is_teemo,
+                )
+            } else {
+                None
+            };
+
+        if let Some((wi, _, _)) = strict_qwe_winner {
+            let now_t = Instant::now();
+            let debounce = ability_emit_debounce(champ_led, wi);
+            let can_emit = self.last_ability_led[wi]
+                .map(|t| now_t.duration_since(t) >= debounce)
+                .unwrap_or(true);
+            if can_emit {
+                self.last_ability_led[wi] = Some(now_t);
+                self.last_strict_qwe_led_at = Some(now_t);
+                self.last_strict_qwe_led_slot = Some(wi);
+                out.push(GameplayEvent::AbilityCast {
+                    slot: AbilitySlot::from_index(wi).unwrap(),
+                    champion_led: champ_led,
+                });
+                if champions_needs_led_theme(champ_led) {
+                    self.last_themed_champion_ability_led_at = Some(now_t);
                 }
             }
         }
@@ -1789,6 +1903,15 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
                 _ => None,
             };
         }
+        if prefix0 == b'N' && prefix1 == b'V' {
+            return match slot {
+                b'Q' => Some(Duration::from_millis(550)),
+                b'W' => Some(Duration::from_millis(3100)),
+                b'E' => Some(Duration::from_millis(500)),
+                b'R' => Some(Duration::from_millis(4900)),
+                _ => None,
+            };
+        }
         return match slot {
             b'Q' => Some(Duration::from_millis(400)),
             b'W' => Some(Duration::from_millis(3600)),
@@ -1929,6 +2052,11 @@ pub fn game_poll_extend_hold(hold_until: &Arc<Mutex<Option<Instant>>>, hold: Dur
         Some(t) if t > end => t,
         _ => end,
     });
+}
+
+/// True while a themed ability LED hold is still active (suppress AA blips on serial).
+pub fn game_poll_hold_active(h: &Arc<Mutex<Option<Instant>>>) -> bool {
+    game_poll_hold_remaining_or_clear(h).is_some()
 }
 
 fn game_poll_hold_remaining_or_clear(h: &Arc<Mutex<Option<Instant>>>) -> Option<Duration> {

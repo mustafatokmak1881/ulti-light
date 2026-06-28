@@ -1,4 +1,6 @@
 //! Teemo detection — `championName` or Riot internal ability `id` fields.
+//!
+//! Ability inference in `live_game` uses `themed_qwe` (CD edges + single QWE winner).
 
 use serde_json::Value;
 
@@ -14,6 +16,13 @@ const TEEMO_ABILITY_SPELL_IDS: &[&str] = &[
     "ToxicShot",
     "NoxiousTrap",
 ];
+
+/// R mana hint floor (rank-1 mushroom ~75).
+pub const TEEMO_R_MANA_DROP_MIN: f64 = 68.0;
+/// Q may use mana-only hint up to this (Blinding Dart ~70).
+pub const TEEMO_Q_MANA_HINT_MAX: f64 = 72.0;
+/// R may use mana-only hint from this upward (avoids stealing Q at ~70).
+pub const TEEMO_R_MANA_HINT_MIN: f64 = 74.0;
 
 fn champion_name_suggests_teemo(name: &str) -> bool {
     let t = name.trim().to_ascii_lowercase();

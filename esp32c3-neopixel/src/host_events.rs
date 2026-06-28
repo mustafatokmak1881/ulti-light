@@ -1,4 +1,5 @@
 use crate::champion_registry::palette_for_wire_prefix;
+use crate::led_brightness::{self, BRIGHTNESS_LEVEL_COUNT};
 use crate::constants::{
     AHRI_E_CHARM_MS, AHRI_R_RUSH_MS, AHRI_W_FOXFIRE_MS, EZREAL_R_TRUESHOT_MS, EZREAL_W_FLUX_MS,
     JINX_E_CHOMPERS_MS, JINX_R_ROCKET_MS, LUX_E_SINGULARITY_MS, LUX_R_FINAL_SPARK_MS,
@@ -7,6 +8,7 @@ use crate::constants::{
     YASUO_R_LAST_BREATH_MS, YASUO_W_WALL_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
     ZED_R_DEATH_MARK_MS, ZED_W_SHADOW_MS,
     TEEMO_R_TRAP_MS, TEEMO_W_SPEED_MS,
+    ANIVIA_R_STORM_MS, ANIVIA_W_WALL_MS,
 };
 use crate::death_effect::run_death_heartbeat;
 use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
@@ -23,6 +25,7 @@ use crate::primitives::{
     run_yasuo_last_breath, run_yasuo_steel_tempest, run_yasuo_sweeping_blade, run_yasuo_wind_wall,
     run_zed_death_mark, run_zed_living_shadow, run_zed_shadow_slash, run_zed_shuriken,
     run_teemo_blinding_dart, run_teemo_move_quick, run_teemo_noxious_trap, run_teemo_toxic_shot,
+    run_anivia_crystallize, run_anivia_flash_frost, run_anivia_frostbite, run_anivia_glacial_storm,
     run_themed_e, run_themed_q, run_themed_r, run_themed_w, run_thresh_box, run_thresh_flay,
     run_thresh_hook, run_thresh_lantern, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
     run_yi_wuju_style, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE, PALETTE_BRAND, PALETTE_CAITLYN,
@@ -95,6 +98,21 @@ pub fn handle_host_event<W, F, Tx>(
         let b0 = ascii_upper_byte(trimmed[0]);
         let b1 = ascii_upper_byte(trimmed[1]);
         let raw = ascii_upper_byte(trimmed[2]);
+        if b0 == b'B' && b1 == b'I' && raw.is_ascii_digit() {
+            let digit = raw - b'0';
+            if digit < BRIGHTNESS_LEVEL_COUNT {
+                led_brightness::set_idle_level(digit);
+                idle.render(led);
+            }
+            return;
+        }
+        if b0 == b'B' && b1 == b'F' && raw.is_ascii_digit() {
+            let digit = raw - b'0';
+            if digit < BRIGHTNESS_LEVEL_COUNT {
+                led_brightness::set_fx_level(digit);
+            }
+            return;
+        }
         if b0 == b'Z' && b1 == b'D' {
             let _trace = EffectTrace::start("zed");
             let t0 = Instant::now();
@@ -138,6 +156,30 @@ pub fn handle_host_event<W, F, Tx>(
                 b'R' => {
                     let _ = run_teemo_noxious_trap(led, delay, rx_drain, acc, TEEMO_R_TRAP_MS);
                     log_slot_duration_ms("TeemoR", t0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if b0 == b'N' && b1 == b'V' {
+            let _trace = EffectTrace::start("anivia");
+            let t0 = Instant::now();
+            match raw {
+                b'Q' => {
+                    let _ = run_anivia_flash_frost(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("AniviaQ", t0);
+                }
+                b'W' => {
+                    let _ = run_anivia_crystallize(led, delay, rx_drain, acc, ANIVIA_W_WALL_MS);
+                    log_slot_duration_ms("AniviaW", t0);
+                }
+                b'E' => {
+                    let _ = run_anivia_frostbite(led, delay, rx_drain, acc);
+                    log_slot_duration_ms("AniviaE", t0);
+                }
+                b'R' => {
+                    let _ = run_anivia_glacial_storm(led, delay, rx_drain, acc, ANIVIA_R_STORM_MS);
+                    log_slot_duration_ms("AniviaR", t0);
                 }
                 _ => {}
             }

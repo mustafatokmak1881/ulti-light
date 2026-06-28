@@ -2,7 +2,7 @@
 //!
 //! Custom (hand-tuned) effects: MF (`Q…R`), Master Yi (`YQ…YR`), Shaco (`SQ…SR`),
 //! Lux (`LQ…LR`), Jinx (`JQ…JR`), Ahri (`HQ…HR`), Ezreal (`XQ…XR`), Thresh (`TQ…TR`),
-//! Yasuo (`AQ…AR`), Zed (`ZdQ…ZdR`), Teemo (`TmQ…TmR`).
+//! Yasuo (`AQ…AR`), Zed (`ZdQ…ZdR`), Teemo (`TmQ…TmR`), Anivia (`NvQ…NvR`).
 //!
 //! Themed (shared palette, 2-char wire): Annie, Brand, Ashe, Janna, Veigar, Vayne,
 //! Morgana, Caitlyn, Sona, Karma, Diana, Lulu, Garen, Darius, Jhin, Warwick.
@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 pub mod ahri;
+pub mod anivia;
 pub mod annie;
 pub mod ashe;
 pub mod brand;
@@ -38,6 +39,7 @@ pub mod registry_generated;
 pub mod shaco;
 pub mod sona;
 pub mod teemo;
+pub mod themed_qwe;
 pub mod thresh;
 pub mod vayne;
 pub mod veigar;
@@ -46,6 +48,7 @@ pub mod yasuo;
 pub mod zed;
 
 use ahri::active_player_is_ahri;
+use anivia::active_player_is_anivia;
 use annie::active_player_is_annie;
 use ashe::active_player_is_ashe;
 use brand::active_player_is_brand;
@@ -91,6 +94,7 @@ pub enum ChampionLedVisual {
     Yasuo,
     Zed,
     Teemo,
+    Anivia,
     // Themed palette: FIRE
     Annie,
     Brand,
@@ -153,6 +157,8 @@ pub fn champion_led_for_active(json: &Value) -> ChampionLedVisual {
         ChampionLedVisual::Zed
     } else if active_player_is_teemo(json) {
         ChampionLedVisual::Teemo
+    } else if active_player_is_anivia(json) {
+        ChampionLedVisual::Anivia
     } else if active_player_is_annie(json) {
         ChampionLedVisual::Annie
     } else if active_player_is_brand(json) {
@@ -216,6 +222,7 @@ pub fn themed_ability_wire_line(led: ChampionLedVisual, slot_index: usize) -> Op
         ChampionLedVisual::Yasuo => Some(["AQ", "AW", "AE", "AR"][ix]),
         ChampionLedVisual::Zed => Some(["ZdQ", "ZdW", "ZdE", "ZdR"][ix]),
         ChampionLedVisual::Teemo => Some(["TmQ", "TmW", "TmE", "TmR"][ix]),
+        ChampionLedVisual::Anivia => Some(["NvQ", "NvW", "NvE", "NvR"][ix]),
         ChampionLedVisual::Annie => Some(["NQ", "NW", "NE", "NR"][ix]),
         ChampionLedVisual::Brand => Some(["OQ", "OW", "OE", "OR"][ix]),
         ChampionLedVisual::Ashe => Some(["FQ", "FW", "FE", "FR"][ix]),

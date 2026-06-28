@@ -45,6 +45,7 @@ const LEGACY_KEYS = new Set([
   "Jhin",
   "Warwick",
   "Teemo",
+  "Anivia",
 ]);
 
 /** Extra name / ability-id needles beyond riot key lowercase. */

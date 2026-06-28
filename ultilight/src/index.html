@@ -17,6 +17,20 @@
       </header>
 
       <section id="setup-panel">
+        <div class="brightness-block">
+          <p class="section-label">Brightness</p>
+          <label class="slider-row">
+            <span class="slider-label">Idle (coaster)</span>
+            <input type="range" class="brightness-slider" data-kind="idle" min="0" max="9" step="1" value="5" />
+            <span class="slider-value" data-kind="idle">56%</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-label">Game effects (QWER)</span>
+            <input type="range" class="brightness-slider" data-kind="fx" min="0" max="9" step="1" value="5" />
+            <span class="slider-value" data-kind="fx">56%</span>
+          </label>
+        </div>
+
         <ul class="steps">
           <li>Plug the ESP32 into your PC via USB</li>
           <li>Open League of Legends as usual</li>
@@ -38,6 +52,20 @@
       </section>
 
       <section id="running-panel" class="hidden">
+        <div class="brightness-block">
+          <p class="section-label">Brightness</p>
+          <label class="slider-row">
+            <span class="slider-label">Idle (coaster)</span>
+            <input type="range" class="brightness-slider" data-kind="idle" min="0" max="9" step="1" value="5" />
+            <span class="slider-value" data-kind="idle">56%</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-label">Game effects (QWER)</span>
+            <input type="range" class="brightness-slider" data-kind="fx" min="0" max="9" step="1" value="5" />
+            <span class="slider-value" data-kind="fx">56%</span>
+          </label>
+        </div>
+
         <p class="status-dot">● Running</p>
         <p class="running-copy">LED bridge is active in the background. Pick the coaster idle color here.</p>
 

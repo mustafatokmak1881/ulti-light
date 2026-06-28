@@ -13,11 +13,18 @@ const themeGridSetup = document.getElementById("theme-grid-setup");
 const themeGridRunning = document.getElementById("theme-grid-running");
 
 let selectedTheme = 0;
+let idleBrightness = 5;
+let fxBrightness = 5;
+let setupDone = false;
 let themes = [];
 
 function showError(msg) {
   errorEl.textContent = msg;
   errorEl.classList.remove("hidden");
+}
+
+function levelToPercent(level) {
+  return `${Math.round((level / 9) * 100)}%`;
 }
 
 function renderThemeGrid(container, selected, onPick) {
@@ -47,6 +54,16 @@ function syncThemeSelection(id) {
   }
 }
 
+function syncBrightnessUi() {
+  for (const slider of document.querySelectorAll(".brightness-slider")) {
+    const kind = slider.dataset.kind;
+    const level = kind === "idle" ? idleBrightness : fxBrightness;
+    slider.value = String(level);
+    const valueEl = slider.parentElement.querySelector(`.slider-value[data-kind="${kind}"]`);
+    if (valueEl) valueEl.textContent = levelToPercent(level);
+  }
+}
+
 async function applyTheme(id, persist) {
   syncThemeSelection(id);
   if (!persist) return;
@@ -58,12 +75,51 @@ async function applyTheme(id, persist) {
   }
 }
 
+async function applyIdleBrightness(level, persist) {
+  idleBrightness = level;
+  syncBrightnessUi();
+  if (!persist) return;
+  try {
+    idleBrightness = await invoke("set_idle_brightness", { level });
+    syncBrightnessUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function applyFxBrightness(level, persist) {
+  fxBrightness = level;
+  syncBrightnessUi();
+  if (!persist) return;
+  try {
+    fxBrightness = await invoke("set_fx_brightness", { level });
+    syncBrightnessUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+function bindBrightnessSliders() {
+  for (const slider of document.querySelectorAll(".brightness-slider")) {
+    slider.addEventListener("input", () => {
+      const level = Number(slider.value);
+      const persist = setupDone;
+      if (slider.dataset.kind === "idle") {
+        applyIdleBrightness(level, persist);
+      } else {
+        applyFxBrightness(level, persist);
+      }
+    });
+  }
+}
+
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
   subtitle.textContent = "Running in background";
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
+  syncBrightnessUi();
   renderThemeGrid(themeGridRunning, themeId, (id) => applyTheme(id, true));
 }
 
@@ -71,10 +127,14 @@ async function refresh() {
   try {
     themes = await invoke("list_idle_themes");
     const status = await invoke("get_setup_status");
+    setupDone = status.setup_done;
     selectedTheme = status.idle_theme ?? 0;
-    renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, true));
+    idleBrightness = status.idle_brightness ?? 5;
+    fxBrightness = status.fx_brightness ?? 5;
+    syncBrightnessUi();
+    renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, setupDone));
     renderThemeGrid(themeGridRunning, selectedTheme, (id) => applyTheme(id, true));
-    if (status.setup_done) {
+    if (setupDone) {
       showRunning(status.autostart_enabled, selectedTheme);
     }
   } catch (e) {
@@ -89,7 +149,10 @@ startBtn.addEventListener("click", async () => {
     await invoke("complete_setup", {
       autostart: autostart.checked,
       idleTheme: selectedTheme,
+      idleBrightness,
+      fxBrightness,
     });
+    setupDone = true;
     showRunning(autostart.checked, selectedTheme);
   } catch (e) {
     showError(String(e));
@@ -110,4 +173,5 @@ hideBtn.addEventListener("click", async () => {
   await getCurrentWebviewWindow().hide();
 });
 
+bindBrightnessSliders();
 refresh();

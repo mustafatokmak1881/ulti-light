@@ -117,6 +117,12 @@ pub const TEEMO_E_POISON_MS: u32 = 1000;
 /// Teemo **R — Noxious Trap**: mushroom plant (~1.8 s).
 pub const TEEMO_R_TRAP_MS: u32 = 1800;
 
+// ── Anivia (freljord ice mage) ──
+/// Anivia **W — Crystallize**: ice wall (~3 s).
+pub const ANIVIA_W_WALL_MS: u32 = 3000;
+/// Anivia **R — Glacial Storm**: blizzard channel (~4.8 s).
+pub const ANIVIA_R_STORM_MS: u32 = 4800;
+
 // ── Shared durations for themed (shared palette) effects ──
 /// Themed W (sustained shield/buff) duration.
 pub const THEMED_W_MS: u32 = 3500;

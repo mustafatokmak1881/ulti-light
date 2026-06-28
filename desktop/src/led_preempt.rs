@@ -10,6 +10,6 @@ static LED_VISUAL_GENERATION: AtomicU64 = AtomicU64::new(0);
 #[inline]
 pub fn take_led_generation_with_line(serial: &AutoSerialPort, line: &str) -> u64 {
     let g = LED_VISUAL_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = serial.send_lines_concatenated(&["c", line]);
+    let _ = serial.send_lines_reliable(&["c", line]);
     g
 }

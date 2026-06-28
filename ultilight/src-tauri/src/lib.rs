@@ -11,6 +11,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
+use ulti_light::led_brightness::{self, DEFAULT_BRIGHTNESS_LEVEL};
 use ulti_light::serial_link::AutoSerialPort;
 
 struct BridgeState {
@@ -25,6 +26,14 @@ struct SetupStatus {
     autostart_enabled: bool,
     background_launch: bool,
     idle_theme: u8,
+    idle_brightness: u8,
+    fx_brightness: u8,
+}
+
+#[derive(Serialize)]
+struct BrightnessStatus {
+    idle: u8,
+    fx: u8,
 }
 
 #[derive(Serialize)]
@@ -64,6 +73,39 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     }
 }
 
+fn load_brightness(db: &AppDb, key: &str) -> u8 {
+    db.get(key)
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<u8>().ok())
+        .map(led_brightness::clamp_level)
+        .unwrap_or(DEFAULT_BRIGHTNESS_LEVEL)
+}
+
+fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
+    let l = led_brightness::clamp_level(level);
+    db.set(key, &l.to_string())?;
+    Ok(l)
+}
+
+fn load_all_brightness(db: &AppDb) -> (u8, u8) {
+    let idle = load_brightness(db, "idle_brightness");
+    let fx = load_brightness(db, "fx_brightness");
+    led_brightness::set_idle_level(idle);
+    led_brightness::set_fx_level(fx);
+    (idle, fx)
+}
+
+fn push_brightness_to_esp(serial: &AutoSerialPort) -> Result<(), String> {
+    let idle = led_brightness::wire_idle_brightness(led_brightness::idle_level());
+    let fx = led_brightness::wire_fx_brightness(led_brightness::fx_level());
+    if serial.send_line_reliable(&idle) && serial.send_line_reliable(&fx) {
+        Ok(())
+    } else {
+        Err("failed to enqueue brightness on serial port".into())
+    }
+}
+
 fn is_setup_done(db: &AppDb) -> bool {
     db.get("setup_done")
         .ok()
@@ -100,11 +142,14 @@ fn ensure_bridge_running(state: &BridgeState, serial: AutoSerialPort) {
 fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus, String> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let idle_theme = load_idle_theme(&db);
+    let (idle_brightness, fx_brightness) = load_all_brightness(&db);
     Ok(SetupStatus {
         setup_done: is_setup_done(&db),
         autostart_enabled,
         background_launch: background_launch(),
         idle_theme,
+        idle_brightness,
+        fx_brightness,
     })
 }
 
@@ -137,6 +182,44 @@ fn set_idle_theme(
 }
 
 #[tauri::command]
+fn get_brightness(db: State<'_, AppDb>) -> Result<BrightnessStatus, String> {
+    let (idle, fx) = load_all_brightness(&db);
+    Ok(BrightnessStatus { idle, fx })
+}
+
+#[tauri::command]
+fn set_idle_brightness(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+    level: u8,
+) -> Result<u8, String> {
+    let l = save_brightness(&db, "idle_brightness", level)?;
+    led_brightness::set_idle_level(l);
+    let line = led_brightness::wire_idle_brightness(l);
+    if serial.0.send_line_reliable(&line) {
+        Ok(l)
+    } else {
+        Err("failed to enqueue idle brightness on serial port".into())
+    }
+}
+
+#[tauri::command]
+fn set_fx_brightness(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+    level: u8,
+) -> Result<u8, String> {
+    let l = save_brightness(&db, "fx_brightness", level)?;
+    led_brightness::set_fx_level(l);
+    let line = led_brightness::wire_fx_brightness(l);
+    if serial.0.send_line_reliable(&line) {
+        Ok(l)
+    } else {
+        Err("failed to enqueue effects brightness on serial port".into())
+    }
+}
+
+#[tauri::command]
 fn complete_setup(
     app: AppHandle,
     state: State<'_, BridgeState>,
@@ -144,6 +227,8 @@ fn complete_setup(
     db: State<'_, AppDb>,
     autostart: bool,
     idle_theme: u8,
+    idle_brightness: u8,
+    fx_brightness: u8,
 ) -> Result<(), String> {
     if autostart {
         app.autolaunch()
@@ -153,9 +238,14 @@ fn complete_setup(
         let _ = app.autolaunch().disable();
     }
     save_idle_theme(&db, idle_theme)?;
+    let idle_b = save_brightness(&db, "idle_brightness", idle_brightness)?;
+    let fx_b = save_brightness(&db, "fx_brightness", fx_brightness)?;
+    led_brightness::set_idle_level(idle_b);
+    led_brightness::set_fx_level(fx_b);
     mark_setup_done(&db)?;
     ensure_bridge_running(&state, serial.0.clone());
     push_idle_theme_to_esp(&serial.0, idle_theme)?;
+    push_brightness_to_esp(&serial.0)?;
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
@@ -236,6 +326,9 @@ pub fn run() {
             list_idle_themes,
             get_idle_theme,
             set_idle_theme,
+            get_brightness,
+            set_idle_brightness,
+            set_fx_brightness,
             complete_setup,
             set_autostart,
             show_main_window,
@@ -246,11 +339,13 @@ pub fn run() {
             let db = AppDb::open(app.handle())?;
             let theme = load_idle_theme(&db);
             let setup_done = is_setup_done(&db);
+            let _ = load_all_brightness(&db);
             app.manage(db);
 
             let serial = AutoSerialPort::start();
             idle_theme::set(theme);
             let _ = serial.send_line_reliable(&idle_theme::wire_line_for(theme));
+            let _ = push_brightness_to_esp(&serial);
             app.manage(AppSerial(serial.clone()));
 
             let state = app.state::<BridgeState>();

@@ -1135,25 +1135,30 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
+    use crate::constants::LED_COUNT;
+    use crate::timing::{blocking_ms, blocking_ms_drain_rx};
+
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 110, 70, 35, 240, 95, 55, 1) {
-        clear_leds(led);
-        return true;
-    }
-    if run_flash(led, delay, rx_drain, acc, 255, 40, 55, 255, 110, 60, 1) {
-        clear_leds(led);
-        return true;
-    }
-    if run_solid(led, delay, rx_drain, acc, 220, 30, 45, 245, 280) {
-        clear_leds(led);
-        return true;
-    }
-    if run_flash(led, delay, rx_drain, acc, 255, 140, 50, 240, 80, 45, 1) {
-        clear_leds(led);
-        return true;
-    }
+    // Opening plant burst is non-preemptible — AA `A` blips were cutting R before any visible flash.
+    let brown = [RGB8::new(110, 70, 35); LED_COUNT];
+    write_frame(led, &brown, 240);
+    blocking_ms(delay, 95);
+    let red = [RGB8::new(255, 40, 55); LED_COUNT];
+    write_frame(led, &red, 255);
+    blocking_ms(delay, 110);
+    let stem = [RGB8::new(220, 30, 45); LED_COUNT];
+    write_frame(led, &stem, 245);
+    blocking_ms_drain_rx(delay, rx_drain, acc, 280);
+    let spore = [RGB8::new(255, 140, 50); LED_COUNT];
+    write_frame(led, &spore, 240);
+    blocking_ms(delay, 80);
+
     let sustain = total_ms.saturating_sub(750);
-    run_breathing(
+    if sustain == 0 {
+        clear_leds(led);
+        return false;
+    }
+    if run_breathing(
         led,
         delay,
         rx_drain,
@@ -1164,6 +1169,157 @@ where
         (200, 100, 35),
         175,
         700,
+    ) {
+        return true;
+    }
+    false
+}
+
+// ============================================================================
+// Anivia effects — distinct ice identity per slot:
+//   Q pale frost burst | W silver crystal wall | E electric blue spike | R blizzard storm
+// ============================================================================
+
+/// Anivia **Flash Frost (Q)** — pale ice orb → white-cyan shatter.
+pub fn run_anivia_flash_frost<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 160, 220, 255, 230, 55, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 210, 240, 255, 245, 65, 38, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 255, 90, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 140, 210, 255, 240, 70, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 90, 170, 230, 160, 200) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Anivia **Crystallize (W)** — silver ice-wall barrier pulse.
+pub fn run_anivia_crystallize<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    if run_flash(led, delay, rx_drain, acc, 230, 240, 250, 250, 100, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 215, 230, 230, 85, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(200);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (120, 135, 155),
+        100,
+        (215, 228, 245),
+        220,
+        780,
+    )
+}
+
+/// Anivia **Frostbite (E)** — sharp electric-blue ice spike (not white like Q).
+pub fn run_anivia_frostbite<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 40, 140, 255, 255, 75, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 25, 100, 230, 245, 70, 38, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 60, 170, 255, 240, 65, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 20, 70, 180, 150, 180) {
+        clear_leds(led);
+        return true;
+    }
+    clear_leds(led);
+    false
+}
+
+/// Anivia **Glacial Storm (R)** — deep blizzard swirl (navy ↔ snow white).
+pub fn run_anivia_glacial_storm<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
+{
+    acc.reset_line_buffer_only();
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 255, 240, 80, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 180, 220, 255, 230, 70, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    let sustain = total_ms.saturating_sub(180);
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (18, 45, 100),
+        95,
+        (195, 225, 255),
+        210,
+        520,
     )
 }
 
