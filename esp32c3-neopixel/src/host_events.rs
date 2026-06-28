@@ -225,6 +225,10 @@ pub fn handle_host_event<W, F, Tx>(
     if trimmed.len() == 2 {
         let prefix = ascii_upper_byte(trimmed[0]);
         let raw = ascii_upper_byte(trimmed[1]);
+        if prefix == b'C' {
+            crate::games::cs2::dispatch::run_cs2_command(raw, led, delay, rx_drain, acc);
+            return;
+        }
         if prefix == b'I' && raw.is_ascii_digit() {
             let digit = raw - b'0';
             if digit < IDLE_THEME_COUNT {

@@ -2,24 +2,34 @@
 mod ammo;
 mod config;
 mod gsi;
+mod state;
 mod wire;
 
 use tokio::sync::mpsc::Receiver;
 
 use crate::serial_link::AutoSerialPort;
 
-pub use config::{gsi_cfg_template, default_gsi_port};
+pub use config::{default_gsi_port, gsi_cfg_template};
 
 /// CS2 gameplay events derived from GSI payloads.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cs2Event {
-    /// Active weapon `ammo_clip` decreased (one or more shots in a single GSI tick).
     WeaponFired {
         shots: u8,
         weapon: String,
         prev_clip: u32,
         new_clip: u32,
     },
+    Kill,
+    HeadshotKill,
+    Hit { damage: u8 },
+    Died { health_before: u32 },
+    Hurt { damage: u8, health: u8 },
+    Assist,
+    RoundLive,
+    RoundWon,
+    RoundLost,
+    BombPlanted,
 }
 
 /// Start the local GSI HTTP server and return a channel of derived events.
@@ -29,7 +39,7 @@ pub fn spawn_event_feed() -> Receiver<Cs2Event> {
 
 /// Map a CS2 event to NeoPixel serial lines.
 pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
-    match ev {
+    match &ev {
         Cs2Event::WeaponFired {
             shots,
             weapon,
@@ -37,15 +47,35 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
             new_clip,
         } => {
             let mut sent = 0u8;
-            for _ in 0..shots {
+            for _ in 0..*shots {
                 if serial.send_line(wire::LINE_GUNSHOT) {
                     sent += 1;
                 }
             }
             println!(
-                "[CS2] LED -> sent {sent}/{shots} x '{}' ({weapon} {prev_clip}->{new_clip})",
-                wire::LINE_GUNSHOT
+                "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F"
             );
+        }
+        Cs2Event::Kill => println!("[CS2] KILL | LED -> CK"),
+        Cs2Event::HeadshotKill => println!("[CS2] HEADSHOT KILL | LED -> CH"),
+        Cs2Event::Hit { damage } => println!("[CS2] HIT +{damage} dmg | LED -> CI"),
+        Cs2Event::Died { health_before } => {
+            println!("[CS2] DIED (hp was {health_before}) | LED -> CX")
+        }
+        Cs2Event::Hurt { damage, health } => {
+            println!("[CS2] HURT -{damage} hp (now {health}) | LED -> CV")
+        }
+        Cs2Event::Assist => println!("[CS2] ASSIST | LED -> CA"),
+        Cs2Event::RoundLive => println!("[CS2] ROUND LIVE | LED -> CR"),
+        Cs2Event::RoundWon => println!("[CS2] ROUND WON | LED -> CW"),
+        Cs2Event::RoundLost => println!("[CS2] ROUND LOST | LED -> CL"),
+        Cs2Event::BombPlanted => println!("[CS2] BOMB PLANTED | LED -> CB"),
+    }
+
+    if !matches!(ev, Cs2Event::WeaponFired { .. }) {
+        let line = wire::line_for_event(&ev);
+        if !serial.send_line_reliable(line) {
+            eprintln!("[CS2] serial not queued: {line}");
         }
     }
 }

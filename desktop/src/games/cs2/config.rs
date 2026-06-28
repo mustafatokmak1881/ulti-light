@@ -25,7 +25,10 @@ pub fn gsi_cfg_template(port: u16) -> String {
         "round" "1"
         "player_id" "1"
         "player_state" "1"
+        "player_match_stats" "1"
         "player_weapons" "1"
+        "player_team" "1"
+        "bomb" "1"
     }}
 }}
 "#
