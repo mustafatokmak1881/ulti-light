@@ -37,8 +37,13 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    let _ = run_blip(led, delay, rx_drain, acc, 60, 255, 120, 255, 10);
-    let _ = run_blip(led, delay, rx_drain, acc, 40, 220, 255, 220, 8);
+    acc.reset_line_buffer_only();
+    // Triumph burst — green / gold, ~550 ms.
+    solid_ms(led, delay, rx_drain, acc, 40, 255, 80, 255, 70);
+    solid_ms(led, delay, rx_drain, acc, 255, 220, 60, 255, 45);
+    let _ = run_blip(led, delay, rx_drain, acc, 80, 255, 140, 255, 14);
+    let _ = run_blip(led, delay, rx_drain, acc, 255, 200, 50, 220, 12);
+    solid_ms(led, delay, rx_drain, acc, 20, 120, 40, 140, 80);
 }
 
 pub fn run_headshot<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
@@ -47,8 +52,13 @@ where
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
-    solid_ms(led, delay, rx_drain, acc, 255, 255, 255, 255, 12);
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 200, 60, 255, 14);
+    acc.reset_line_buffer_only();
+    // Headshot — white crack then gold/green (~650 ms).
+    solid_ms(led, delay, rx_drain, acc, 255, 255, 255, 255, 35);
+    solid_ms(led, delay, rx_drain, acc, 255, 180, 40, 255, 55);
+    let _ = run_blip(led, delay, rx_drain, acc, 60, 255, 100, 255, 16);
+    let _ = run_blip(led, delay, rx_drain, acc, 255, 220, 80, 240, 14);
+    solid_ms(led, delay, rx_drain, acc, 30, 100, 30, 120, 70);
 }
 
 pub fn run_death<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)

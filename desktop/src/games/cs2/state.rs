@@ -56,15 +56,11 @@ impl PlayerTracker {
 
         let health = player.get("state").and_then(|s| s.get("health")).and_then(json_u32);
         let stats = player.get("match_stats");
-        let kills = stats.and_then(|s| s.get("kills")).and_then(json_u32);
-        let deaths = stats.and_then(|s| s.get("deaths")).and_then(json_u32);
-        let assists = stats.and_then(|s| s.get("assists")).and_then(json_u32);
-        let headshots = stats
-            .and_then(|s| s.get("headshot_kills"))
-            .and_then(json_u32);
-        let damage = stats
-            .and_then(|s| s.get("damage"))
-            .and_then(json_u32);
+        let kills = read_match_stat(player, stats, &["kills", "round_kills"]);
+        let deaths = read_match_stat(player, stats, &["deaths", "round_deaths"]);
+        let assists = read_match_stat(player, stats, &["assists", "round_assists"]);
+        let headshots = read_match_stat(player, stats, &["headshot_kills", "round_killhs"]);
+        let damage = read_match_stat(player, stats, &["damage", "round_totaldmg", "total_damage"]);
         let team = player
             .get("team")
             .and_then(|v| v.as_str())
@@ -148,9 +144,9 @@ impl PlayerTracker {
         if let (Some(prev), Some(now)) = (self.kills, kills) {
             if now > prev {
                 out.push(if headshot_kill {
-                    Cs2Event::HeadshotKill
+                    Cs2Event::HeadshotKill { total: now }
                 } else {
-                    Cs2Event::Kill
+                    Cs2Event::Kill { total: now }
                 });
             }
         }
@@ -212,6 +208,22 @@ impl PlayerTracker {
     }
 }
 
+fn read_match_stat(player: &Value, stats: Option<&Value>, keys: &[&str]) -> Option<u32> {
+    for key in keys {
+        if let Some(v) = stats.and_then(|s| s.get(key)).and_then(json_u32) {
+            return Some(v);
+        }
+        if let Some(v) = player
+            .get("state")
+            .and_then(|s| s.get(key))
+            .and_then(json_u32)
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
 fn json_u32(v: &Value) -> Option<u32> {
     if let Some(n) = v.as_u64() {
         return u32::try_from(n).ok();
@@ -264,6 +276,6 @@ mod tests {
             "round": { "phase": "live" }
         });
         let ev = t.ingest(&kill);
-        assert!(ev.iter().any(|e| matches!(e, Cs2Event::HeadshotKill)));
+        assert!(ev.iter().any(|e| matches!(e, Cs2Event::HeadshotKill { total: 1 })));
     }
 }

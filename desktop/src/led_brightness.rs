@@ -19,15 +19,6 @@ pub fn clamp_level(id: u8) -> u8 {
     id.min(BRIGHTNESS_MAX)
 }
 
-/// Old DB/UI stored 0–9; map to percent.
-pub fn migrate_stored_level(raw: u8) -> u8 {
-    if raw <= 9 {
-        raw.saturating_mul(10)
-    } else {
-        clamp_level(raw)
-    }
-}
-
 pub fn idle_level() -> u8 {
     clamp_level(IDLE_LEVEL.load(Ordering::Relaxed))
 }

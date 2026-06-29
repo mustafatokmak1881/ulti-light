@@ -10,6 +10,10 @@ use tauri::{
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
+use ulti_light::games::cs2::{
+    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random, DEFAULT_B, DEFAULT_G,
+    DEFAULT_R,
+};
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::serial_link::AutoSerialPort;
@@ -28,6 +32,8 @@ struct SetupStatus {
     idle_theme: u8,
     idle_brightness: u8,
     fx_brightness: u8,
+    cs2_gunshot_color: String,
+    cs2_gunshot_random: bool,
 }
 
 #[derive(Serialize)]
@@ -73,12 +79,31 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     }
 }
 
+fn ensure_brightness_migrated(db: &AppDb) -> Result<(), String> {
+    if db.get("brightness_scale")?.is_some() {
+        return Ok(());
+    }
+    for key in ["idle_brightness", "fx_brightness"] {
+        if let Some(s) = db.get(key).ok().flatten() {
+            if let Ok(v) = s.parse::<u8>() {
+                let migrated = if v <= 9 {
+                    v.saturating_mul(10)
+                } else {
+                    v
+                };
+                db.set(key, &led_brightness::clamp_level(migrated).to_string())?;
+            }
+        }
+    }
+    db.set("brightness_scale", "100")
+}
+
 fn load_brightness(db: &AppDb, key: &str, default: u8) -> u8 {
+    ensure_brightness_migrated(db).ok();
     db.get(key)
         .ok()
         .flatten()
         .and_then(|s| s.parse::<u8>().ok())
-        .map(led_brightness::migrate_stored_level)
         .map(led_brightness::clamp_level)
         .unwrap_or(default)
 }
@@ -86,6 +111,7 @@ fn load_brightness(db: &AppDb, key: &str, default: u8) -> u8 {
 fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
     let l = led_brightness::clamp_level(level);
     db.set(key, &l.to_string())?;
+    db.set("brightness_scale", "100")?;
     Ok(l)
 }
 
@@ -105,6 +131,38 @@ fn push_brightness_to_esp(serial: &AutoSerialPort) -> Result<(), String> {
     } else {
         Err("failed to enqueue brightness on serial port".into())
     }
+}
+
+fn default_cs2_gunshot_hex() -> String {
+    color_to_hex(DEFAULT_R, DEFAULT_G, DEFAULT_B)
+}
+
+fn load_cs2_gunshot_color(db: &AppDb) -> String {
+    db.get("cs2_gunshot_color")
+        .ok()
+        .flatten()
+        .filter(|s| parse_hex_color(s).is_some())
+        .unwrap_or_else(default_cs2_gunshot_hex)
+}
+
+fn load_cs2_gunshot_random(db: &AppDb) -> bool {
+    db.get("cs2_gunshot_random")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "1")
+}
+
+fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), String> {
+    let hex = load_cs2_gunshot_color(db);
+    let (r, g, b) = parse_hex_color(&hex).unwrap_or((DEFAULT_R, DEFAULT_G, DEFAULT_B));
+    let random = load_cs2_gunshot_random(db);
+    if !serial.send_line_reliable(&wire_gunshot_color(r, g, b)) {
+        return Err("failed to enqueue CS2 gunshot color".into());
+    }
+    if !serial.send_line_reliable(&wire_gunshot_random(random)) {
+        return Err("failed to enqueue CS2 gunshot random flag".into());
+    }
+    Ok(())
 }
 
 fn is_setup_done(db: &AppDb) -> bool {
@@ -151,6 +209,8 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         idle_theme,
         idle_brightness,
         fx_brightness,
+        cs2_gunshot_color: load_cs2_gunshot_color(&db),
+        cs2_gunshot_random: load_cs2_gunshot_random(&db),
     })
 }
 
@@ -221,6 +281,34 @@ fn set_fx_brightness(
 }
 
 #[tauri::command]
+fn set_cs2_gunshot_color(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+    color_hex: String,
+) -> Result<String, String> {
+    let (r, g, b) = parse_hex_color(&color_hex).ok_or("invalid color hex")?;
+    let hex = color_to_hex(r, g, b);
+    db.set("cs2_gunshot_color", &hex)?;
+    if !serial.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
+        return Err("failed to enqueue CS2 gunshot color on serial port".into());
+    }
+    Ok(hex)
+}
+
+#[tauri::command]
+fn set_cs2_gunshot_random(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+    random: bool,
+) -> Result<bool, String> {
+    db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
+    if !serial.0.send_line_reliable(&wire_gunshot_random(random)) {
+        return Err("failed to enqueue CS2 gunshot random on serial port".into());
+    }
+    Ok(random)
+}
+
+#[tauri::command]
 fn reset_brightness_defaults(
     db: State<'_, AppDb>,
     serial: State<'_, AppSerial>,
@@ -282,6 +370,7 @@ fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
+        let _ = win.emit("settings-opened", ());
     }
     Ok(())
 }
@@ -344,6 +433,8 @@ pub fn run() {
             set_idle_brightness,
             set_fx_brightness,
             reset_brightness_defaults,
+            set_cs2_gunshot_color,
+            set_cs2_gunshot_random,
             complete_setup,
             set_autostart,
             show_main_window,
@@ -361,6 +452,8 @@ pub fn run() {
             idle_theme::set(theme);
             let _ = serial.send_line_reliable(&idle_theme::wire_line_for(theme));
             let _ = push_brightness_to_esp(&serial);
+            let db_ref = app.state::<AppDb>();
+            let _ = push_cs2_gunshot_to_esp(&serial, &db_ref);
             app.manage(AppSerial(serial.clone()));
 
             let state = app.state::<BridgeState>();

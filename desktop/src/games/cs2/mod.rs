@@ -1,6 +1,7 @@
 //! Counter-Strike 2 bridge — Game State Integration (GSI) HTTP listener.
 mod ammo;
 mod config;
+mod gunshot_settings;
 mod gsi;
 mod state;
 mod wire;
@@ -10,6 +11,10 @@ use tokio::sync::mpsc::Receiver;
 use crate::serial_link::AutoSerialPort;
 
 pub use config::{default_gsi_port, gsi_cfg_template};
+pub use gunshot_settings::{
+    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random, DEFAULT_B, DEFAULT_G,
+    DEFAULT_R,
+};
 
 /// CS2 gameplay events derived from GSI payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +25,8 @@ pub enum Cs2Event {
         prev_clip: u32,
         new_clip: u32,
     },
-    Kill,
-    HeadshotKill,
+    Kill { total: u32 },
+    HeadshotKill { total: u32 },
     Hit { damage: u8 },
     Died { health_before: u32 },
     Hurt { damage: u8, health: u8 },
@@ -56,8 +61,10 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
                 "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F"
             );
         }
-        Cs2Event::Kill => println!("[CS2] KILL | LED -> CK"),
-        Cs2Event::HeadshotKill => println!("[CS2] HEADSHOT KILL | LED -> CH"),
+        Cs2Event::Kill { total } => println!("[CS2] KILL (total {total}) | LED -> CK"),
+        Cs2Event::HeadshotKill { total } => {
+            println!("[CS2] HEADSHOT KILL (total {total}) | LED -> CH")
+        }
         Cs2Event::Hit { damage } => println!("[CS2] HIT +{damage} dmg | LED -> CI"),
         Cs2Event::Died { health_before } => {
             println!("[CS2] DIED (hp was {health_before}) | LED -> CX")

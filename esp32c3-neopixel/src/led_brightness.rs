@@ -32,29 +32,52 @@ pub fn set_fx_level(id: u8) {
     FX_LEVEL.store(clamp_level(id), Ordering::Relaxed);
 }
 
+/// UI 0–100 → effective 0–100. **0** = off; **1** = barely visible; **50** unchanged.
+#[must_use]
+fn effect_strength(percent: u8) -> u16 {
+    let p = clamp_level(percent) as u32;
+    if p == 0 {
+        return 0;
+    }
+    if p <= 50 {
+        (((p * p + 49) / 50).max(1).min(50)) as u16
+    } else {
+        (50 + (p - 50)) as u16
+    }
+}
+
 /// Idle pulse floor/ceiling. **0** = off. **50** = original coaster (10…24).
 #[must_use]
 pub fn idle_min_max(percent: u8) -> (u8, u8) {
-    let p = clamp_level(percent);
-    if p == 0 {
+    let t = effect_strength(percent);
+    if t == 0 {
         return (0, 0);
     }
-    let p = p as u16;
     let cap = USB_SAFE_MAX_BRIGHTNESS as u16;
-    let min = 2 + p * 8 / 50;
-    let max = 6 + p * 18 / 50;
+    let min = 1 + t * 9 / 50;
+    let mut max = 2 + t * 22 / 50;
+    if t == 1 {
+        max = min;
+    }
     (
         min.min(cap) as u8,
         max.min(cap) as u8,
     )
 }
 
-/// Game / ability frame cap. **0** = off; linear 1…100% of USB-safe max.
+/// Game / ability cap. **0** = off; **50+** = full USB-safe; low end uses [`effect_strength`].
 #[must_use]
 pub fn fx_brightness_cap() -> u8 {
     let p = clamp_level(fx_level());
     if p == 0 {
         return 0;
     }
-    ((USB_SAFE_MAX_BRIGHTNESS as u16 * p as u16) / 100) as u8
+    if p >= 50 {
+        return USB_SAFE_MAX_BRIGHTNESS;
+    }
+    let t = effect_strength(p);
+    if t <= 1 {
+        return 0;
+    }
+    ((USB_SAFE_MAX_BRIGHTNESS as u32 * t as u32) / 100) as u8
 }

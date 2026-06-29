@@ -1,5 +1,6 @@
 const { invoke } = window.__TAURI__.core;
 const { getCurrentWebviewWindow } = window.__TAURI__.webviewWindow;
+const { listen } = window.__TAURI__.event;
 
 const setupPanel = document.getElementById("setup-panel");
 const runningPanel = document.getElementById("running-panel");
@@ -11,10 +12,15 @@ const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
 const themeGridSetup = document.getElementById("theme-grid-setup");
 const themeGridRunning = document.getElementById("theme-grid-running");
+const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
+const cs2GunshotHex = document.getElementById("cs2-gunshot-hex");
+const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
 
 let selectedTheme = 0;
 let idleBrightness = 50;
 let fxBrightness = 100;
+let cs2GunshotColorHex = "#FFB43C";
+let cs2GunshotRandomEnabled = false;
 let setupDone = false;
 let themes = [];
 
@@ -136,6 +142,53 @@ function bindBrightnessDefaultButtons() {
   }
 }
 
+function syncCs2GunshotUi() {
+  if (!cs2GunshotColor || !cs2GunshotHex) return;
+  cs2GunshotColor.value = cs2GunshotColorHex;
+  cs2GunshotColor.disabled = cs2GunshotRandomEnabled;
+  cs2GunshotHex.textContent = cs2GunshotColorHex.toUpperCase();
+  if (cs2GunshotRandom) {
+    cs2GunshotRandom.checked = cs2GunshotRandomEnabled;
+  }
+}
+
+async function applyCs2GunshotColor(hex, persist) {
+  cs2GunshotColorHex = hex;
+  syncCs2GunshotUi();
+  if (!persist) return;
+  try {
+    cs2GunshotColorHex = await invoke("set_cs2_gunshot_color", { colorHex: hex });
+    syncCs2GunshotUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function applyCs2GunshotRandom(enabled, persist) {
+  cs2GunshotRandomEnabled = enabled;
+  syncCs2GunshotUi();
+  if (!persist) return;
+  try {
+    cs2GunshotRandomEnabled = await invoke("set_cs2_gunshot_random", { random: enabled });
+    syncCs2GunshotUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+function bindCs2GunshotControls() {
+  if (cs2GunshotColor) {
+    cs2GunshotColor.addEventListener("input", () => {
+      applyCs2GunshotColor(cs2GunshotColor.value, setupDone);
+    });
+  }
+  if (cs2GunshotRandom) {
+    cs2GunshotRandom.addEventListener("change", () => {
+      applyCs2GunshotRandom(cs2GunshotRandom.checked, setupDone);
+    });
+  }
+}
+
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
@@ -143,6 +196,7 @@ function showRunning(autostartEnabled, themeId) {
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
   syncBrightnessUi();
+  syncCs2GunshotUi();
   renderThemeGrid(themeGridRunning, themeId, (id) => applyTheme(id, true));
 }
 
@@ -154,7 +208,10 @@ async function refresh() {
     selectedTheme = status.idle_theme ?? 0;
     idleBrightness = status.idle_brightness ?? 50;
     fxBrightness = status.fx_brightness ?? 100;
+    cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
+    cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? false;
     syncBrightnessUi();
+    syncCs2GunshotUi();
     renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, setupDone));
     renderThemeGrid(themeGridRunning, selectedTheme, (id) => applyTheme(id, true));
     if (setupDone) {
@@ -198,4 +255,6 @@ hideBtn.addEventListener("click", async () => {
 
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();
+bindCs2GunshotControls();
+listen("settings-opened", () => refresh());
 refresh();

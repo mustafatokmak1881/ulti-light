@@ -138,6 +138,9 @@ pub fn handle_host_event<W, F, Tx>(
     if try_brightness_command(trimmed, led, idle) {
         return;
     }
+    if crate::games::cs2::gunshot_config::try_parse_config_line(trimmed) {
+        return;
+    }
     if trimmed.len() == 3 {
         let b0 = ascii_upper_byte(trimmed[0]);
         let b1 = ascii_upper_byte(trimmed[1]);

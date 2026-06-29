@@ -17,8 +17,8 @@ pub const LINE_BOMB_PLANTED: &str = "CB";
 pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
     match ev {
         super::Cs2Event::WeaponFired { .. } => LINE_GUNSHOT,
-        super::Cs2Event::Kill => LINE_KILL,
-        super::Cs2Event::HeadshotKill => LINE_HEADSHOT,
+        super::Cs2Event::Kill { .. } => LINE_KILL,
+        super::Cs2Event::HeadshotKill { .. } => LINE_HEADSHOT,
         super::Cs2Event::Hit { .. } => LINE_HIT,
         super::Cs2Event::Died { .. } => LINE_DEATH,
         super::Cs2Event::Hurt { .. } => LINE_HURT,

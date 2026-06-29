@@ -283,3 +283,58 @@ h1 {
   color: #b8c8e4;
   line-height: 1.45;
 }
+
+.cs2-block {
+  margin-bottom: 1.25rem;
+  padding: 0.85rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid #2a3d5c;
+  background: rgba(10, 18, 32, 0.45);
+}
+
+.cs2-hint {
+  margin: 0 0 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.cs2-color-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.65rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.65rem;
+  font-size: 0.85rem;
+  color: #c5d4ec;
+}
+
+.cs2-color-label {
+  font-size: 0.82rem;
+}
+
+#cs2-gunshot-color {
+  width: 100%;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid #3d5f8f;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cs2-color-hex {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+#cs2-gunshot-color:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cs2-random-check {
+  margin-bottom: 0;
+}
