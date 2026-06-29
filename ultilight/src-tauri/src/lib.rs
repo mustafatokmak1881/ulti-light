@@ -11,8 +11,8 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use ulti_light::games::cs2::{
-    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random, DEFAULT_B, DEFAULT_G,
-    DEFAULT_R,
+    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
+    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R,
 };
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
@@ -34,6 +34,7 @@ struct SetupStatus {
     fx_brightness: u8,
     cs2_gunshot_color: String,
     cs2_gunshot_random: bool,
+    cs2_gunshot_random_vivid: bool,
 }
 
 #[derive(Serialize)]
@@ -152,15 +153,26 @@ fn load_cs2_gunshot_random(db: &AppDb) -> bool {
         .is_some_and(|v| v == "1")
 }
 
+fn load_cs2_gunshot_random_vivid(db: &AppDb) -> bool {
+    db.get("cs2_gunshot_random_vivid")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "1")
+}
+
 fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), String> {
     let hex = load_cs2_gunshot_color(db);
     let (r, g, b) = parse_hex_color(&hex).unwrap_or((DEFAULT_R, DEFAULT_G, DEFAULT_B));
     let random = load_cs2_gunshot_random(db);
+    let vivid = load_cs2_gunshot_random_vivid(db);
     if !serial.send_line_reliable(&wire_gunshot_color(r, g, b)) {
         return Err("failed to enqueue CS2 gunshot color".into());
     }
     if !serial.send_line_reliable(&wire_gunshot_random(random)) {
         return Err("failed to enqueue CS2 gunshot random flag".into());
+    }
+    if !serial.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
+        return Err("failed to enqueue CS2 gunshot vivid random flag".into());
     }
     Ok(())
 }
@@ -211,6 +223,7 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         fx_brightness,
         cs2_gunshot_color: load_cs2_gunshot_color(&db),
         cs2_gunshot_random: load_cs2_gunshot_random(&db),
+        cs2_gunshot_random_vivid: load_cs2_gunshot_random_vivid(&db),
     })
 }
 
@@ -306,6 +319,19 @@ fn set_cs2_gunshot_random(
         return Err("failed to enqueue CS2 gunshot random on serial port".into());
     }
     Ok(random)
+}
+
+#[tauri::command]
+fn set_cs2_gunshot_random_vivid(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+    vivid: bool,
+) -> Result<bool, String> {
+    db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
+    if !serial.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
+        return Err("failed to enqueue CS2 gunshot vivid random on serial port".into());
+    }
+    Ok(vivid)
 }
 
 #[tauri::command]
@@ -435,6 +461,7 @@ pub fn run() {
             reset_brightness_defaults,
             set_cs2_gunshot_color,
             set_cs2_gunshot_random,
+            set_cs2_gunshot_random_vivid,
             complete_setup,
             set_autostart,
             show_main_window,

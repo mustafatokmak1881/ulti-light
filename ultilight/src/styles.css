@@ -336,5 +336,17 @@ h1 {
 }
 
 .cs2-random-check {
+  margin-bottom: 0.45rem;
+}
+
+.cs2-random-vivid-check {
   margin-bottom: 0;
+  margin-left: 1.1rem;
+  opacity: 1;
+  transition: opacity 0.15s;
+}
+
+.cs2-random-vivid-check.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
 }

@@ -15,12 +15,15 @@ const themeGridRunning = document.getElementById("theme-grid-running");
 const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
 const cs2GunshotHex = document.getElementById("cs2-gunshot-hex");
 const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
+const cs2GunshotRandomVivid = document.getElementById("cs2-gunshot-random-vivid");
+const cs2GunshotRandomVividLabel = document.querySelector(".cs2-random-vivid-check");
 
 let selectedTheme = 0;
 let idleBrightness = 50;
 let fxBrightness = 100;
 let cs2GunshotColorHex = "#FFB43C";
 let cs2GunshotRandomEnabled = false;
+let cs2GunshotRandomVividEnabled = false;
 let setupDone = false;
 let themes = [];
 
@@ -150,6 +153,13 @@ function syncCs2GunshotUi() {
   if (cs2GunshotRandom) {
     cs2GunshotRandom.checked = cs2GunshotRandomEnabled;
   }
+  if (cs2GunshotRandomVivid) {
+    cs2GunshotRandomVivid.checked = cs2GunshotRandomVividEnabled;
+    cs2GunshotRandomVivid.disabled = !cs2GunshotRandomEnabled;
+  }
+  if (cs2GunshotRandomVividLabel) {
+    cs2GunshotRandomVividLabel.classList.toggle("is-disabled", !cs2GunshotRandomEnabled);
+  }
 }
 
 async function applyCs2GunshotColor(hex, persist) {
@@ -166,10 +176,29 @@ async function applyCs2GunshotColor(hex, persist) {
 
 async function applyCs2GunshotRandom(enabled, persist) {
   cs2GunshotRandomEnabled = enabled;
+  if (!enabled) {
+    cs2GunshotRandomVividEnabled = false;
+  }
   syncCs2GunshotUi();
   if (!persist) return;
   try {
     cs2GunshotRandomEnabled = await invoke("set_cs2_gunshot_random", { random: enabled });
+    if (!enabled && cs2GunshotRandomVivid) {
+      cs2GunshotRandomVividEnabled = await invoke("set_cs2_gunshot_random_vivid", { vivid: false });
+    }
+    syncCs2GunshotUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function applyCs2GunshotRandomVivid(enabled, persist) {
+  if (!cs2GunshotRandomEnabled) return;
+  cs2GunshotRandomVividEnabled = enabled;
+  syncCs2GunshotUi();
+  if (!persist) return;
+  try {
+    cs2GunshotRandomVividEnabled = await invoke("set_cs2_gunshot_random_vivid", { vivid: enabled });
     syncCs2GunshotUi();
   } catch (e) {
     showError(String(e));
@@ -185,6 +214,11 @@ function bindCs2GunshotControls() {
   if (cs2GunshotRandom) {
     cs2GunshotRandom.addEventListener("change", () => {
       applyCs2GunshotRandom(cs2GunshotRandom.checked, setupDone);
+    });
+  }
+  if (cs2GunshotRandomVivid) {
+    cs2GunshotRandomVivid.addEventListener("change", () => {
+      applyCs2GunshotRandomVivid(cs2GunshotRandomVivid.checked, setupDone);
     });
   }
 }
@@ -210,6 +244,7 @@ async function refresh() {
     fxBrightness = status.fx_brightness ?? 100;
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? false;
+    cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? false;
     syncBrightnessUi();
     syncCs2GunshotUi();
     renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, setupDone));

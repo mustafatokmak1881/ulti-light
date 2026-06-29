@@ -1,4 +1,4 @@
-//! CS2 gunshot color + random mode (stored on ESP, set via `CGrrrgggbbb` / `CY0`/`CY1`).
+//! CS2 gunshot color + random mode (stored on ESP, set via `CG…` / `CY…` / `CS…`).
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
@@ -11,9 +11,10 @@ static GUN_R: AtomicU8 = AtomicU8::new(DEFAULT_R);
 static GUN_G: AtomicU8 = AtomicU8::new(DEFAULT_G);
 static GUN_B: AtomicU8 = AtomicU8::new(DEFAULT_B);
 static GUN_RANDOM: AtomicBool = AtomicBool::new(false);
+static GUN_RANDOM_VIVID: AtomicBool = AtomicBool::new(false);
 static RNG: AtomicU32 = AtomicU32::new(0xA5A5_1234);
 
-/// Non-red palette for random shots (gold, cyan, green, purple, amber…).
+/// Soft random palette (pastel / mixed — avoids pure primaries).
 const RANDOM_PALETTE: [(u8, u8, u8); 10] = [
     (255, 200, 80),
     (255, 220, 120),
@@ -27,6 +28,20 @@ const RANDOM_PALETTE: [(u8, u8, u8); 10] = [
     (100, 200, 255),
 ];
 
+/// Bold random palette — full primaries / saturated (only when vivid random is on).
+const RANDOM_VIVID_PALETTE: [(u8, u8, u8); 10] = [
+    (255, 0, 0),
+    (0, 0, 255),
+    (0, 255, 0),
+    (255, 255, 0),
+    (0, 255, 255),
+    (255, 0, 255),
+    (255, 128, 0),
+    (128, 0, 255),
+    (0, 200, 80),
+    (255, 255, 255),
+];
+
 pub fn set_color(r: u8, g: u8, b: u8) {
     GUN_R.store(r, Ordering::Relaxed);
     GUN_G.store(g, Ordering::Relaxed);
@@ -37,10 +52,19 @@ pub fn set_random(enabled: bool) {
     GUN_RANDOM.store(enabled, Ordering::Relaxed);
 }
 
+pub fn set_random_vivid(enabled: bool) {
+    GUN_RANDOM_VIVID.store(enabled, Ordering::Relaxed);
+}
+
 pub fn color_for_shot() -> (u8, u8, u8) {
     if GUN_RANDOM.load(Ordering::Relaxed) {
-        let idx = next_random_index();
-        RANDOM_PALETTE[idx]
+        let palette = if GUN_RANDOM_VIVID.load(Ordering::Relaxed) {
+            &RANDOM_VIVID_PALETTE
+        } else {
+            &RANDOM_PALETTE
+        };
+        let idx = next_random_index(palette.len());
+        palette[idx]
     } else {
         (
             GUN_R.load(Ordering::Relaxed),
@@ -50,13 +74,13 @@ pub fn color_for_shot() -> (u8, u8, u8) {
     }
 }
 
-fn next_random_index() -> usize {
-  let mut x = RNG.load(Ordering::Relaxed);
+fn next_random_index(palette_len: usize) -> usize {
+    let mut x = RNG.load(Ordering::Relaxed);
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
     RNG.store(x, Ordering::Relaxed);
-    (x as usize) % RANDOM_PALETTE.len()
+    (x as usize) % palette_len
 }
 
 /// `CG255180060` — nine digit RGB.
@@ -74,6 +98,10 @@ pub fn try_parse_config_line(trimmed: &[u8]) -> bool {
         let u = |i| trimmed[i];
         if u(0) == b'C' && (u(1) == b'Y' || u(1) == b'y') {
             set_random(u(2) == b'1');
+            return true;
+        }
+        if u(0) == b'C' && (u(1) == b'S' || u(1) == b's') {
+            set_random_vivid(u(2) == b'1');
             return true;
         }
     }
