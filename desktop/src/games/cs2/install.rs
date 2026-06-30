@@ -95,6 +95,7 @@ mod tests {
         assert!(t.contains("player_state"));
         assert!(t.contains("player_match_stats"));
         assert!(t.contains("bomb"));
+        assert!(t.contains("phase_countdowns"));
         assert!(t.contains("31337"));
     }
 }

@@ -38,7 +38,7 @@ pub enum Cs2Event {
     RoundLive,
     RoundWon,
     RoundLost,
-    BombTicker { active: bool },
+    BombTicker { active: bool, secs: Option<u8> },
     BombDefused,
     SmokeThrown,
     FlashThrown,
@@ -87,16 +87,26 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::RoundLive => println!("[CS2] ROUND LIVE | LED -> CR"),
         Cs2Event::RoundWon => println!("[CS2] ROUND WON | LED -> CW"),
         Cs2Event::RoundLost => println!("[CS2] ROUND LOST | LED -> CL"),
-        Cs2Event::BombTicker { active } => {
+        Cs2Event::BombTicker { active, secs } => {
             println!(
-                "[CS2] BOMB TICKER {} | LED -> CB{}",
+                "[CS2] BOMB TICKER {} secs={:?} | LED -> {}",
                 if *active { "on" } else { "off" },
-                if *active { "" } else { "0" }
+                secs,
+                wire::wire_bomb_ticker(*active, *secs)
             );
+            let line = wire::wire_bomb_ticker(*active, *secs);
+            if !serial.send_line_reliable(&line) {
+                eprintln!("[CS2] serial not queued: {line}");
+            }
+            return;
         }
         Cs2Event::BombDefused => println!("[CS2] BOMB DEFUSED | LED -> CD"),
         Cs2Event::SmokeThrown => println!("[CS2] SMOKE THROWN | LED -> CM"),
-        Cs2Event::FlashThrown => println!("[CS2] FLASH THROWN | LED -> CJ"),
+        Cs2Event::FlashThrown => {
+            // Blind effect comes from GSI `flashed` overlay (`CF`), not on throw.
+            println!("[CS2] FLASH THROWN (no LED — waits for pop)");
+            return;
+        }
         Cs2Event::HeGrenadeThrown => println!("[CS2] HE GRENADE THROWN | LED -> CE"),
         Cs2Event::SmokedOverlay { level } => {
             println!("[CS2] IN SMOKE level {level} | LED -> CU{level:03}");

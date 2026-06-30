@@ -48,7 +48,7 @@ impl GrenadeTracker {
         }
 
         let mut out = Vec::new();
-        for kind in [GrenadeKind::Smoke, GrenadeKind::Flash, GrenadeKind::He] {
+        for kind in [GrenadeKind::Smoke, GrenadeKind::He] {
             let prev = self.counts.get(&kind).copied().unwrap_or(0);
             let now = current.get(&kind).copied().unwrap_or(0);
             if now < prev {

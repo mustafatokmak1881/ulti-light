@@ -32,6 +32,7 @@ pub fn gsi_cfg_template(port: u16) -> String {
         "player_weapons" "1"
         "player_team" "1"
         "bomb" "1"
+        "phase_countdowns" "1"
     }}
 }}
 "#

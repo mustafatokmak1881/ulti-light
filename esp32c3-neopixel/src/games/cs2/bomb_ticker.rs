@@ -1,6 +1,6 @@
-//! C4 planted — accelerating amber/red blink until defuse or explode (`CB` / `CB0`).
+//! C4 planted — blink synced to GSI bomb countdown (`CB` / `CB0` / `CB001`…`CB040`).
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use crate::constants::LED_COUNT;
 use crate::led_io::{clear_leds, write_frame};
@@ -8,20 +8,38 @@ use smart_leds::{RGB8, SmartLedsWrite};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static TICK: AtomicU32 = AtomicU32::new(0);
+static COUNTDOWN_SECS: AtomicU8 = AtomicU8::new(40);
 
 pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
     if active {
         TICK.store(0, Ordering::Relaxed);
+    } else {
+        COUNTDOWN_SECS.store(40, Ordering::Relaxed);
     }
+}
+
+pub fn set_countdown_secs(secs: u8) {
+    COUNTDOWN_SECS.store(secs.max(1), Ordering::Relaxed);
 }
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// `CB` (2-char via dispatch) or `CB1` on, `CB0` off.
+/// `CB` on (dispatch), `CB0` off, `CB040`…`CB001` seconds remaining.
 pub fn try_parse_line(trimmed: &[u8]) -> bool {
+    if trimmed.len() == 5 {
+        let u = |i| trimmed[i];
+        if u(0) == b'C' && (u(1) == b'B' || u(1) == b'b') {
+            if let Some(secs) = parse_digits3(&trimmed[2..5]) {
+                set_active(true);
+                set_countdown_secs(secs);
+                TICK.store(0, Ordering::Relaxed);
+                return true;
+            }
+        }
+    }
     if trimmed.len() == 3 {
         let u = |i| trimmed[i];
         if u(0) == b'C' && (u(1) == b'B' || u(1) == b'b') {
@@ -38,11 +56,19 @@ pub fn try_parse_line(trimmed: &[u8]) -> bool {
     false
 }
 
+fn parse_digits3(d: &[u8]) -> Option<u8> {
+    if d.len() != 3 || !d.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let v = (d[0] - b'0') as u16 * 100 + (d[1] - b'0') as u16 * 10 + (d[2] - b'0') as u16;
+    u8::try_from(v).ok()
+}
+
 pub fn start() {
     set_active(true);
 }
 
-/// Accelerating blink — slow at plant, very fast near boom (~40 s C4).
+/// Blink period tracks real C4 countdown — slow early, frantic under 10 s.
 pub fn render<W>(led: &mut W)
 where
     W: SmartLedsWrite,
@@ -50,16 +76,26 @@ where
 {
     let t = TICK.load(Ordering::Relaxed);
     TICK.store(t.wrapping_add(1), Ordering::Relaxed);
-    // 45 ticks (~3.1 s) → 3 ticks (~210 ms) half-period at end.
-    let period = 45u32.saturating_sub(t / 11).max(3);
+
+    let secs = COUNTDOWN_SECS.load(Ordering::Relaxed).max(1) as u32;
+    let period = if secs <= 5 {
+        3
+    } else if secs <= 10 {
+        5
+    } else if secs <= 20 {
+        (secs / 3).max(6)
+    } else {
+        (secs / 2).max(10).min(40)
+    };
+
     let phase = t % (period * 2);
     let on = phase < period;
 
     if on {
-        let urgency = (45 - period.min(45)) * 5;
-        let g = 130u8.saturating_sub(urgency as u8);
-        let br = (160 + urgency).min(255) as u8;
-        let frame = [RGB8::new(255, g, 8); LED_COUNT];
+        let urgency = 40u32.saturating_sub(secs.min(40));
+        let g = 120u8.saturating_sub((urgency * 3) as u8);
+        let br = (150 + urgency * 2).min(255) as u8;
+        let frame = [RGB8::new(255, g, 12); LED_COUNT];
         write_frame(led, &frame, br);
     } else {
         clear_leds(led);

@@ -1,12 +1,13 @@
-//! Blinded by flashbang — pure white wash (`CF000`…`CF255`).
+//! Blinded by flashbang — warm white wash (`CF000`…`CF255`), mirrors smoke overlay flow.
 
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_frame;
 use smart_leds::{RGB8, SmartLedsWrite};
 
 static FLASHED_LEVEL: AtomicU8 = AtomicU8::new(0);
+static DRIFT: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_level(level: u8) {
     FLASHED_LEVEL.store(level, Ordering::Relaxed);
@@ -40,8 +41,8 @@ fn parse_digits3(d: &[u8]) -> Option<u8> {
     u8::try_from(v).ok()
 }
 
-/// CS2 flash blind — harsh white peak, warm gray afterimage while fading.
-pub fn render<W>(led: &mut W, breath: u8)
+/// CS2 flash blind — warm bright white (distinct from cool gray smoke).
+pub fn render<W>(led: &mut W, _breath: u8)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
@@ -51,34 +52,32 @@ where
         return;
     }
 
+    let drift = DRIFT.load(Ordering::Relaxed);
+    DRIFT.store(drift.wrapping_add(1), Ordering::Relaxed);
     let lv = level as u16;
-    let breath = breath as u16;
+    let phase = (drift % 80) as u16;
 
-    // Fade tail: warm cream afterimage (low lv); peak: neutral white.
-    let fade = (255 - lv).min(140);
-    let warmth = fade * 18 / 140;
-    let base = 228 + lv * 27 / 255;
-    let harsh = if lv > 170 { (breath % 24) / 12 } else { 0 };
-    let soft = breath * 10 / 255;
-    let wash = (base + soft).saturating_sub(harsh).min(255) as u8;
-    let r = wash;
-    let g = wash.saturating_sub((warmth / 3) as u8);
-    let b = wash.saturating_sub((warmth / 2) as u8);
-
-    let mut frame = [RGB8::new(r, g, b); LED_COUNT];
-    if lv > 200 {
-        for px in frame.iter_mut() {
-            *px = RGB8::new(255, 255, 255);
-        }
+    let swell = if phase < 40 {
+        phase * 6
     } else {
-        for (i, px) in frame.iter_mut().enumerate() {
-            let n = ((i as u16 * 3 + breath) % 3) as u8;
-            px.r = px.r.saturating_sub(n);
-            px.g = px.g.saturating_sub(n);
-            px.b = px.b.saturating_sub(n);
-        }
+        (80 - phase) * 6
+    };
+
+    let wash = (232 + lv * 23 / 255 + swell / 10).min(255) as u8;
+    let base_r = wash;
+    let base_g = wash.saturating_sub(4);
+    let base_b = wash.saturating_sub(18);
+
+    let mut frame = [RGB8::new(base_r, base_g, base_b); LED_COUNT];
+    for (i, px) in frame.iter_mut().enumerate() {
+        let t = drift.wrapping_add(i as u32 * 37);
+        let glare = (t.wrapping_mul(19) % 200) as u8;
+        let dim = glare / 6;
+        px.r = px.r.saturating_sub(dim / 2);
+        px.g = px.g.saturating_sub(dim / 2);
+        px.b = px.b.saturating_sub(dim);
     }
 
-    let br = (210 + lv * 45 / 255) as u8;
+    let br = (200 + lv * 55 / 255) as u8;
     write_frame(led, &frame, br);
 }

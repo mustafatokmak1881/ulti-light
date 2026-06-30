@@ -12,9 +12,10 @@ const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
 const SMOKE_ENTER: u32 = 12;
 const SMOKE_EXIT: u32 = 6;
 const SMOKE_UPDATE_DELTA: u32 = 6;
-const FLASH_ENTER: u32 = 18;
-const FLASH_EXIT: u32 = 8;
-const FLASH_UPDATE_DELTA: u32 = 10;
+const FLASH_ENTER: u32 = 12;
+const FLASH_EXIT: u32 = 6;
+const FLASH_UPDATE_DELTA: u32 = 6;
+const BOMB_COUNTDOWN_DELTA: u8 = 1;
 
 /// GSI `smoked` is often mid-range in smoke — curve up so LEDs match washed in-game screen.
 fn smoke_wire_level(gsi: u32) -> u8 {
@@ -23,11 +24,9 @@ fn smoke_wire_level(gsi: u32) -> u8 {
     (255 - gap * gap / 255) as u8
 }
 
-/// GSI `flashed` — steeper curve; flash should white-out quickly.
+/// Same curve as smoke — flash overlay tracks `flashed` 0–255 when you are blinded.
 fn flash_wire_level(gsi: u32) -> u8 {
-    let v = gsi.min(255) as u16;
-    let gap = 255 - v;
-    (255 - gap * gap * gap / 255 / 255) as u8
+    smoke_wire_level(gsi)
 }
 
 #[derive(Debug, Default)]
@@ -49,6 +48,7 @@ struct PlayerTracker {
     team: Option<String>,
     round_phase: Option<String>,
     bomb_state: Option<String>,
+    bomb_secs: Option<u8>,
     smoked: Option<u32>,
     flashed: Option<u32>,
     in_smoke_overlay: bool,
@@ -121,6 +121,7 @@ impl PlayerTracker {
                     .and_then(json_str)
             })
             .map(str::to_string);
+        let bomb_secs = read_bomb_countdown(root);
 
         if !self.ready {
             self.ready = true;
@@ -133,6 +134,7 @@ impl PlayerTracker {
             self.team = team;
             self.round_phase = round_phase;
             self.bomb_state = bomb_state;
+            self.bomb_secs = bomb_secs;
             self.smoked = smoked;
             self.flashed = flashed;
             return Vec::new();
@@ -212,17 +214,41 @@ impl PlayerTracker {
             }
         }
 
-        if let (Some(prev), Some(now)) = (&self.bomb_state, &bomb_state) {
-            if prev != now {
-                if now == "planted" {
-                    out.push(Cs2Event::BombTicker { active: true });
+        let was_planted = bomb_is_planted(self.bomb_state.as_deref());
+        let is_planted = bomb_is_planted(bomb_state.as_deref());
+
+        if is_planted != was_planted {
+            out.push(Cs2Event::BombTicker {
+                active: is_planted,
+                secs: if is_planted { bomb_secs } else { None },
+            });
+            if was_planted
+                && !is_planted
+                && bomb_state
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("defused"))
+            {
+                out.push(Cs2Event::BombDefused);
+            }
+        } else if is_planted && !self.in_bomb_ticker {
+            out.push(Cs2Event::BombTicker {
+                active: true,
+                secs: bomb_secs,
+            });
+        } else if is_planted {
+            if let (Some(prev), Some(now)) = (self.bomb_secs, bomb_secs) {
+                let delta = prev.abs_diff(now);
+                if delta >= BOMB_COUNTDOWN_DELTA {
+                    out.push(Cs2Event::BombTicker {
+                        active: true,
+                        secs: Some(now),
+                    });
                 }
-                if prev == "planted" && now != "planted" {
-                    out.push(Cs2Event::BombTicker { active: false });
-                    if now == "defused" {
-                        out.push(Cs2Event::BombDefused);
-                    }
-                }
+            } else if bomb_secs.is_some() && self.bomb_secs != bomb_secs {
+                out.push(Cs2Event::BombTicker {
+                    active: true,
+                    secs: bomb_secs,
+                });
             }
         }
 
@@ -246,7 +272,7 @@ impl PlayerTracker {
                 if self.in_flash_overlay {
                     out.push(Cs2Event::FlashedOverlay { level: 0 });
                 }
-            } else if now >= FLASH_ENTER {
+            } else if now >= FLASH_ENTER || self.in_flash_overlay {
                 let delta = now.abs_diff(prev);
                 if !self.in_flash_overlay || delta >= FLASH_UPDATE_DELTA {
                     out.push(Cs2Event::FlashedOverlay {
@@ -267,6 +293,7 @@ impl PlayerTracker {
         }
         self.round_phase = round_phase;
         self.bomb_state = bomb_state;
+        self.bomb_secs = bomb_secs;
         self.smoked = smoked;
         self.flashed = flashed;
         for ev in &out {
@@ -276,7 +303,7 @@ impl PlayerTracker {
             if let Cs2Event::FlashedOverlay { level } = ev {
                 self.in_flash_overlay = *level > FLASH_EXIT as u8;
             }
-            if let Cs2Event::BombTicker { active } = ev {
+            if let Cs2Event::BombTicker { active, .. } = ev {
                 self.in_bomb_ticker = *active;
             }
         }
@@ -313,12 +340,36 @@ fn read_match_stat(player: &Value, stats: Option<&Value>, keys: &[&str]) -> Opti
     None
 }
 
+fn bomb_is_planted(state: Option<&str>) -> bool {
+    state.is_some_and(|s| s.eq_ignore_ascii_case("planted"))
+}
+
+fn read_bomb_countdown(root: &Value) -> Option<u8> {
+    let pc = root.get("phase_countdowns")?;
+    let phase = pc.get("phase").and_then(json_str)?;
+    if !phase.eq_ignore_ascii_case("bomb") {
+        return None;
+    }
+    let secs = pc.get("phase_ends_in").and_then(json_f32)?;
+    Some(secs.ceil().clamp(0.0, 40.0) as u8)
+}
+
 fn json_u32(v: &Value) -> Option<u32> {
     if let Some(n) = v.as_u64() {
         return u32::try_from(n).ok();
     }
     if let Some(n) = v.as_i64() {
         return u32::try_from(n).ok();
+    }
+    if let Some(n) = v.as_f64() {
+        return u32::try_from(n.round() as i64).ok();
+    }
+    v.as_str().and_then(|s| s.parse().ok())
+}
+
+fn json_f32(v: &Value) -> Option<f32> {
+    if let Some(n) = v.as_f64() {
+        return Some(n as f32);
     }
     v.as_str().and_then(|s| s.parse().ok())
 }

@@ -28,6 +28,17 @@ pub fn wire_flashed_level(level: u8) -> String {
     format!("CF{level:03}")
 }
 
+pub fn wire_bomb_ticker(active: bool, secs: Option<u8>) -> String {
+    if !active {
+        return "CB0".to_string();
+    }
+    if let Some(s) = secs.filter(|s| *s > 0) {
+        format!("CB{s:03}")
+    } else {
+        "CB".to_string()
+    }
+}
+
 pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
     match ev {
         super::Cs2Event::WeaponFired { .. } => LINE_GUNSHOT,
@@ -40,8 +51,8 @@ pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
         super::Cs2Event::RoundLive => LINE_ROUND_LIVE,
         super::Cs2Event::RoundWon => LINE_ROUND_WON,
         super::Cs2Event::RoundLost => LINE_ROUND_LOST,
-        super::Cs2Event::BombTicker { active: true } => LINE_BOMB_TICKER_ON,
-        super::Cs2Event::BombTicker { active: false } => LINE_BOMB_TICKER_OFF,
+        super::Cs2Event::BombTicker { active: false, .. } => LINE_BOMB_TICKER_OFF,
+        super::Cs2Event::BombTicker { active: true, .. } => LINE_BOMB_TICKER_ON,
         super::Cs2Event::BombDefused => LINE_BOMB_DEFUSED,
         super::Cs2Event::SmokeThrown => LINE_SMOKE_THROWN,
         super::Cs2Event::FlashThrown => LINE_FLASH_THROWN,

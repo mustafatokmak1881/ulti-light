@@ -269,16 +269,14 @@ where
     solid_ms(led, delay, rx_drain, acc, 50, 52, 70, 80, 60);
 }
 
-pub fn run_flash_thrown<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
+pub fn run_flash_thrown<W, F>(_led: &mut W, _delay: &Delay, _rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
 {
+    // No throw blink — blind timing comes from GSI `flashed` (`CF` overlay).
     acc.reset_line_buffer_only();
-    // Throw pop — sustained blind comes from `CF` overlay via GSI `flashed`.
-    solid_ms(led, delay, rx_drain, acc, 255, 255, 255, 255, 12);
-    solid_ms(led, delay, rx_drain, acc, 255, 255, 245, 255, 8);
 }
 
 pub fn run_he_thrown<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
