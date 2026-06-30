@@ -15,6 +15,7 @@ use ulti_light::games::cs2::{
     wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
     DEFAULT_RANDOM_VIVID,
 };
+use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::serial_link::AutoSerialPort;
@@ -401,6 +402,14 @@ fn complete_setup(
     led_brightness::set_idle_level(idle_b);
     led_brightness::set_fx_level(fx_b);
     mark_setup_done(&db)?;
+    match install_gsi_cfg() {
+        Ok(report) => {
+            for path in &report.paths {
+                eprintln!("[CS2] GSI cfg yazıldı: {}", path.display());
+            }
+        }
+        Err(e) => eprintln!("[CS2] GSI cfg kurulamadı (CS2 yoksa normal): {e}"),
+    }
     ensure_bridge_running(&state, serial.0.clone());
     push_idle_theme_to_esp(&serial.0, idle_theme)?;
     push_brightness_to_esp(&serial.0)?;
@@ -518,6 +527,14 @@ pub fn run() {
             let bg = background_launch();
 
             if setup_done {
+                match install_gsi_cfg() {
+                    Ok(report) => {
+                        for path in &report.paths {
+                            eprintln!("[CS2] GSI cfg güncellendi: {}", path.display());
+                        }
+                    }
+                    Err(e) => eprintln!("[CS2] GSI cfg: {e}"),
+                }
                 ensure_bridge_running(&state, serial);
             }
 

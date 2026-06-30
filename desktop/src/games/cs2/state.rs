@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::ammo::AmmoTracker;
+use super::grenades::GrenadeTracker;
 use super::Cs2Event;
 
 const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
@@ -12,6 +13,7 @@ const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
 #[derive(Debug, Default)]
 pub struct GsiTracker {
     ammo: AmmoTracker,
+    grenades: GrenadeTracker,
     player: PlayerTracker,
 }
 
@@ -44,6 +46,7 @@ impl GsiTracker {
         }
 
         out.extend(self.player.ingest(root));
+        out.extend(self.grenades.ingest(root));
         out
     }
 }
@@ -175,8 +178,12 @@ impl PlayerTracker {
         }
 
         if let (Some(prev), Some(now)) = (&self.bomb_state, &bomb_state) {
-            if prev != now && now == "planted" {
-                out.push(Cs2Event::BombPlanted);
+            if prev != now {
+                if now == "planted" {
+                    out.push(Cs2Event::BombPlanted);
+                } else if now == "defused" {
+                    out.push(Cs2Event::BombDefused);
+                }
             }
         }
 

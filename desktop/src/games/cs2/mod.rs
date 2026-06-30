@@ -1,8 +1,10 @@
 //! Counter-Strike 2 bridge — Game State Integration (GSI) HTTP listener.
 mod ammo;
 mod config;
+mod grenades;
 mod gunshot_settings;
 mod gsi;
+mod install;
 mod state;
 mod wire;
 
@@ -11,6 +13,7 @@ use tokio::sync::mpsc::Receiver;
 use crate::serial_link::AutoSerialPort;
 
 pub use config::{default_gsi_port, gsi_cfg_template};
+pub use install::{install_gsi_cfg, GsiInstallReport, GSI_CFG_FILENAME};
 pub use gunshot_settings::{
     color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
     wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
@@ -36,6 +39,10 @@ pub enum Cs2Event {
     RoundWon,
     RoundLost,
     BombPlanted,
+    BombDefused,
+    SmokeThrown,
+    FlashThrown,
+    HeGrenadeThrown,
 }
 
 /// Start the local GSI HTTP server and return a channel of derived events.
@@ -78,6 +85,10 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::RoundWon => println!("[CS2] ROUND WON | LED -> CW"),
         Cs2Event::RoundLost => println!("[CS2] ROUND LOST | LED -> CL"),
         Cs2Event::BombPlanted => println!("[CS2] BOMB PLANTED | LED -> CB"),
+        Cs2Event::BombDefused => println!("[CS2] BOMB DEFUSED | LED -> CD"),
+        Cs2Event::SmokeThrown => println!("[CS2] SMOKE THROWN | LED -> CM"),
+        Cs2Event::FlashThrown => println!("[CS2] FLASH THROWN | LED -> CJ"),
+        Cs2Event::HeGrenadeThrown => println!("[CS2] HE GRENADE THROWN | LED -> CE"),
     }
 
     if !matches!(ev, Cs2Event::WeaponFired { .. }) {

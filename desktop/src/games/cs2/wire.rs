@@ -13,6 +13,10 @@ pub const LINE_ROUND_LIVE: &str = "CR";
 pub const LINE_ROUND_WON: &str = "CW";
 pub const LINE_ROUND_LOST: &str = "CL";
 pub const LINE_BOMB_PLANTED: &str = "CB";
+pub const LINE_BOMB_DEFUSED: &str = "CD";
+pub const LINE_SMOKE_THROWN: &str = "CM";
+pub const LINE_FLASH_THROWN: &str = "CJ";
+pub const LINE_HE_THROWN: &str = "CE";
 
 pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
     match ev {
@@ -27,5 +31,9 @@ pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
         super::Cs2Event::RoundWon => LINE_ROUND_WON,
         super::Cs2Event::RoundLost => LINE_ROUND_LOST,
         super::Cs2Event::BombPlanted => LINE_BOMB_PLANTED,
+        super::Cs2Event::BombDefused => LINE_BOMB_DEFUSED,
+        super::Cs2Event::SmokeThrown => LINE_SMOKE_THROWN,
+        super::Cs2Event::FlashThrown => LINE_FLASH_THROWN,
+        super::Cs2Event::HeGrenadeThrown => LINE_HE_THROWN,
     }
 }

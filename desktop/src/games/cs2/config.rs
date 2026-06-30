@@ -9,6 +9,9 @@ pub fn default_gsi_port() -> u16 {
 }
 
 /// Contents for `gamestate_integration_ultilight.cfg` in CS2's `csgo/cfg` folder.
+///
+/// Covers: fire (`player_weapons`), hurt/kill (`player_state`, `player_match_stats`),
+/// grenades (`player_weapons`), bomb plant/defuse (`bomb`, `round`).
 pub fn gsi_cfg_template(port: u16) -> String {
     format!(
         r#""ulti-light CS2 GSI"
