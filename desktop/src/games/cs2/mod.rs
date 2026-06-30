@@ -38,7 +38,7 @@ pub enum Cs2Event {
     RoundLive,
     RoundWon,
     RoundLost,
-    BombTicker { active: bool, secs: Option<u8> },
+    BombTicker { active: bool, tenths: Option<u16> },
     BombDefused,
     SmokeThrown,
     FlashThrown,
@@ -87,14 +87,14 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::RoundLive => println!("[CS2] ROUND LIVE | LED -> CR"),
         Cs2Event::RoundWon => println!("[CS2] ROUND WON | LED -> CW"),
         Cs2Event::RoundLost => println!("[CS2] ROUND LOST | LED -> CL"),
-        Cs2Event::BombTicker { active, secs } => {
+        Cs2Event::BombTicker { active, tenths } => {
             println!(
-                "[CS2] BOMB TICKER {} secs={:?} | LED -> {}",
+                "[CS2] BOMB TICKER {} tenths={:?} | LED -> {}",
                 if *active { "on" } else { "off" },
-                secs,
-                wire::wire_bomb_ticker(*active, *secs)
+                tenths,
+                wire::wire_bomb_ticker(*active, *tenths)
             );
-            let line = wire::wire_bomb_ticker(*active, *secs);
+            let line = wire::wire_bomb_ticker(*active, *tenths);
             if !serial.send_line_reliable(&line) {
                 eprintln!("[CS2] serial not queued: {line}");
             }

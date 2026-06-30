@@ -15,7 +15,7 @@ const SMOKE_UPDATE_DELTA: u32 = 6;
 const FLASH_ENTER: u32 = 4;
 const FLASH_EXIT: u32 = 2;
 const FLASH_UPDATE_DELTA: u32 = 4;
-const BOMB_COUNTDOWN_DELTA: u8 = 1;
+const BOMB_COUNTDOWN_DELTA_TENTHS: u16 = 5;
 
 /// GSI `smoked` is often mid-range in smoke — curve up so LEDs match washed in-game screen.
 fn smoke_wire_level(gsi: u32) -> u8 {
@@ -48,12 +48,14 @@ struct PlayerTracker {
     team: Option<String>,
     round_phase: Option<String>,
     bomb_state: Option<String>,
-    bomb_secs: Option<u8>,
+    bomb_tenths: Option<u16>,
     smoked: Option<u32>,
     flashed: Option<u32>,
     in_smoke_overlay: bool,
     in_flash_overlay: bool,
     in_bomb_ticker: bool,
+    bomb_plant_at: Option<Instant>,
+    last_bomb_wire_tenths: Option<u16>,
     last_hurt: Option<Instant>,
 }
 
@@ -119,7 +121,7 @@ impl PlayerTracker {
                     .and_then(json_str)
             })
             .map(str::to_string);
-        let bomb_secs = read_bomb_countdown(root);
+        let bomb_tenths = read_bomb_countdown_tenths(root);
 
         if !self.ready {
             self.ready = true;
@@ -132,7 +134,7 @@ impl PlayerTracker {
             self.team = team;
             self.round_phase = round_phase;
             self.bomb_state = bomb_state;
-            self.bomb_secs = bomb_secs;
+            self.bomb_tenths = bomb_tenths;
             self.smoked = smoked;
             self.flashed = flashed;
             return Vec::new();
@@ -215,11 +217,28 @@ impl PlayerTracker {
         let was_planted = bomb_is_planted(self.bomb_state.as_deref());
         let is_planted = bomb_is_planted(bomb_state.as_deref());
 
-        if is_planted != was_planted {
+        if self.in_bomb_ticker && (!is_planted || bomb_tenths == Some(0)) {
+            out.push(Cs2Event::BombTicker {
+                active: false,
+                tenths: None,
+            });
+            self.bomb_plant_at = None;
+            self.last_bomb_wire_tenths = None;
+        } else if is_planted != was_planted {
+            if is_planted {
+                self.bomb_plant_at = Some(Instant::now());
+            } else {
+                self.bomb_plant_at = None;
+                self.last_bomb_wire_tenths = None;
+            }
+            let wire_tenths = bomb_wire_tenths(bomb_tenths, self.bomb_plant_at);
             out.push(Cs2Event::BombTicker {
                 active: is_planted,
-                secs: if is_planted { bomb_secs } else { None },
+                tenths: if is_planted { wire_tenths } else { None },
             });
+            if is_planted {
+                self.last_bomb_wire_tenths = wire_tenths;
+            }
             if was_planted
                 && !is_planted
                 && bomb_state
@@ -229,24 +248,26 @@ impl PlayerTracker {
                 out.push(Cs2Event::BombDefused);
             }
         } else if is_planted && !self.in_bomb_ticker {
+            self.bomb_plant_at = Some(Instant::now());
+            let wire_tenths = bomb_wire_tenths(bomb_tenths, self.bomb_plant_at);
             out.push(Cs2Event::BombTicker {
                 active: true,
-                secs: bomb_secs,
+                tenths: wire_tenths,
             });
+            self.last_bomb_wire_tenths = wire_tenths;
         } else if is_planted {
-            if let (Some(prev), Some(now)) = (self.bomb_secs, bomb_secs) {
-                let delta = prev.abs_diff(now);
-                if delta >= BOMB_COUNTDOWN_DELTA {
-                    out.push(Cs2Event::BombTicker {
-                        active: true,
-                        secs: Some(now),
-                    });
-                }
-            } else if bomb_secs.is_some() && self.bomb_secs != bomb_secs {
+            let wire_tenths = bomb_wire_tenths(bomb_tenths, self.bomb_plant_at);
+            let should_send = match (self.last_bomb_wire_tenths, wire_tenths) {
+                (Some(prev), Some(now)) => prev.abs_diff(now) >= BOMB_COUNTDOWN_DELTA_TENTHS,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if should_send {
                 out.push(Cs2Event::BombTicker {
                     active: true,
-                    secs: bomb_secs,
+                    tenths: wire_tenths,
                 });
+                self.last_bomb_wire_tenths = wire_tenths;
             }
         }
 
@@ -292,7 +313,7 @@ impl PlayerTracker {
         }
         self.round_phase = round_phase;
         self.bomb_state = bomb_state;
-        self.bomb_secs = bomb_secs;
+        self.bomb_tenths = bomb_tenths;
         self.smoked = smoked;
         self.flashed = flashed;
         for ev in &out {
@@ -370,14 +391,51 @@ fn bomb_is_planted(state: Option<&str>) -> bool {
     state.is_some_and(|s| s.eq_ignore_ascii_case("planted"))
 }
 
-fn read_bomb_countdown(root: &Value) -> Option<u8> {
-    let pc = root.get("phase_countdowns")?;
+fn bomb_wire_tenths(gsi: Option<u16>, plant_at: Option<Instant>) -> Option<u16> {
+    if let Some(t) = gsi.filter(|t| *t > 0) {
+        return Some(t);
+    }
+    let start = plant_at?;
+    let elapsed = start.elapsed().as_secs_f32();
+    let est = (400.0 - elapsed * 10.0).round();
+    if est <= 0.0 {
+        return Some(0);
+    }
+    Some(est.clamp(1.0, 400.0) as u16)
+}
+
+fn read_bomb_countdown_tenths(root: &Value) -> Option<u16> {
+    if let Some(t) = root
+        .get("phase_countdowns")
+        .and_then(read_phase_countdown_tenths)
+    {
+        return Some(t);
+    }
+    root.get("round")
+        .and_then(|r| r.get("phase_countdowns"))
+        .and_then(read_phase_countdown_tenths)
+}
+
+fn read_phase_countdown_tenths(pc: &Value) -> Option<u16> {
     let phase = pc.get("phase").and_then(json_str)?;
     if !phase.eq_ignore_ascii_case("bomb") {
         return None;
     }
-    let secs = pc.get("phase_ends_in").and_then(json_f32)?;
-    Some(secs.ceil().clamp(0.0, 40.0) as u8)
+    let raw = pc.get("phase_ends_in").and_then(json_f32)?;
+    let secs = normalize_phase_ends_in_secs(raw);
+    if secs <= 0.0 {
+        return Some(0);
+    }
+    Some((secs * 10.0).round().clamp(1.0, 400.0) as u16)
+}
+
+/// GSI sends seconds (`40.0`) or tenths (`400` = 40.0 s).
+fn normalize_phase_ends_in_secs(raw: f32) -> f32 {
+    if raw > 45.0 {
+        raw / 10.0
+    } else {
+        raw
+    }
 }
 
 fn json_u32(v: &Value) -> Option<u32> {
@@ -467,5 +525,23 @@ mod tests {
             ev.iter()
                 .any(|e| matches!(e, Cs2Event::FlashedOverlay { level } if *level > 100))
         );
+    }
+
+    #[test]
+    fn bomb_countdown_parses_tenths_and_seconds() {
+        let tenths = read_bomb_countdown_tenths(&json!({
+            "phase_countdowns": { "phase": "bomb", "phase_ends_in": "385" }
+        }));
+        assert_eq!(tenths, Some(385));
+
+        let seconds = read_bomb_countdown_tenths(&json!({
+            "phase_countdowns": { "phase": "bomb", "phase_ends_in": "38.5" }
+        }));
+        assert_eq!(seconds, Some(385));
+
+        let zero = read_bomb_countdown_tenths(&json!({
+            "phase_countdowns": { "phase": "bomb", "phase_ends_in": "0" }
+        }));
+        assert_eq!(zero, Some(0));
     }
 }

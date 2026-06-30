@@ -28,12 +28,12 @@ pub fn wire_flashed_level(level: u8) -> String {
     format!("CF{level:03}")
 }
 
-pub fn wire_bomb_ticker(active: bool, secs: Option<u8>) -> String {
+pub fn wire_bomb_ticker(active: bool, tenths: Option<u16>) -> String {
     if !active {
         return "CB0".to_string();
     }
-    if let Some(s) = secs.filter(|s| *s > 0) {
-        format!("CB{s:03}")
+    if let Some(t) = tenths.filter(|t| *t > 0) {
+        format!("CB{t:03}")
     } else {
         "CB".to_string()
     }
