@@ -12,11 +12,14 @@ pub const LINE_ASSIST: &str = "CA";
 pub const LINE_ROUND_LIVE: &str = "CR";
 pub const LINE_ROUND_WON: &str = "CW";
 pub const LINE_ROUND_LOST: &str = "CL";
-pub const LINE_BOMB_PLANTED: &str = "CB";
+pub const LINE_BOMB_TICKER_ON: &str = "CB";
+pub const LINE_BOMB_TICKER_OFF: &str = "CB0";
 pub const LINE_BOMB_DEFUSED: &str = "CD";
 pub const LINE_SMOKE_THROWN: &str = "CM";
 pub const LINE_FLASH_THROWN: &str = "CJ";
 pub const LINE_HE_THROWN: &str = "CE";
+pub const LINE_SMOKED_ON: &str = "CU1";
+pub const LINE_SMOKED_OFF: &str = "CU0";
 
 pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
     match ev {
@@ -30,10 +33,13 @@ pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
         super::Cs2Event::RoundLive => LINE_ROUND_LIVE,
         super::Cs2Event::RoundWon => LINE_ROUND_WON,
         super::Cs2Event::RoundLost => LINE_ROUND_LOST,
-        super::Cs2Event::BombPlanted => LINE_BOMB_PLANTED,
+        super::Cs2Event::BombTicker { active: true } => LINE_BOMB_TICKER_ON,
+        super::Cs2Event::BombTicker { active: false } => LINE_BOMB_TICKER_OFF,
         super::Cs2Event::BombDefused => LINE_BOMB_DEFUSED,
         super::Cs2Event::SmokeThrown => LINE_SMOKE_THROWN,
         super::Cs2Event::FlashThrown => LINE_FLASH_THROWN,
         super::Cs2Event::HeGrenadeThrown => LINE_HE_THROWN,
+        super::Cs2Event::SmokedOverlay { active: true } => LINE_SMOKED_ON,
+        super::Cs2Event::SmokedOverlay { active: false } => LINE_SMOKED_OFF,
     }
 }

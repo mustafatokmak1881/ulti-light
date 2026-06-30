@@ -27,7 +27,10 @@ pub fn run_cs2_command<W, F>(
         b'R' => effects::run_round_live(led, delay, rx_drain, acc),
         b'W' => effects::run_round_won(led, delay, rx_drain, acc),
         b'L' => effects::run_round_lost(led, delay, rx_drain, acc),
-        b'B' => effects::run_bomb_planted(led, delay, rx_drain, acc),
+        b'B' => {
+            super::bomb_ticker::start();
+            acc.reset_line_buffer_only();
+        }
         b'D' => effects::run_bomb_defused(led, delay, rx_drain, acc),
         b'M' => effects::run_smoke_thrown(led, delay, rx_drain, acc),
         b'J' => effects::run_flash_thrown(led, delay, rx_drain, acc),

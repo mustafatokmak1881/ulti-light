@@ -9,6 +9,8 @@ use super::grenades::GrenadeTracker;
 use super::Cs2Event;
 
 const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
+const SMOKE_ENTER: u32 = 28;
+const SMOKE_EXIT: u32 = 8;
 
 #[derive(Debug, Default)]
 pub struct GsiTracker {
@@ -29,6 +31,9 @@ struct PlayerTracker {
     team: Option<String>,
     round_phase: Option<String>,
     bomb_state: Option<String>,
+    smoked: Option<u32>,
+    in_smoke_overlay: bool,
+    in_bomb_ticker: bool,
     last_hurt: Option<Instant>,
 }
 
@@ -58,6 +63,10 @@ impl PlayerTracker {
         };
 
         let health = player.get("state").and_then(|s| s.get("health")).and_then(json_u32);
+        let smoked = player
+            .get("state")
+            .and_then(|s| s.get("smoked"))
+            .and_then(json_u32);
         let stats = player.get("match_stats");
         let kills = read_match_stat(player, stats, &["kills", "round_kills"]);
         let deaths = read_match_stat(player, stats, &["deaths", "round_deaths"]);
@@ -100,6 +109,7 @@ impl PlayerTracker {
             self.team = team;
             self.round_phase = round_phase;
             self.bomb_state = bomb_state;
+            self.smoked = smoked;
             return Vec::new();
         }
 
@@ -180,10 +190,22 @@ impl PlayerTracker {
         if let (Some(prev), Some(now)) = (&self.bomb_state, &bomb_state) {
             if prev != now {
                 if now == "planted" {
-                    out.push(Cs2Event::BombPlanted);
-                } else if now == "defused" {
-                    out.push(Cs2Event::BombDefused);
+                    out.push(Cs2Event::BombTicker { active: true });
                 }
+                if prev == "planted" && now != "planted" {
+                    out.push(Cs2Event::BombTicker { active: false });
+                    if now == "defused" {
+                        out.push(Cs2Event::BombDefused);
+                    }
+                }
+            }
+        }
+
+        if let (Some(prev), Some(now)) = (self.smoked, smoked) {
+            if !self.in_smoke_overlay && prev <= SMOKE_EXIT && now >= SMOKE_ENTER {
+                out.push(Cs2Event::SmokedOverlay { active: true });
+            } else if self.in_smoke_overlay && now <= SMOKE_EXIT {
+                out.push(Cs2Event::SmokedOverlay { active: false });
             }
         }
 
@@ -198,6 +220,15 @@ impl PlayerTracker {
         }
         self.round_phase = round_phase;
         self.bomb_state = bomb_state;
+        self.smoked = smoked;
+        for ev in &out {
+            if let Cs2Event::SmokedOverlay { active } = ev {
+                self.in_smoke_overlay = *active;
+            }
+            if let Cs2Event::BombTicker { active } = ev {
+                self.in_bomb_ticker = *active;
+            }
+        }
 
         out
     }

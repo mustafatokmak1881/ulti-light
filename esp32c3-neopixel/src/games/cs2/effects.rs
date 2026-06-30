@@ -241,23 +241,6 @@ where
     solid_ms(led, delay, rx_drain, acc, 120, 20, 20, 160, 60);
 }
 
-pub fn run_bomb_planted<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
-where
-    W: SmartLedsWrite,
-    W::Color: From<RGB8>,
-    F: FnMut(&mut [u8]) -> usize,
-{
-    acc.reset_line_buffer_only();
-    // C4 planted — urgent amber beeps then hot orange hold.
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 90, 0, 255, 12);
-    blocking_ms(delay, 55);
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 140, 20, 255, 12);
-    blocking_ms(delay, 55);
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 90, 0, 240, 10);
-    solid_ms(led, delay, rx_drain, acc, 255, 60, 0, 200, 90);
-    solid_ms(led, delay, rx_drain, acc, 180, 40, 0, 120, 50);
-}
-
 pub fn run_bomb_defused<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
 where
     W: SmartLedsWrite,

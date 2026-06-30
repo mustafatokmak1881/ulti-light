@@ -38,11 +38,12 @@ pub enum Cs2Event {
     RoundLive,
     RoundWon,
     RoundLost,
-    BombPlanted,
+    BombTicker { active: bool },
     BombDefused,
     SmokeThrown,
     FlashThrown,
     HeGrenadeThrown,
+    SmokedOverlay { active: bool },
 }
 
 /// Start the local GSI HTTP server and return a channel of derived events.
@@ -68,6 +69,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
             println!(
                 "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F"
             );
+            return;
         }
         Cs2Event::Kill { total } => println!("[CS2] KILL (total {total}) | LED -> CK"),
         Cs2Event::HeadshotKill { total } => {
@@ -84,17 +86,28 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::RoundLive => println!("[CS2] ROUND LIVE | LED -> CR"),
         Cs2Event::RoundWon => println!("[CS2] ROUND WON | LED -> CW"),
         Cs2Event::RoundLost => println!("[CS2] ROUND LOST | LED -> CL"),
-        Cs2Event::BombPlanted => println!("[CS2] BOMB PLANTED | LED -> CB"),
+        Cs2Event::BombTicker { active } => {
+            println!(
+                "[CS2] BOMB TICKER {} | LED -> CB{}",
+                if *active { "on" } else { "off" },
+                if *active { "" } else { "0" }
+            );
+        }
         Cs2Event::BombDefused => println!("[CS2] BOMB DEFUSED | LED -> CD"),
         Cs2Event::SmokeThrown => println!("[CS2] SMOKE THROWN | LED -> CM"),
         Cs2Event::FlashThrown => println!("[CS2] FLASH THROWN | LED -> CJ"),
         Cs2Event::HeGrenadeThrown => println!("[CS2] HE GRENADE THROWN | LED -> CE"),
+        Cs2Event::SmokedOverlay { active } => {
+            println!(
+                "[CS2] IN SMOKE {} | LED -> CU{}",
+                if *active { "on" } else { "off" },
+                if *active { "1" } else { "0" }
+            );
+        }
     }
 
-    if !matches!(ev, Cs2Event::WeaponFired { .. }) {
-        let line = wire::line_for_event(&ev);
-        if !serial.send_line_reliable(line) {
-            eprintln!("[CS2] serial not queued: {line}");
-        }
+    let line = wire::line_for_event(&ev);
+    if !serial.send_line_reliable(line) {
+        eprintln!("[CS2] serial not queued: {line}");
     }
 }
