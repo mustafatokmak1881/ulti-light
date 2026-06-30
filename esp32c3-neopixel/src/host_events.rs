@@ -144,6 +144,9 @@ pub fn handle_host_event<W, F, Tx>(
     if crate::games::cs2::smoke_overlay::try_parse_line(trimmed) {
         return;
     }
+    if crate::games::cs2::flash_overlay::try_parse_line(trimmed) {
+        return;
+    }
     if crate::games::cs2::bomb_ticker::try_parse_line(trimmed) {
         return;
     }

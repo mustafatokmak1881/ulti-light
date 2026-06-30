@@ -9,8 +9,26 @@ use super::grenades::GrenadeTracker;
 use super::Cs2Event;
 
 const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
-const SMOKE_ENTER: u32 = 28;
-const SMOKE_EXIT: u32 = 8;
+const SMOKE_ENTER: u32 = 12;
+const SMOKE_EXIT: u32 = 6;
+const SMOKE_UPDATE_DELTA: u32 = 6;
+const FLASH_ENTER: u32 = 18;
+const FLASH_EXIT: u32 = 8;
+const FLASH_UPDATE_DELTA: u32 = 10;
+
+/// GSI `smoked` is often mid-range in smoke — curve up so LEDs match washed in-game screen.
+fn smoke_wire_level(gsi: u32) -> u8 {
+    let v = gsi.min(255) as u16;
+    let gap = 255 - v;
+    (255 - gap * gap / 255) as u8
+}
+
+/// GSI `flashed` — steeper curve; flash should white-out quickly.
+fn flash_wire_level(gsi: u32) -> u8 {
+    let v = gsi.min(255) as u16;
+    let gap = 255 - v;
+    (255 - gap * gap * gap / 255 / 255) as u8
+}
 
 #[derive(Debug, Default)]
 pub struct GsiTracker {
@@ -32,7 +50,9 @@ struct PlayerTracker {
     round_phase: Option<String>,
     bomb_state: Option<String>,
     smoked: Option<u32>,
+    flashed: Option<u32>,
     in_smoke_overlay: bool,
+    in_flash_overlay: bool,
     in_bomb_ticker: bool,
     last_hurt: Option<Instant>,
 }
@@ -66,6 +86,10 @@ impl PlayerTracker {
         let smoked = player
             .get("state")
             .and_then(|s| s.get("smoked"))
+            .and_then(json_u32);
+        let flashed = player
+            .get("state")
+            .and_then(|s| s.get("flashed"))
             .and_then(json_u32);
         let stats = player.get("match_stats");
         let kills = read_match_stat(player, stats, &["kills", "round_kills"]);
@@ -110,6 +134,7 @@ impl PlayerTracker {
             self.round_phase = round_phase;
             self.bomb_state = bomb_state;
             self.smoked = smoked;
+            self.flashed = flashed;
             return Vec::new();
         }
 
@@ -202,10 +227,32 @@ impl PlayerTracker {
         }
 
         if let (Some(prev), Some(now)) = (self.smoked, smoked) {
-            if !self.in_smoke_overlay && prev <= SMOKE_EXIT && now >= SMOKE_ENTER {
-                out.push(Cs2Event::SmokedOverlay { active: true });
-            } else if self.in_smoke_overlay && now <= SMOKE_EXIT {
-                out.push(Cs2Event::SmokedOverlay { active: false });
+            if now <= SMOKE_EXIT {
+                if self.in_smoke_overlay {
+                    out.push(Cs2Event::SmokedOverlay { level: 0 });
+                }
+            } else if now >= SMOKE_ENTER {
+                let delta = now.abs_diff(prev);
+                if !self.in_smoke_overlay || delta >= SMOKE_UPDATE_DELTA {
+                    out.push(Cs2Event::SmokedOverlay {
+                        level: smoke_wire_level(now),
+                    });
+                }
+            }
+        }
+
+        if let (Some(prev), Some(now)) = (self.flashed, flashed) {
+            if now <= FLASH_EXIT {
+                if self.in_flash_overlay {
+                    out.push(Cs2Event::FlashedOverlay { level: 0 });
+                }
+            } else if now >= FLASH_ENTER {
+                let delta = now.abs_diff(prev);
+                if !self.in_flash_overlay || delta >= FLASH_UPDATE_DELTA {
+                    out.push(Cs2Event::FlashedOverlay {
+                        level: flash_wire_level(now),
+                    });
+                }
             }
         }
 
@@ -221,9 +268,13 @@ impl PlayerTracker {
         self.round_phase = round_phase;
         self.bomb_state = bomb_state;
         self.smoked = smoked;
+        self.flashed = flashed;
         for ev in &out {
-            if let Cs2Event::SmokedOverlay { active } = ev {
-                self.in_smoke_overlay = *active;
+            if let Cs2Event::SmokedOverlay { level } = ev {
+                self.in_smoke_overlay = *level > SMOKE_EXIT as u8;
+            }
+            if let Cs2Event::FlashedOverlay { level } = ev {
+                self.in_flash_overlay = *level > FLASH_EXIT as u8;
             }
             if let Cs2Event::BombTicker { active } = ev {
                 self.in_bomb_ticker = *active;

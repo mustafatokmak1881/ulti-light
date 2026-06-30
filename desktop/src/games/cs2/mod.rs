@@ -43,7 +43,8 @@ pub enum Cs2Event {
     SmokeThrown,
     FlashThrown,
     HeGrenadeThrown,
-    SmokedOverlay { active: bool },
+    SmokedOverlay { level: u8 },
+    FlashedOverlay { level: u8 },
 }
 
 /// Start the local GSI HTTP server and return a channel of derived events.
@@ -97,12 +98,21 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::SmokeThrown => println!("[CS2] SMOKE THROWN | LED -> CM"),
         Cs2Event::FlashThrown => println!("[CS2] FLASH THROWN | LED -> CJ"),
         Cs2Event::HeGrenadeThrown => println!("[CS2] HE GRENADE THROWN | LED -> CE"),
-        Cs2Event::SmokedOverlay { active } => {
-            println!(
-                "[CS2] IN SMOKE {} | LED -> CU{}",
-                if *active { "on" } else { "off" },
-                if *active { "1" } else { "0" }
-            );
+        Cs2Event::SmokedOverlay { level } => {
+            println!("[CS2] IN SMOKE level {level} | LED -> CU{level:03}");
+            let line = wire::wire_smoked_level(*level);
+            if !serial.send_line_reliable(&line) {
+                eprintln!("[CS2] serial not queued: {line}");
+            }
+            return;
+        }
+        Cs2Event::FlashedOverlay { level } => {
+            println!("[CS2] FLASHED level {level} | LED -> CF{level:03}");
+            let line = wire::wire_flashed_level(*level);
+            if !serial.send_line_reliable(&line) {
+                eprintln!("[CS2] serial not queued: {line}");
+            }
+            return;
         }
     }
 

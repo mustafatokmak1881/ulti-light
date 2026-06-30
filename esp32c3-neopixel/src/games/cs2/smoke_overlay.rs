@@ -1,43 +1,97 @@
-//! In-smoke ambient — replaces idle while `player.state.smoked` is active (`CU1` / `CU0`).
+//! In-smoke ambient — cool rolling fog (`CU000`…`CU255`).
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use crate::constants::LED_COUNT;
-use crate::led_io::write_idle_frame;
+use crate::led_io::write_frame;
 use smart_leds::{RGB8, SmartLedsWrite};
 
-static IN_SMOKE: AtomicBool = AtomicBool::new(false);
+static SMOKED_LEVEL: AtomicU8 = AtomicU8::new(0);
+static DRIFT: AtomicU32 = AtomicU32::new(0);
 
-pub fn set_active(active: bool) {
-    IN_SMOKE.store(active, Ordering::Relaxed);
+pub fn set_level(level: u8) {
+    SMOKED_LEVEL.store(level, Ordering::Relaxed);
 }
 
 pub fn active() -> bool {
-    IN_SMOKE.load(Ordering::Relaxed)
+    SMOKED_LEVEL.load(Ordering::Relaxed) > 8
 }
 
-/// `CU1` on, `CU0` off.
+/// `CU000`…`CU255` intensity, or legacy `CU0` / `CU1`.
 pub fn try_parse_line(trimmed: &[u8]) -> bool {
+    if trimmed.len() == 5 {
+        let u = |i| trimmed[i];
+        if u(0) == b'C' && (u(1) == b'U' || u(1) == b'u') {
+            if let Some(level) = parse_digits3(&trimmed[2..5]) {
+                set_level(level);
+                return true;
+            }
+        }
+    }
     if trimmed.len() == 3 {
         let u = |i| trimmed[i];
         if u(0) == b'C' && (u(1) == b'U' || u(1) == b'u') {
-            set_active(u(2) == b'1');
-            return true;
+            if u(2) == b'1' {
+                set_level(200);
+                return true;
+            }
+            if u(2) == b'0' {
+                set_level(0);
+                return true;
+            }
         }
     }
     false
 }
 
-/// Gray / white haze — mimics smoked screen (uses idle `Bi` brightness).
-pub fn render<W>(led: &mut W, breath: u8)
+fn parse_digits3(d: &[u8]) -> Option<u8> {
+    if d.len() != 3 || !d.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let v = (d[0] - b'0') as u16 * 100 + (d[1] - b'0') as u16 * 10 + (d[2] - b'0') as u16;
+    u8::try_from(v).ok()
+}
+
+/// CS2 smoked screen — cool blue-gray haze with slow rolling fog (distinct from flash white).
+pub fn render<W>(led: &mut W, _breath: u8)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    let t = breath as u16;
-    let r = (200 + t * 55 / 255) as u8;
-    let g = (205 + t * 50 / 255) as u8;
-    let b = (210 + t * 40 / 255) as u8;
-    let frame = [RGB8::new(r, g, b); LED_COUNT];
-    write_idle_frame(led, &frame, breath);
+    let level = SMOKED_LEVEL.load(Ordering::Relaxed);
+    if level <= 8 {
+        return;
+    }
+
+    let drift = DRIFT.load(Ordering::Relaxed);
+    DRIFT.store(drift.wrapping_add(1), Ordering::Relaxed);
+    let lv = level as u16;
+    let phase = (drift % 96) as u16;
+
+    // Slow swell (~6.7 s @ 70 ms tick) — not the idle heartbeat pulse.
+    let swell = if phase < 48 {
+        phase * 5
+    } else {
+        (96 - phase) * 5
+    };
+
+    let wash = (228 + lv * 22 / 255 + swell / 12).min(255) as u8;
+    let base_r = wash.saturating_sub(18);
+    let base_g = wash.saturating_sub(6);
+    let base_b = wash.saturating_add(14).min(255);
+
+    let mut frame = [RGB8::new(base_r, base_g, base_b); LED_COUNT];
+    for (i, px) in frame.iter_mut().enumerate() {
+        let t = drift.wrapping_add(i as u32 * 41);
+        let cloud = (t.wrapping_mul(17) % 256) as u8;
+        let wisp = (t.wrapping_mul(29) % 160) as u8;
+        let thicken = cloud / 3;
+        let thin = wisp / 5;
+        px.r = px.r.saturating_sub(thicken).saturating_add(thin / 4);
+        px.g = px.g.saturating_sub(thicken / 2).saturating_add(thin / 5);
+        px.b = px.b.saturating_sub(thicken / 4);
+    }
+
+    let br = (195 + lv * 60 / 255) as u8;
+    write_frame(led, &frame, br);
 }

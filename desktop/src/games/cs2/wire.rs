@@ -18,8 +18,15 @@ pub const LINE_BOMB_DEFUSED: &str = "CD";
 pub const LINE_SMOKE_THROWN: &str = "CM";
 pub const LINE_FLASH_THROWN: &str = "CJ";
 pub const LINE_HE_THROWN: &str = "CE";
-pub const LINE_SMOKED_ON: &str = "CU1";
-pub const LINE_SMOKED_OFF: &str = "CU0";
+pub const LINE_SMOKED_OFF: &str = "CU000";
+
+pub fn wire_smoked_level(level: u8) -> String {
+    format!("CU{level:03}")
+}
+
+pub fn wire_flashed_level(level: u8) -> String {
+    format!("CF{level:03}")
+}
 
 pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
     match ev {
@@ -39,7 +46,7 @@ pub fn line_for_event(ev: &super::Cs2Event) -> &'static str {
         super::Cs2Event::SmokeThrown => LINE_SMOKE_THROWN,
         super::Cs2Event::FlashThrown => LINE_FLASH_THROWN,
         super::Cs2Event::HeGrenadeThrown => LINE_HE_THROWN,
-        super::Cs2Event::SmokedOverlay { active: true } => LINE_SMOKED_ON,
-        super::Cs2Event::SmokedOverlay { active: false } => LINE_SMOKED_OFF,
+        super::Cs2Event::SmokedOverlay { .. } => LINE_SMOKED_OFF,
+        super::Cs2Event::FlashedOverlay { .. } => "CF000",
     }
 }

@@ -114,6 +114,11 @@ impl IdleAnimator {
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
+        if crate::games::cs2::flash_overlay::active() {
+            crate::games::cs2::flash_overlay::render(led, breath);
+            self.pulse_tick = self.pulse_tick.wrapping_add(1);
+            return;
+        }
         if crate::games::cs2::smoke_overlay::active() {
             crate::games::cs2::smoke_overlay::render(led, breath);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);

@@ -187,12 +187,12 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // Pain sting — warm crimson pulses (short, not death-length).
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 35, 25, 230, 14);
-    blocking_ms(delay, 30);
-    let _ = run_blip(led, delay, rx_drain, acc, 255, 20, 15, 200, 14);
-    blocking_ms(delay, 40);
-    solid_ms(led, delay, rx_drain, acc, 200, 12, 8, 130, 55);
+    // Bullet hit — sharp white spark + amber (not red; death uses red).
+    let _ = run_blip(led, delay, rx_drain, acc, 255, 255, 240, 255, 10);
+    blocking_ms(delay, 22);
+    let _ = run_blip(led, delay, rx_drain, acc, 255, 175, 50, 220, 12);
+    blocking_ms(delay, 28);
+    let _ = run_blip(led, delay, rx_drain, acc, 220, 130, 30, 150, 8);
 }
 
 pub fn run_hit<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
@@ -276,11 +276,9 @@ where
     F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    // Flashbang — sharp white pop.
-    solid_ms(led, delay, rx_drain, acc, 255, 255, 255, 255, 22);
-    solid_ms(led, delay, rx_drain, acc, 0, 0, 0, 255, 18);
-    solid_ms(led, delay, rx_drain, acc, 255, 255, 240, 255, 28);
-    solid_ms(led, delay, rx_drain, acc, 200, 210, 220, 140, 55);
+    // Throw pop — sustained blind comes from `CF` overlay via GSI `flashed`.
+    solid_ms(led, delay, rx_drain, acc, 255, 255, 255, 255, 12);
+    solid_ms(led, delay, rx_drain, acc, 255, 255, 245, 255, 8);
 }
 
 pub fn run_he_thrown<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)

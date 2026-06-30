@@ -5,4 +5,5 @@ pub mod effects;
 pub mod gunshot;
 pub mod gunshot_config;
 pub mod bomb_ticker;
+pub mod flash_overlay;
 pub mod smoke_overlay;
