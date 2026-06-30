@@ -3,6 +3,8 @@
 pub const DEFAULT_R: u8 = 255;
 pub const DEFAULT_G: u8 = 180;
 pub const DEFAULT_B: u8 = 60;
+pub const DEFAULT_RANDOM: bool = true;
+pub const DEFAULT_RANDOM_VIVID: bool = true;
 
 pub fn wire_gunshot_color(r: u8, g: u8, b: u8) -> String {
     format!("CG{r:03}{g:03}{b:03}")

@@ -70,17 +70,17 @@ where
     acc.reset_line_buffer_only();
     let off = [RGB8::new(0, 0, 0); crate::constants::LED_COUNT];
 
-    // Killing blow — then ~1 s of fast red lub-dub (non-interruptible).
-    death_pulse(led, delay, rx_drain, acc, 255, 20, 20, 255, 50);
+    // Killing blow — then ~1 s of fast pure-red lub-dub (non-interruptible).
+    death_pulse(led, delay, rx_drain, acc, 255, 0, 0, 255, 50);
 
     // 6 quick beats, weakening; ~155 ms each → ~990 ms total with opening pulse.
     const CYCLES: [((u8, u8, u8), u8, u16, u16, u16, u16, u16); 6] = [
-        ((255, 18, 18), 250, 42, 18, 36, 20, 39),
-        ((240, 14, 14), 230, 40, 19, 34, 21, 41),
-        ((220, 12, 12), 210, 38, 20, 32, 22, 43),
-        ((190, 10, 10), 185, 36, 21, 30, 23, 45),
-        ((150, 8, 8), 150, 34, 22, 28, 24, 47),
-        ((100, 5, 5), 100, 32, 23, 26, 25, 49),
+        ((255, 0, 0), 250, 42, 18, 36, 20, 39),
+        ((255, 0, 0), 230, 40, 19, 34, 21, 41),
+        ((255, 0, 0), 210, 38, 20, 32, 22, 43),
+        ((255, 0, 0), 185, 36, 21, 30, 23, 45),
+        ((255, 0, 0), 150, 34, 22, 28, 24, 47),
+        ((255, 0, 0), 100, 32, 23, 26, 25, 49),
     ];
 
     for (rgb, br, lub_on, lub_off, dub_on, dub_off, rest) in CYCLES {

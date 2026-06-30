@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="tr">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,98 +11,71 @@
     <main class="card">
       <div class="glow" aria-hidden="true"></div>
       <header>
-        <p class="eyebrow">LoL → NeoPixel</p>
+        <p class="eyebrow">LoL / CS2</p>
         <h1>Ulti Light</h1>
-        <p class="subtitle" id="subtitle">Setup wizard</p>
+        <p class="subtitle" id="subtitle">Kurulum</p>
       </header>
 
-      <section id="setup-panel">
-        <div class="brightness-block">
-          <div class="brightness-header">
-            <p class="section-label">Brightness</p>
-            <button type="button" class="brightness-default-btn" data-reset-brightness>Defaults</button>
-          </div>
-          <label class="slider-row">
-            <span class="slider-label">Idle (coaster)</span>
-            <input type="range" class="brightness-slider" data-kind="idle" min="0" max="100" step="1" value="50" />
-            <span class="slider-value" data-kind="idle">50%</span>
-          </label>
-          <label class="slider-row">
-            <span class="slider-label">Game effects (QWER)</span>
-            <input type="range" class="brightness-slider" data-kind="fx" min="0" max="100" step="1" value="100" />
-            <span class="slider-value" data-kind="fx">100%</span>
-          </label>
+      <section id="brightness-section" class="panel-section">
+        <div class="row-head">
+          <span class="section-label">Parlaklık</span>
+          <button type="button" class="link-btn" data-reset-brightness>Varsayılan</button>
         </div>
-
-        <ul class="steps">
-          <li>Plug the ESP32 into your PC via USB</li>
-          <li>Open League of Legends as usual</li>
-          <li>The app runs the LED bridge in the background</li>
-        </ul>
-
-        <div class="theme-block">
-          <p class="section-label">Idle light theme</p>
-          <div id="theme-grid-setup" class="theme-grid" role="radiogroup" aria-label="Idle theme"></div>
-        </div>
-
-        <label class="check">
-          <input type="checkbox" id="autostart" checked />
-          <span>Launch automatically when Windows starts</span>
+        <label class="slider-row">
+          <span class="slider-top"><span>Bekleme</span><span class="slider-value" data-kind="idle">50%</span></span>
+          <input type="range" class="brightness-slider" data-kind="idle" min="0" max="100" step="1" value="50" />
         </label>
+        <label class="slider-row">
+          <span class="slider-top"><span>Oyun</span><span class="slider-value" data-kind="fx">100%</span></span>
+          <input type="range" class="brightness-slider" data-kind="fx" min="0" max="100" step="1" value="100" />
+        </label>
+      </section>
 
-        <button type="button" class="primary" id="start-btn">Install and run in background</button>
-        <p class="hint">After setup the icon stays in the system tray. Closing the window hides it; the app keeps running.</p>
+      <section id="theme-section" class="panel-section">
+        <label class="field-row" for="theme-select">
+          <span class="section-label">Bekleme teması</span>
+          <div class="theme-picker">
+            <span class="theme-swatch" id="theme-swatch" aria-hidden="true"></span>
+            <select id="theme-select" class="theme-select"></select>
+          </div>
+        </label>
+      </section>
+
+      <section id="setup-panel">
+        <p class="setup-note">ESP32 USB · LoL veya CS2</p>
+        <label class="check compact-check">
+          <input type="checkbox" id="autostart" checked />
+          <span>Açılışta başlat</span>
+        </label>
+        <button type="button" class="primary" id="start-btn">Kur ve çalıştır</button>
       </section>
 
       <section id="running-panel" class="hidden">
-        <div class="brightness-block">
-          <div class="brightness-header">
-            <p class="section-label">Brightness</p>
-            <button type="button" class="brightness-default-btn" data-reset-brightness>Defaults</button>
+        <p class="status-dot">● Çalışıyor</p>
+
+        <div class="panel-section cs2-block">
+          <div class="row-head">
+            <span class="section-label">CS2 ateş</span>
+            <button type="button" class="link-btn" data-reset-cs2-gunshot>Varsayılan</button>
           </div>
-          <label class="slider-row">
-            <span class="slider-label">Idle (coaster)</span>
-            <input type="range" class="brightness-slider" data-kind="idle" min="0" max="100" step="1" value="50" />
-            <span class="slider-value" data-kind="idle">50%</span>
-          </label>
-          <label class="slider-row">
-            <span class="slider-label">Game effects (QWER)</span>
-            <input type="range" class="brightness-slider" data-kind="fx" min="0" max="100" step="1" value="100" />
-            <span class="slider-value" data-kind="fx">100%</span>
-          </label>
+          <div class="cs2-row">
+            <input type="color" id="cs2-gunshot-color" value="#FFB43C" title="Ateş rengi" />
+            <label class="check inline-check">
+              <input type="checkbox" id="cs2-gunshot-random" checked />
+              <span>Rastgele</span>
+            </label>
+            <label class="check inline-check cs2-random-vivid-check">
+              <input type="checkbox" id="cs2-gunshot-random-vivid" checked />
+              <span>Canlı</span>
+            </label>
+          </div>
         </div>
 
-        <p class="status-dot">● Running</p>
-        <p class="running-copy">LED bridge is active in the background. Pick the coaster idle color here.</p>
-
-        <div class="theme-block">
-          <p class="section-label">Idle light theme</p>
-          <div id="theme-grid-running" class="theme-grid" role="radiogroup" aria-label="Idle theme"></div>
-        </div>
-
-        <div class="cs2-block">
-          <p class="section-label">CS2 — gunshot color</p>
-          <p class="cs2-hint">Muzzle flash on fire. Avoid red — death uses red.</p>
-          <label class="cs2-color-row">
-            <span class="cs2-color-label">Color</span>
-            <input type="color" id="cs2-gunshot-color" value="#FFB43C" />
-            <span class="cs2-color-hex" id="cs2-gunshot-hex">#FFB43C</span>
-          </label>
-          <label class="check cs2-random-check">
-            <input type="checkbox" id="cs2-gunshot-random" />
-            <span>Random color each shot</span>
-          </label>
-          <label class="check cs2-random-vivid-check">
-            <input type="checkbox" id="cs2-gunshot-random-vivid" />
-            <span>Vivid random (full red, blue, green…)</span>
-          </label>
-        </div>
-
-        <label class="check">
+        <label class="check compact-check">
           <input type="checkbox" id="autostart-running" />
-          <span>Launch at startup</span>
+          <span>Açılışta başlat</span>
         </label>
-        <button type="button" class="ghost" id="hide-btn">Hide to tray</button>
+        <button type="button" class="ghost" id="hide-btn">Tepsiye gizle</button>
       </section>
 
       <p class="error hidden" id="error"></p>

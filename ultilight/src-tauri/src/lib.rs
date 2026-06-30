@@ -12,7 +12,8 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 use ulti_light::games::cs2::{
     color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
-    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R,
+    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
+    DEFAULT_RANDOM_VIVID,
 };
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
@@ -35,6 +36,13 @@ struct SetupStatus {
     cs2_gunshot_color: String,
     cs2_gunshot_random: bool,
     cs2_gunshot_random_vivid: bool,
+}
+
+#[derive(Serialize)]
+struct Cs2GunshotStatus {
+    color: String,
+    random: bool,
+    vivid: bool,
 }
 
 #[derive(Serialize)]
@@ -150,14 +158,16 @@ fn load_cs2_gunshot_random(db: &AppDb) -> bool {
     db.get("cs2_gunshot_random")
         .ok()
         .flatten()
-        .is_some_and(|v| v == "1")
+        .map(|v| v == "1")
+        .unwrap_or(DEFAULT_RANDOM)
 }
 
 fn load_cs2_gunshot_random_vivid(db: &AppDb) -> bool {
     db.get("cs2_gunshot_random_vivid")
         .ok()
         .flatten()
-        .is_some_and(|v| v == "1")
+        .map(|v| v == "1")
+        .unwrap_or(DEFAULT_RANDOM_VIVID)
 }
 
 fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), String> {
@@ -335,6 +345,26 @@ fn set_cs2_gunshot_random_vivid(
 }
 
 #[tauri::command]
+fn reset_cs2_gunshot_defaults(
+    db: State<'_, AppDb>,
+    serial: State<'_, AppSerial>,
+) -> Result<Cs2GunshotStatus, String> {
+    let hex = default_cs2_gunshot_hex();
+    db.set("cs2_gunshot_color", &hex)?;
+    db.set("cs2_gunshot_random", if DEFAULT_RANDOM { "1" } else { "0" })?;
+    db.set(
+        "cs2_gunshot_random_vivid",
+        if DEFAULT_RANDOM_VIVID { "1" } else { "0" },
+    )?;
+    push_cs2_gunshot_to_esp(&serial.0, &db)?;
+    Ok(Cs2GunshotStatus {
+        color: hex,
+        random: DEFAULT_RANDOM,
+        vivid: DEFAULT_RANDOM_VIVID,
+    })
+}
+
+#[tauri::command]
 fn reset_brightness_defaults(
     db: State<'_, AppDb>,
     serial: State<'_, AppSerial>,
@@ -402,8 +432,8 @@ fn show_main_window(app: AppHandle) -> Result<(), String> {
 }
 
 fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Ayarlar", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &quit])?;
 
     let icon = app
@@ -414,7 +444,7 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .tooltip("Ulti Light — running in background")
+        .tooltip("Ulti Light — arka planda çalışıyor")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = show_main_window(app.clone());
@@ -459,6 +489,7 @@ pub fn run() {
             set_idle_brightness,
             set_fx_brightness,
             reset_brightness_defaults,
+            reset_cs2_gunshot_defaults,
             set_cs2_gunshot_color,
             set_cs2_gunshot_random,
             set_cs2_gunshot_random_vivid,

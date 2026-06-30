@@ -10,8 +10,8 @@ pub const DEFAULT_B: u8 = 60;
 static GUN_R: AtomicU8 = AtomicU8::new(DEFAULT_R);
 static GUN_G: AtomicU8 = AtomicU8::new(DEFAULT_G);
 static GUN_B: AtomicU8 = AtomicU8::new(DEFAULT_B);
-static GUN_RANDOM: AtomicBool = AtomicBool::new(false);
-static GUN_RANDOM_VIVID: AtomicBool = AtomicBool::new(false);
+static GUN_RANDOM: AtomicBool = AtomicBool::new(true);
+static GUN_RANDOM_VIVID: AtomicBool = AtomicBool::new(true);
 static RNG: AtomicU32 = AtomicU32::new(0xA5A5_1234);
 
 /// Soft random palette (pastel / mixed — avoids pure primaries).

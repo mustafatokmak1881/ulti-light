@@ -13,7 +13,8 @@ use crate::serial_link::AutoSerialPort;
 pub use config::{default_gsi_port, gsi_cfg_template};
 pub use gunshot_settings::{
     color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
-    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R,
+    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
+    DEFAULT_RANDOM_VIVID,
 };
 
 /// CS2 gameplay events derived from GSI payloads.

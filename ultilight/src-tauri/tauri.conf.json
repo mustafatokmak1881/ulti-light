@@ -11,8 +11,8 @@
       {
         "label": "main",
         "title": "Ulti Light",
-        "width": 440,
-        "height": 640,
+        "width": 360,
+        "height": 520,
         "resizable": false,
         "center": true
       }
@@ -35,7 +35,7 @@
         "displayLanguageSelector": false
       }
     },
-    "shortDescription": "League of Legends LED bridge",
-    "longDescription": "Streams LoL game data to ESP32 NeoPixel LEDs. Runs in the background after setup."
+    "shortDescription": "LoL ve CS2 NeoPixel LED köprüsü",
+    "longDescription": "LoL ve CS2 oyun verisini ESP32 NeoPixel LED'lere aktarır. Kurulumdan sonra arka planda çalışır."
   }
 }

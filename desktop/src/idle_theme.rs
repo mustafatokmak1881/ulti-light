@@ -17,52 +17,52 @@ pub struct IdleThemeMeta {
 pub const IDLE_THEMES: [IdleThemeMeta; 10] = [
     IdleThemeMeta {
         id: 0,
-        name: "Twilight",
+        name: "Alacakaranlık",
         preview_hex: "#3a7590",
     },
     IdleThemeMeta {
         id: 1,
-        name: "Amber",
+        name: "Kehribar",
         preview_hex: "#c46e1a",
     },
     IdleThemeMeta {
         id: 2,
-        name: "Sunset",
+        name: "Gün batımı",
         preview_hex: "#c44a28",
     },
     IdleThemeMeta {
         id: 3,
-        name: "Honey",
+        name: "Bal",
         preview_hex: "#c9a030",
     },
     IdleThemeMeta {
         id: 4,
-        name: "Moss",
+        name: "Yosun",
         preview_hex: "#3d8a45",
     },
     IdleThemeMeta {
         id: 5,
-        name: "Orchid",
+        name: "Orkide",
         preview_hex: "#8a4a9a",
     },
     IdleThemeMeta {
         id: 6,
-        name: "Rose",
+        name: "Gül",
         preview_hex: "#b84a62",
     },
     IdleThemeMeta {
         id: 7,
-        name: "Frost",
+        name: "Buz",
         preview_hex: "#5a98b0",
     },
     IdleThemeMeta {
         id: 8,
-        name: "Lavender",
+        name: "Lavanta",
         preview_hex: "#7a68a8",
     },
     IdleThemeMeta {
         id: 9,
-        name: "Coral",
+        name: "Mercan",
         preview_hex: "#c87050",
     },
 ];

@@ -10,10 +10,9 @@ const autostartRunning = document.getElementById("autostart-running");
 const startBtn = document.getElementById("start-btn");
 const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
-const themeGridSetup = document.getElementById("theme-grid-setup");
-const themeGridRunning = document.getElementById("theme-grid-running");
+const themeSelect = document.getElementById("theme-select");
+const themeSwatch = document.getElementById("theme-swatch");
 const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
-const cs2GunshotHex = document.getElementById("cs2-gunshot-hex");
 const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
 const cs2GunshotRandomVivid = document.getElementById("cs2-gunshot-random-vivid");
 const cs2GunshotRandomVividLabel = document.querySelector(".cs2-random-vivid-check");
@@ -22,8 +21,8 @@ let selectedTheme = 0;
 let idleBrightness = 50;
 let fxBrightness = 100;
 let cs2GunshotColorHex = "#FFB43C";
-let cs2GunshotRandomEnabled = false;
-let cs2GunshotRandomVividEnabled = false;
+let cs2GunshotRandomEnabled = true;
+let cs2GunshotRandomVividEnabled = true;
 let setupDone = false;
 let themes = [];
 
@@ -36,30 +35,29 @@ function levelToPercent(level) {
   return `${level}%`;
 }
 
-function renderThemeGrid(container, selected, onPick) {
-  container.innerHTML = "";
+function themeById(id) {
+  return themes.find((t) => t.id === id);
+}
+
+function populateThemeSelect() {
+  if (!themeSelect) return;
+  themeSelect.innerHTML = "";
   for (const t of themes) {
-    const label = document.createElement("label");
-    label.className = "theme-option" + (t.id === selected ? " selected" : "");
-    label.innerHTML = `
-      <input type="radio" name="idle-theme" value="${t.id}" ${t.id === selected ? "checked" : ""} />
-      <span class="swatch" style="background:${t.preview_hex}"></span>
-      <span>${t.name}</span>
-    `;
-    label.addEventListener("click", () => onPick(t.id));
-    container.appendChild(label);
+    const opt = document.createElement("option");
+    opt.value = String(t.id);
+    opt.textContent = t.name;
+    themeSelect.appendChild(opt);
   }
 }
 
 function syncThemeSelection(id) {
   selectedTheme = id;
-  for (const grid of [themeGridSetup, themeGridRunning]) {
-    for (const el of grid.querySelectorAll(".theme-option")) {
-      const input = el.querySelector("input");
-      const match = Number(input.value) === id;
-      el.classList.toggle("selected", match);
-      input.checked = match;
-    }
+  if (themeSelect) {
+    themeSelect.value = String(id);
+  }
+  const meta = themeById(id);
+  if (themeSwatch && meta) {
+    themeSwatch.style.background = meta.preview_hex;
   }
 }
 
@@ -68,7 +66,8 @@ function syncBrightnessUi() {
     const kind = slider.dataset.kind;
     const level = kind === "idle" ? idleBrightness : fxBrightness;
     slider.value = String(level);
-    const valueEl = slider.parentElement.querySelector(`.slider-value[data-kind="${kind}"]`);
+    const row = slider.closest(".slider-row");
+    const valueEl = row?.querySelector(`.slider-value[data-kind="${kind}"]`);
     if (valueEl) valueEl.textContent = levelToPercent(level);
   }
 }
@@ -145,11 +144,17 @@ function bindBrightnessDefaultButtons() {
   }
 }
 
+function bindThemeSelect() {
+  if (!themeSelect) return;
+  themeSelect.addEventListener("change", () => {
+    applyTheme(Number(themeSelect.value), setupDone);
+  });
+}
+
 function syncCs2GunshotUi() {
-  if (!cs2GunshotColor || !cs2GunshotHex) return;
+  if (!cs2GunshotColor) return;
   cs2GunshotColor.value = cs2GunshotColorHex;
   cs2GunshotColor.disabled = cs2GunshotRandomEnabled;
-  cs2GunshotHex.textContent = cs2GunshotColorHex.toUpperCase();
   if (cs2GunshotRandom) {
     cs2GunshotRandom.checked = cs2GunshotRandomEnabled;
   }
@@ -205,6 +210,25 @@ async function applyCs2GunshotRandomVivid(enabled, persist) {
   }
 }
 
+async function resetCs2GunshotDefaults() {
+  errorEl.classList.add("hidden");
+  try {
+    if (setupDone) {
+      const status = await invoke("reset_cs2_gunshot_defaults");
+      cs2GunshotColorHex = status.color;
+      cs2GunshotRandomEnabled = status.random;
+      cs2GunshotRandomVividEnabled = status.vivid;
+    } else {
+      cs2GunshotColorHex = "#FFB43C";
+      cs2GunshotRandomEnabled = true;
+      cs2GunshotRandomVividEnabled = true;
+    }
+    syncCs2GunshotUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
 function bindCs2GunshotControls() {
   if (cs2GunshotColor) {
     cs2GunshotColor.addEventListener("input", () => {
@@ -221,36 +245,42 @@ function bindCs2GunshotControls() {
       applyCs2GunshotRandomVivid(cs2GunshotRandomVivid.checked, setupDone);
     });
   }
+  for (const btn of document.querySelectorAll("[data-reset-cs2-gunshot]")) {
+    btn.addEventListener("click", () => resetCs2GunshotDefaults());
+  }
 }
 
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
-  subtitle.textContent = "Running in background";
+  subtitle.textContent = "Arka planda";
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
   syncBrightnessUi();
   syncCs2GunshotUi();
-  renderThemeGrid(themeGridRunning, themeId, (id) => applyTheme(id, true));
 }
 
 async function refresh() {
   try {
     themes = await invoke("list_idle_themes");
+    populateThemeSelect();
     const status = await invoke("get_setup_status");
     setupDone = status.setup_done;
     selectedTheme = status.idle_theme ?? 0;
     idleBrightness = status.idle_brightness ?? 50;
     fxBrightness = status.fx_brightness ?? 100;
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
-    cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? false;
-    cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? false;
+    cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
+    cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
+    syncThemeSelection(selectedTheme);
     syncBrightnessUi();
     syncCs2GunshotUi();
-    renderThemeGrid(themeGridSetup, selectedTheme, (id) => applyTheme(id, setupDone));
-    renderThemeGrid(themeGridRunning, selectedTheme, (id) => applyTheme(id, true));
     if (setupDone) {
       showRunning(status.autostart_enabled, selectedTheme);
+    } else {
+      setupPanel.classList.remove("hidden");
+      runningPanel.classList.add("hidden");
+      subtitle.textContent = "Kurulum";
     }
   } catch (e) {
     showError(String(e));
@@ -290,6 +320,7 @@ hideBtn.addEventListener("click", async () => {
 
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();
+bindThemeSelect();
 bindCs2GunshotControls();
 listen("settings-opened", () => refresh());
 refresh();
