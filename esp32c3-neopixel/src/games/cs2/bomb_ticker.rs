@@ -35,7 +35,6 @@ pub fn try_parse_line(trimmed: &[u8]) -> bool {
             if let Some(secs) = parse_digits3(&trimmed[2..5]) {
                 set_active(true);
                 set_countdown_secs(secs);
-                TICK.store(0, Ordering::Relaxed);
                 return true;
             }
         }
@@ -68,7 +67,20 @@ pub fn start() {
     set_active(true);
 }
 
-/// Blink period tracks real C4 countdown — slow early, frantic under 10 s.
+/// Half-period in idle ticks (70 ms) — accelerates as `COUNTDOWN_SECS` drops.
+fn blink_half_period(secs: u32) -> u32 {
+    match secs {
+        0..=3 => 1,
+        4..=7 => 2,
+        8..=12 => 3,
+        13..=18 => 5,
+        19..=25 => 8,
+        26..=32 => 12,
+        _ => 18,
+    }
+}
+
+/// Blink speeds up as C4 timer runs down; color shifts amber → red.
 pub fn render<W>(led: &mut W)
 where
     W: SmartLedsWrite,
@@ -78,24 +90,16 @@ where
     TICK.store(t.wrapping_add(1), Ordering::Relaxed);
 
     let secs = COUNTDOWN_SECS.load(Ordering::Relaxed).max(1) as u32;
-    let period = if secs <= 5 {
-        3
-    } else if secs <= 10 {
-        5
-    } else if secs <= 20 {
-        (secs / 3).max(6)
-    } else {
-        (secs / 2).max(10).min(40)
-    };
-
+    let period = blink_half_period(secs);
     let phase = t % (period * 2);
     let on = phase < period;
 
     if on {
         let urgency = 40u32.saturating_sub(secs.min(40));
-        let g = 120u8.saturating_sub((urgency * 3) as u8);
-        let br = (150 + urgency * 2).min(255) as u8;
-        let frame = [RGB8::new(255, g, 12); LED_COUNT];
+        let g = 150u8.saturating_sub((urgency * 4) as u8);
+        let b = 20u8.saturating_sub((urgency / 4) as u8);
+        let br = (140 + urgency * 3).min(255) as u8;
+        let frame = [RGB8::new(255, g, b); LED_COUNT];
         write_frame(led, &frame, br);
     } else {
         clear_leds(led);

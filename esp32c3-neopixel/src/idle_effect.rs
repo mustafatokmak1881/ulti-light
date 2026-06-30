@@ -109,13 +109,13 @@ impl IdleAnimator {
         W::Color: From<RGB8>,
     {
         let breath = Self::heartbeat_pulse(self.pulse_tick);
-        if crate::games::cs2::bomb_ticker::active() {
-            crate::games::cs2::bomb_ticker::render(led);
+        if crate::games::cs2::flash_overlay::active() {
+            crate::games::cs2::flash_overlay::render(led, breath);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
-        if crate::games::cs2::flash_overlay::active() {
-            crate::games::cs2::flash_overlay::render(led, breath);
+        if crate::games::cs2::bomb_ticker::active() {
+            crate::games::cs2::bomb_ticker::render(led);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }

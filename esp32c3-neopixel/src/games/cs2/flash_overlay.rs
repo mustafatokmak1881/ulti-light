@@ -78,6 +78,6 @@ where
         px.b = px.b.saturating_sub(dim);
     }
 
-    let br = (200 + lv * 55 / 255) as u8;
+    let br = (210 + lv * 45 / 255) as u8;
     write_frame(led, &frame, br);
 }

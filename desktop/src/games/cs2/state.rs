@@ -12,9 +12,9 @@ const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
 const SMOKE_ENTER: u32 = 12;
 const SMOKE_EXIT: u32 = 6;
 const SMOKE_UPDATE_DELTA: u32 = 6;
-const FLASH_ENTER: u32 = 12;
-const FLASH_EXIT: u32 = 6;
-const FLASH_UPDATE_DELTA: u32 = 6;
+const FLASH_ENTER: u32 = 4;
+const FLASH_EXIT: u32 = 2;
+const FLASH_UPDATE_DELTA: u32 = 4;
 const BOMB_COUNTDOWN_DELTA: u8 = 1;
 
 /// GSI `smoked` is often mid-range in smoke — curve up so LEDs match washed in-game screen.
@@ -85,12 +85,10 @@ impl PlayerTracker {
         let health = player.get("state").and_then(|s| s.get("health")).and_then(json_u32);
         let smoked = player
             .get("state")
-            .and_then(|s| s.get("smoked"))
-            .and_then(json_u32);
+            .and_then(|s| read_state_amount(s, &["smoked", "smoke_amount"]));
         let flashed = player
             .get("state")
-            .and_then(|s| s.get("flashed"))
-            .and_then(json_u32);
+            .and_then(|s| read_state_amount(s, &["flashed", "flash_amount", "flash_duration"]));
         let stats = player.get("match_stats");
         let kills = read_match_stat(player, stats, &["kills", "round_kills"]);
         let deaths = read_match_stat(player, stats, &["deaths", "round_deaths"]);
@@ -267,18 +265,19 @@ impl PlayerTracker {
             }
         }
 
-        if let (Some(prev), Some(now)) = (self.flashed, flashed) {
-            if now <= FLASH_EXIT {
-                if self.in_flash_overlay {
-                    out.push(Cs2Event::FlashedOverlay { level: 0 });
-                }
-            } else if now >= FLASH_ENTER || self.in_flash_overlay {
-                let delta = now.abs_diff(prev);
-                if !self.in_flash_overlay || delta >= FLASH_UPDATE_DELTA {
-                    out.push(Cs2Event::FlashedOverlay {
-                        level: flash_wire_level(now),
-                    });
-                }
+        let now_flashed = flashed.unwrap_or(0);
+        let prev_flashed = self.flashed.unwrap_or(0);
+        if now_flashed <= FLASH_EXIT {
+            if self.in_flash_overlay {
+                out.push(Cs2Event::FlashedOverlay { level: 0 });
+            }
+        } else if now_flashed >= FLASH_ENTER || self.in_flash_overlay {
+            let delta = now_flashed.abs_diff(prev_flashed);
+            let rising = now_flashed > prev_flashed;
+            if !self.in_flash_overlay || delta >= FLASH_UPDATE_DELTA || rising {
+                out.push(Cs2Event::FlashedOverlay {
+                    level: flash_wire_level(now_flashed),
+                });
             }
         }
 
@@ -301,7 +300,7 @@ impl PlayerTracker {
                 self.in_smoke_overlay = *level > SMOKE_EXIT as u8;
             }
             if let Cs2Event::FlashedOverlay { level } = ev {
-                self.in_flash_overlay = *level > FLASH_EXIT as u8;
+                self.in_flash_overlay = *level > 0;
             }
             if let Cs2Event::BombTicker { active, .. } = ev {
                 self.in_bomb_ticker = *active;
@@ -338,6 +337,33 @@ fn read_match_stat(player: &Value, stats: Option<&Value>, keys: &[&str]) -> Opti
         }
     }
     None
+}
+
+fn read_state_amount(state: &Value, keys: &[&str]) -> Option<u32> {
+    for key in keys {
+        if let Some(v) = state.get(key).and_then(normalize_effect_amount) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn normalize_effect_amount(v: &Value) -> Option<u32> {
+    if let Some(s) = v.as_str() {
+        return normalize_effect_f64(s.parse().ok()?);
+    }
+    if let Some(n) = v.as_f64() {
+        return normalize_effect_f64(n);
+    }
+    json_u32(v)
+}
+
+fn normalize_effect_f64(n: f64) -> Option<u32> {
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
+    let scaled = if n <= 1.0 { n * 255.0 } else { n };
+    Some(scaled.round().clamp(0.0, 255.0) as u32)
 }
 
 fn bomb_is_planted(state: Option<&str>) -> bool {
@@ -417,5 +443,29 @@ mod tests {
         });
         let ev = t.ingest(&kill);
         assert!(ev.iter().any(|e| matches!(e, Cs2Event::HeadshotKill { total: 1 })));
+    }
+
+    #[test]
+    fn detects_flashed_overlay_from_flash_amount() {
+        let mut t = GsiTracker::default();
+        t.ingest(&json!({
+            "player": {
+                "state": { "health": 100, "flashed": 0 },
+                "match_stats": { "kills": 0, "deaths": 0, "assists": 0, "headshot_kills": 0 }
+            },
+            "round": { "phase": "live" }
+        }));
+
+        let ev = t.ingest(&json!({
+            "player": {
+                "state": { "health": 100, "flash_amount": 220 },
+                "match_stats": { "kills": 0, "deaths": 0, "assists": 0, "headshot_kills": 0 }
+            },
+            "round": { "phase": "live" }
+        }));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, Cs2Event::FlashedOverlay { level } if *level > 100))
+        );
     }
 }
