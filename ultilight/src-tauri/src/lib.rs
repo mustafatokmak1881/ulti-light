@@ -541,6 +541,9 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 if setup_done && bg {
                     let _ = win.hide();
+                } else {
+                    let _ = win.show();
+                    let _ = win.set_focus();
                 }
             }
 

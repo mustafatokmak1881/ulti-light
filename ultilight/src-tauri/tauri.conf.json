@@ -14,7 +14,8 @@
         "width": 360,
         "height": 520,
         "resizable": false,
-        "center": true
+        "center": true,
+        "visible": false
       }
     ],
     "security": {

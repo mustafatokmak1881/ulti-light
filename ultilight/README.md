@@ -25,7 +25,7 @@ npm run tauri build
 
 Output: NSIS installer under `ultilight/src-tauri/target/release/bundle/`.
 
-After setup the user clicks **Install and run in background**; the app moves to the tray and the LED bridge starts. Later Windows sessions start silently with `--background`.
+After setup the user clicks **Install and run in background**; the app moves to the tray and the LED bridge starts. Later Windows sessions start silently with `--background` (Tauri autostart only — no separate console app).
 
 ## CLI (developers)
 
