@@ -27,6 +27,11 @@ struct BridgeState {
 struct AppSerial(AutoSerialPort);
 
 #[derive(Serialize)]
+struct SerialStatus {
+    connected: bool,
+}
+
+#[derive(Serialize)]
 struct SetupStatus {
     setup_done: bool,
     autostart_enabled: bool,
@@ -85,7 +90,7 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     if serial.send_line_reliable(&line) {
         Ok(())
     } else {
-        Err("failed to enqueue theme on serial port".into())
+        Err("Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
     }
 }
 
@@ -139,7 +144,7 @@ fn push_brightness_to_esp(serial: &AutoSerialPort) -> Result<(), String> {
     if serial.send_line_reliable(&idle) && serial.send_line_reliable(&fx) {
         Ok(())
     } else {
-        Err("failed to enqueue brightness on serial port".into())
+        Err("Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
     }
 }
 
@@ -177,13 +182,13 @@ fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), St
     let random = load_cs2_gunshot_random(db);
     let vivid = load_cs2_gunshot_random_vivid(db);
     if !serial.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("failed to enqueue CS2 gunshot color".into());
+        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     if !serial.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("failed to enqueue CS2 gunshot random flag".into());
+        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     if !serial.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("failed to enqueue CS2 gunshot vivid random flag".into());
+        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     Ok(())
 }
@@ -218,6 +223,13 @@ fn ensure_bridge_running(state: &BridgeState, serial: AutoSerialPort) {
             rt.block_on(ulti_light::run_bridge(serial));
         })
         .expect("bridge thread");
+}
+
+#[tauri::command]
+fn get_serial_status(serial: State<'_, AppSerial>) -> SerialStatus {
+    SerialStatus {
+        connected: serial.0.is_connected(),
+    }
 }
 
 #[tauri::command]
@@ -284,7 +296,7 @@ fn set_idle_brightness(
     if serial.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("failed to enqueue idle brightness on serial port".into())
+        Err("Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
     }
 }
 
@@ -300,7 +312,7 @@ fn set_fx_brightness(
     if serial.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("failed to enqueue effects brightness on serial port".into())
+        Err("Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
     }
 }
 
@@ -310,11 +322,11 @@ fn set_cs2_gunshot_color(
     serial: State<'_, AppSerial>,
     color_hex: String,
 ) -> Result<String, String> {
-    let (r, g, b) = parse_hex_color(&color_hex).ok_or("invalid color hex")?;
+    let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Geçersiz renk kodu.".to_string())?;
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
     if !serial.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("failed to enqueue CS2 gunshot color on serial port".into());
+        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     Ok(hex)
 }
@@ -327,7 +339,7 @@ fn set_cs2_gunshot_random(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
     if !serial.0.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("failed to enqueue CS2 gunshot random on serial port".into());
+        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     Ok(random)
 }
@@ -340,7 +352,7 @@ fn set_cs2_gunshot_random_vivid(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
     if !serial.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("failed to enqueue CS2 gunshot vivid random on serial port".into());
+        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
     }
     Ok(vivid)
 }
@@ -392,7 +404,7 @@ fn complete_setup(
     if autostart {
         app.autolaunch()
             .enable()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
     } else {
         let _ = app.autolaunch().disable();
     }
@@ -423,9 +435,9 @@ fn complete_setup(
 #[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
-        app.autolaunch().enable().map_err(|e| e.to_string())?;
+        app.autolaunch().enable().map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
     } else {
-        app.autolaunch().disable().map_err(|e| e.to_string())?;
+        app.autolaunch().disable().map_err(|e| format!("Açılışta başlat kapatılamadı: {e}"))?;
     }
     Ok(())
 }
@@ -433,8 +445,8 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        win.show().map_err(|e| e.to_string())?;
-        win.set_focus().map_err(|e| e.to_string())?;
+        win.show().map_err(|e| format!("Pencere gösterilemedi: {e}"))?;
+        win.set_focus().map_err(|e| format!("Pencere odaklanamadı: {e}"))?;
         let _ = win.emit("settings-opened", ());
     }
     Ok(())
@@ -448,7 +460,7 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let icon = app
         .default_window_icon()
         .cloned()
-        .ok_or("application icon missing")?;
+        .ok_or_else(|| "Uygulama simgesi bulunamadı.".to_string())?;
 
     TrayIconBuilder::new()
         .icon(icon)
@@ -490,6 +502,7 @@ pub fn run() {
             started: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
+            get_serial_status,
             get_setup_status,
             list_idle_themes,
             get_idle_theme,

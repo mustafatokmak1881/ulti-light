@@ -23,6 +23,7 @@ pub struct AutoSerialPort {
     tx: SyncSender<Vec<u8>>,
     /// Idle theme (`i0`…`i9`) — jumps ahead of game/LCU traffic.
     prio_tx: SyncSender<Vec<u8>>,
+    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
 }
 
 impl AutoSerialPort {
@@ -36,8 +37,20 @@ impl AutoSerialPort {
             move || reconnect_loop(inner, tx)
         });
         spawn_drain_rx(inner.clone());
-        spawn_serial_writer(inner, rx, prio_rx);
-        Self { tx, prio_tx }
+        spawn_serial_writer(inner.clone(), rx, prio_rx);
+        Self {
+            tx,
+            prio_tx,
+            inner,
+        }
+    }
+
+    /// `true` when ESP32 handshake succeeded and the port is open.
+    pub fn is_connected(&self) -> bool {
+        self.inner
+            .lock()
+            .ok()
+            .is_some_and(|g| g.is_some())
     }
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {

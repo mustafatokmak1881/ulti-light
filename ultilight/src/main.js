@@ -10,6 +10,7 @@ const autostartRunning = document.getElementById("autostart-running");
 const startBtn = document.getElementById("start-btn");
 const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
+const usbBanner = document.getElementById("usb-banner");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
 const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
@@ -26,9 +27,36 @@ let cs2GunshotRandomVividEnabled = true;
 let setupDone = false;
 let themes = [];
 
+const ERROR_TR = {
+  "invalid color hex": "Geçersiz renk kodu.",
+  "failed to enqueue theme on serial port": "Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue brightness on serial port": "Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue idle brightness on serial port": "Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue effects brightness on serial port": "Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue CS2 gunshot color on serial port": "CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue CS2 gunshot random on serial port": "CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue CS2 gunshot vivid random on serial port": "CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.",
+  "database lock poisoned": "Veritabanı kilidi bozuldu.",
+};
+
+function translateError(msg) {
+  const raw = String(msg).replace(/^Error:\s*/i, "").trim();
+  return ERROR_TR[raw] ?? raw;
+}
+
 function showError(msg) {
-  errorEl.textContent = msg;
+  errorEl.textContent = translateError(msg);
   errorEl.classList.remove("hidden");
+}
+
+async function refreshSerialStatus() {
+  if (!usbBanner) return;
+  try {
+    const status = await invoke("get_serial_status");
+    usbBanner.classList.toggle("hidden", Boolean(status.connected));
+  } catch {
+    usbBanner.classList.remove("hidden");
+  }
 }
 
 function levelToPercent(level) {
@@ -282,6 +310,7 @@ async function refresh() {
       runningPanel.classList.add("hidden");
       subtitle.textContent = "Kurulum";
     }
+    await refreshSerialStatus();
   } catch (e) {
     showError(String(e));
   }
@@ -324,3 +353,4 @@ bindThemeSelect();
 bindCs2GunshotControls();
 listen("settings-opened", () => refresh());
 refresh();
+setInterval(refreshSerialStatus, 2000);

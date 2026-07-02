@@ -1,4 +1,6 @@
-# Ulti Light (Tauri desktop)
+npm run tauri build -- --target i686-pc-windows-msvc
+
+ Ulti Light (Tauri desktop)
 
 Installable desktop build of the LoL LED bridge: one-click setup, system tray, launch at Windows login.
 

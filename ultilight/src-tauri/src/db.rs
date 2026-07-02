@@ -55,7 +55,9 @@ impl AppDb {
     }
 
     fn conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
-        self.0.lock().map_err(|_| "database lock poisoned".to_string())
+        self.0
+            .lock()
+            .map_err(|_| "veritabanı kilidi bozuldu".to_string())
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>, String> {

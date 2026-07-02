@@ -53,6 +53,18 @@ header {
   margin-bottom: 1rem;
 }
 
+.usb-banner {
+  margin: 0 0 0.85rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  text-align: center;
+  color: #ffd9a6;
+  background: rgba(255, 170, 70, 0.1);
+  border: 1px solid rgba(255, 170, 70, 0.28);
+  border-radius: 10px;
+}
+
 .eyebrow {
   margin: 0;
   font-size: 0.7rem;
