@@ -11,8 +11,8 @@
       {
         "label": "main",
         "title": "Ulti Light",
-        "width": 360,
-        "height": 520,
+        "width": 380,
+        "height": 640,
         "resizable": false,
         "center": true,
         "visible": false

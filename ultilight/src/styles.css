@@ -29,8 +29,8 @@ body {
 
 .card {
   position: relative;
-  width: min(360px, 92vw);
-  padding: 1.25rem 1.25rem 1.2rem;
+  width: min(380px, 92vw);
+  padding: 1.25rem 1.25rem 1.35rem;
   border-radius: 16px;
   background: linear-gradient(160deg, #18243d 0%, var(--card) 60%);
   border: 1px solid #243556;
