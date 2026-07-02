@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#1e3354"/>
+      <stop offset="55%" stop-color="#121a2e"/>
+      <stop offset="100%" stop-color="#0a0f1a"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b6cff"/>
+      <stop offset="45%" stop-color="#5b9dff"/>
+      <stop offset="100%" stop-color="#2fd4ff"/>
+    </linearGradient>
+    <radialGradient id="led" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#b8e4ff"/>
+      <stop offset="100%" stop-color="#3d8bff"/>
+    </radialGradient>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="ledGlow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- App icon squircle -->
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect x="24" y="24" width="976" height="976" rx="208" fill="none" stroke="#243556" stroke-width="2" opacity="0.65"/>
+
+  <!-- Ambient halo -->
+  <circle cx="512" cy="512" r="300" fill="#3d8bff" opacity="0.08" filter="url(#softGlow)"/>
+
+  <!-- LED ring track -->
+  <circle cx="512" cy="512" r="268" fill="none" stroke="url(#ring)" stroke-width="10" opacity="0.22"/>
+
+  <!-- 24 symmetric LED segments -->
+  <g filter="url(#ledGlow)">
+    <g transform="translate(512 512)">
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(0)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(15)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(30)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(45)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(60)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(75)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(90)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(105)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(120)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(135)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(150)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(165)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(180)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(195)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(210)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(225)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(240)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(255)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(270)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(285)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(300)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(315)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(330)"/>
+      <rect x="-14" y="-282" width="28" height="28" rx="6" fill="url(#led)" transform="rotate(345)"/>
+    </g>
+  </g>
+
+  <!-- Inner core -->
+  <circle cx="512" cy="512" r="118" fill="#0a1220" stroke="#2a4068" stroke-width="3" opacity="0.95"/>
+  <circle cx="512" cy="512" r="72" fill="url(#ring)" opacity="0.35" filter="url(#softGlow)"/>
+  <circle cx="512" cy="512" r="36" fill="#e8f4ff" opacity="0.9"/>
+</svg>
