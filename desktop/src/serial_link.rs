@@ -313,11 +313,28 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
     false
 }
 
+fn port_still_present(port: &dyn serialport::SerialPort) -> bool {
+    let Some(name) = port.name() else {
+        return false;
+    };
+    available_ports()
+        .ok()
+        .is_some_and(|ports| ports.iter().any(|p| p.port_name == name))
+}
+
 fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx: SyncSender<Vec<u8>>) {
     let forced = forced_port_from_env_or_argv();
 
     loop {
         thread::sleep(Duration::from_millis(450));
+
+        if let Ok(mut g) = inner.lock() {
+            if let Some(ref port) = *g {
+                if !port_still_present(port.as_ref()) {
+                    *g = None;
+                }
+            }
+        }
 
         let needs_port = match inner.lock() {
             Ok(g) => g.is_none(),
@@ -372,7 +389,7 @@ fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 Ok(_n) => {}
                 Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
                 Err(ref e) if should_drop_serial_port(e) => *guard = None,
-                Err(_) => {}
+                Err(_) => *guard = None,
             }
         }
     });

@@ -11,6 +11,7 @@ const startBtn = document.getElementById("start-btn");
 const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
 const usbBanner = document.getElementById("usb-banner");
+const statusDot = document.getElementById("status-dot");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
 const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
@@ -26,6 +27,10 @@ let cs2GunshotRandomEnabled = true;
 let cs2GunshotRandomVividEnabled = true;
 let setupDone = false;
 let themes = [];
+let serialEverConnected = false;
+
+const USB_MSG_WAITING = "USB bağlı değil — Ulti Light cihazını bilgisayara takın.";
+const USB_MSG_DISCONNECTED = "Cihaz ayrıldı — Ulti Light'ı bilgisayara tekrar takın.";
 
 const ERROR_TR = {
   "invalid color hex": "Geçersiz renk kodu.",
@@ -49,13 +54,36 @@ function showError(msg) {
   errorEl.classList.remove("hidden");
 }
 
+function syncUsbUi(connected) {
+  if (connected) {
+    serialEverConnected = true;
+  }
+
+  if (usbBanner) {
+    if (connected) {
+      usbBanner.classList.add("hidden");
+    } else {
+      usbBanner.textContent = serialEverConnected ? USB_MSG_DISCONNECTED : USB_MSG_WAITING;
+      usbBanner.classList.remove("hidden");
+    }
+  }
+
+  if (statusDot && setupDone) {
+    statusDot.textContent = connected ? "● Çalışıyor" : "● Cihaz bağlı değil";
+    statusDot.classList.toggle("is-disconnected", !connected);
+  }
+
+  if (subtitle && setupDone) {
+    subtitle.textContent = connected ? "Arka planda" : "USB bekleniyor";
+  }
+}
+
 async function refreshSerialStatus() {
-  if (!usbBanner) return;
   try {
     const status = await invoke("get_serial_status");
-    usbBanner.classList.toggle("hidden", Boolean(status.connected));
+    syncUsbUi(Boolean(status.connected));
   } catch {
-    usbBanner.classList.remove("hidden");
+    syncUsbUi(false);
   }
 }
 
@@ -353,4 +381,4 @@ bindThemeSelect();
 bindCs2GunshotControls();
 listen("settings-opened", () => refresh());
 refresh();
-setInterval(refreshSerialStatus, 2000);
+setInterval(refreshSerialStatus, 800);

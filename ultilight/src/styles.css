@@ -249,6 +249,10 @@ h1 {
   text-align: center;
 }
 
+.status-dot.is-disconnected {
+  color: #ffb86a;
+}
+
 .hidden {
   display: none !important;
 }
