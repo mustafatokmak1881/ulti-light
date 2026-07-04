@@ -565,7 +565,7 @@ pub fn run() {
             app.manage(AppSerial(serial.clone()));
 
             let film = FilmControl::new();
-            film.set_enabled(load_film_mode(&db));
+            film.set_enabled(load_film_mode(&db_ref));
             ulti_light::games::film::spawn(serial.clone(), film.clone());
             app.manage(film);
 
