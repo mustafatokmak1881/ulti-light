@@ -18,6 +18,7 @@ const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
 const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
 const cs2GunshotRandomVivid = document.getElementById("cs2-gunshot-random-vivid");
 const cs2GunshotRandomVividLabel = document.querySelector(".cs2-random-vivid-check");
+const filmMode = document.getElementById("film-mode");
 
 let selectedTheme = 0;
 let idleBrightness = 50;
@@ -328,6 +329,9 @@ async function refresh() {
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
     cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
+    if (filmMode) {
+      filmMode.checked = status.film_mode ?? false;
+    }
     syncThemeSelection(selectedTheme);
     syncBrightnessUi();
     syncCs2GunshotUi();
@@ -374,6 +378,17 @@ autostartRunning.addEventListener("change", async () => {
 hideBtn.addEventListener("click", async () => {
   await getCurrentWebviewWindow().hide();
 });
+
+if (filmMode) {
+  filmMode.addEventListener("change", async () => {
+    try {
+      await invoke("set_film_mode", { enabled: filmMode.checked });
+    } catch (e) {
+      showError(String(e));
+      filmMode.checked = !filmMode.checked;
+    }
+  });
+}
 
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();

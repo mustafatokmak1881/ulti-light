@@ -192,6 +192,11 @@ h1 {
   text-align: center;
 }
 
+.film-note {
+  margin: 0;
+  font-size: 0.74rem;
+}
+
 .check {
   display: flex;
   gap: 0.5rem;

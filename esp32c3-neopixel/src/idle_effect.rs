@@ -124,6 +124,11 @@ impl IdleAnimator {
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
+        if crate::film_mode::active() {
+            crate::film_mode::render(led);
+            self.pulse_tick = self.pulse_tick.wrapping_add(1);
+            return;
+        }
         let theme = self.theme;
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         for (i, px) in frame.iter_mut().enumerate() {

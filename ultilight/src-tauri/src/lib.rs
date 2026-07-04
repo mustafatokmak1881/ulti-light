@@ -2,6 +2,8 @@ mod db;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use std::sync::Arc;
+
 use db::AppDb;
 use serde::Serialize;
 use tauri::{
@@ -16,6 +18,7 @@ use ulti_light::games::cs2::{
     DEFAULT_RANDOM_VIVID,
 };
 use ulti_light::games::cs2::install_gsi_cfg;
+use ulti_light::games::film::FilmControl;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::serial_link::AutoSerialPort;
@@ -42,6 +45,7 @@ struct SetupStatus {
     cs2_gunshot_color: String,
     cs2_gunshot_random: bool,
     cs2_gunshot_random_vivid: bool,
+    film_mode: bool,
 }
 
 #[derive(Serialize)]
@@ -176,6 +180,17 @@ fn load_cs2_gunshot_random_vivid(db: &AppDb) -> bool {
         .unwrap_or(DEFAULT_RANDOM_VIVID)
 }
 
+fn load_film_mode(db: &AppDb) -> bool {
+    db.get("film_mode")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "1")
+}
+
+fn save_film_mode(db: &AppDb, enabled: bool) -> Result<(), String> {
+    db.set("film_mode", if enabled { "1" } else { "0" })
+}
+
 fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), String> {
     let hex = load_cs2_gunshot_color(db);
     let (r, g, b) = parse_hex_color(&hex).unwrap_or((DEFAULT_R, DEFAULT_G, DEFAULT_B));
@@ -247,7 +262,19 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         cs2_gunshot_color: load_cs2_gunshot_color(&db),
         cs2_gunshot_random: load_cs2_gunshot_random(&db),
         cs2_gunshot_random_vivid: load_cs2_gunshot_random_vivid(&db),
+        film_mode: load_film_mode(&db),
     })
+}
+
+#[tauri::command]
+fn set_film_mode(
+    db: State<'_, AppDb>,
+    film: State<'_, Arc<FilmControl>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    save_film_mode(&db, enabled)?;
+    film.set_enabled(enabled);
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -515,6 +542,7 @@ pub fn run() {
             set_cs2_gunshot_color,
             set_cs2_gunshot_random,
             set_cs2_gunshot_random_vivid,
+            set_film_mode,
             complete_setup,
             set_autostart,
             show_main_window,
@@ -535,6 +563,11 @@ pub fn run() {
             let db_ref = app.state::<AppDb>();
             let _ = push_cs2_gunshot_to_esp(&serial, &db_ref);
             app.manage(AppSerial(serial.clone()));
+
+            let film = FilmControl::new();
+            film.set_enabled(load_film_mode(&db));
+            ulti_light::games::film::spawn(serial.clone(), film.clone());
+            app.manage(film);
 
             let state = app.state::<BridgeState>();
             let bg = background_launch();

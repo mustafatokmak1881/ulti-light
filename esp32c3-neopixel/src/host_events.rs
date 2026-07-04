@@ -150,6 +150,9 @@ pub fn handle_host_event<W, F, Tx>(
     if crate::games::cs2::bomb_ticker::try_parse_line(trimmed) {
         return;
     }
+    if crate::film_mode::try_parse_line(trimmed) {
+        return;
+    }
     if trimmed.len() == 3 {
         let b0 = ascii_upper_byte(trimmed[0]);
         let b1 = ascii_upper_byte(trimmed[1]);
