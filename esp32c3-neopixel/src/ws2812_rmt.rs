@@ -4,6 +4,7 @@
 //! that over-corrects and every bit reads as `1` → solid white. This module keeps the
 //! proven v1 math on the esp-hal 1.1 RMT API.
 
+use esp_println::println;
 use esp_hal::{
     clock::Clocks,
     gpio::{interconnect::PeripheralOutput, Level},
@@ -26,15 +27,15 @@ pub const fn buffer_size(num_leds: usize) -> usize {
     num_leds * RMT_RAM_ONE_LED + 1
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedError {
     BufferSizeExceeded,
-    TransmissionError(RmtError),
+    TransmissionError,
 }
 
 impl From<RmtError> for LedError {
-    fn from(value: RmtError) -> Self {
-        Self::TransmissionError(value)
+    fn from(_: RmtError) -> Self {
+        Self::TransmissionError
     }
 }
 
@@ -139,12 +140,14 @@ impl<'ch, const BUFFER_SIZE: usize> SmartLedsWrite for Ws2812Strip<'ch, BUFFER_S
                 }
                 Err((e, chan)) => {
                     self.channel = Some(chan);
-                    Err(LedError::from(e))
+                    println!("[neopixel][rmt_err] wait: {:?}", e);
+                    Err(LedError::TransmissionError)
                 }
             },
             Err((e, chan)) => {
                 self.channel = Some(chan);
-                Err(LedError::from(e))
+                println!("[neopixel][rmt_err] transmit: {:?}", e);
+                Err(LedError::TransmissionError)
             }
         }
     }
