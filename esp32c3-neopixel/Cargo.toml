@@ -4,17 +4,27 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-# Pin dependencies to the 1.0.0-compatible set
-esp-hal = { version = "1.0.0", features = ["esp32c3", "unstable"] }
-esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32c3"] }
-esp-backtrace = { version = "0.15.0", features = ["esp32c3", "panic-handler", "println"] }
-# Use jtag-serial if needed:
-esp-println = { version = "0.13.0", features = ["esp32c3", "jtag-serial"], default-features = false }
-
+esp-hal = { version = "1.1.0", features = ["esp32c3", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3"] }
+esp-backtrace = { version = "0.19.0", features = ["esp32c3", "panic-handler", "println"] }
+esp-println = { version = "0.17.0", features = ["esp32c3", "jtag-serial", "log-04"], default-features = false }
+esp-radio = { version = "0.18.0", features = ["esp32c3", "ble", "log-04", "unstable"] }
+esp-rtos = { version = "0.3.0", features = ["embassy", "esp-alloc", "esp-radio", "log-04", "esp32c3"] }
+esp-alloc = { version = "0.10.0" }
+embassy-executor = { version = "0.10.0", features = ["executor-thread"] }
+embassy-time = { version = "0.5.1" }
+embassy-futures = { version = "0.1.0" }
+embassy-sync = { version = "0.7.2" }
+trouble-host = { version = "0.6.0", features = ["gatt", "derive", "peripheral", "default-packet-pool-mtu-255", "log"] }
+static_cell = "2.1.0"
+critical-section = "1.2.0"
+heapless = "0.9.3"
 smart-leds = "0.4.0"
-esp-hal-smartled = { version = "0.17.0", features = ["esp32c3"] }
+esp-hal-smartled2 = { version = "0.28.2", features = ["esp32c3"] }
 fugit = "0.3.9"
-embedded-io = "0.6"
+embedded-io = "0.6.1"
+nb = "1.1.0"
+log = "0.4"
 
 [profile.dev]
 opt-level = "s"

@@ -10,7 +10,10 @@ const autostartRunning = document.getElementById("autostart-running");
 const startBtn = document.getElementById("start-btn");
 const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
-const usbBanner = document.getElementById("usb-banner");
+const deviceBanner = document.getElementById("device-banner");
+const usbBanner = deviceBanner;
+const usbConnectionState = document.getElementById("usb-connection-state");
+const bleConnectionState = document.getElementById("ble-connection-state");
 const statusDot = document.getElementById("status-dot");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
@@ -28,19 +31,39 @@ let cs2GunshotRandomVividEnabled = true;
 let setupDone = false;
 let themes = [];
 let serialEverConnected = false;
+let lastTransport = "none";
 
-const USB_MSG_WAITING = "USB bağlı değil — Ulti Light cihazını bilgisayara takın.";
-const USB_MSG_DISCONNECTED = "Cihaz ayrıldı — Ulti Light'ı bilgisayara tekrar takın.";
+const DEVICE_MSG_WAITING =
+  "Ulti Light aranıyor — önce Bluetooth, USB yedek olarak kullanılır.";
+const DEVICE_MSG_DISCONNECTED =
+  "Cihaz ayrıldı — Bluetooth yeniden bağlanıyor veya USB yedeğini kontrol edin.";
+const BLE_MSG = {
+  scanning: "Bluetooth taranıyor — Ulti Light cihazı aranıyor…",
+  connecting: "Ulti Light bulundu — Bluetooth bağlantısı kuruluyor…",
+  not_found: "Bluetooth taraması bitti — Ulti Light bulunamadı. USB yedek olarak kullanılabilir.",
+  failed: "Bluetooth taraması veya bağlantısı başarısız — yeniden deneniyor…",
+  unavailable: "Bluetooth kapalı veya adaptör yok — Windows Ayarlar'dan Bluetooth'u açın.",
+  idle: "Bluetooth taraması hazırlanıyor…",
+};
+const USB_MSG = {
+  fallback: "USB yedek — Bluetooth bulunamazsa kullanılır.",
+};
+
+const TRANSPORT_LABEL = {
+  usb: "USB",
+  ble: "Bluetooth",
+  none: "",
+};
 
 const ERROR_TR = {
   "invalid color hex": "Geçersiz renk kodu.",
-  "failed to enqueue theme on serial port": "Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue brightness on serial port": "Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue idle brightness on serial port": "Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue effects brightness on serial port": "Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot color on serial port": "CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot random on serial port": "CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot vivid random on serial port": "CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.",
+  "failed to enqueue theme on serial port": "Tema ESP32'ye gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue brightness on serial port": "Parlaklık ESP32'ye gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue idle brightness on serial port": "Bekleme parlaklığı gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue effects brightness on serial port": "Oyun parlaklığı gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue CS2 gunshot color on serial port": "CS2 ateş rengi gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue CS2 gunshot random on serial port": "CS2 rastgele ateş ayarı gönderilemedi. Bağlantıyı kontrol edin.",
+  "failed to enqueue CS2 gunshot vivid random on serial port": "CS2 canlı rastgele ayarı gönderilemedi. Bağlantıyı kontrol edin.",
   "database lock poisoned": "Veritabanı kilidi bozuldu.",
 };
 
@@ -54,36 +77,198 @@ function showError(msg) {
   errorEl.classList.remove("hidden");
 }
 
-function syncUsbUi(connected) {
+function setDeviceBanner(text, tone = "warn") {
+  if (!deviceBanner) return;
+  deviceBanner.textContent = text;
+  deviceBanner.classList.remove("hidden", "is-info", "is-warn", "is-ok");
+  if (tone === "info") deviceBanner.classList.add("is-info");
+  else if (tone === "ok") deviceBanner.classList.add("is-ok");
+  else deviceBanner.classList.add("is-warn");
+}
+
+function hideDeviceBanner() {
+  if (!deviceBanner) return;
+  deviceBanner.classList.add("hidden");
+  deviceBanner.classList.remove("is-info", "is-warn", "is-ok");
+}
+
+function deviceBannerMessage(status) {
+  const {
+    connected = false,
+    usb_connected: usbConnected = false,
+    ble_phase: blePhase = "idle",
+  } = status ?? {};
+
+  if (connected) {
+    return null;
+  }
+
+  if (blePhase === "scanning") {
+    return { text: BLE_MSG.scanning, tone: "info" };
+  }
+  if (blePhase === "connecting") {
+    return { text: BLE_MSG.connecting, tone: "info" };
+  }
+  if (blePhase === "failed") {
+    return { text: BLE_MSG.failed, tone: "warn" };
+  }
+  if (blePhase === "unavailable") {
+    return { text: BLE_MSG.unavailable, tone: "warn" };
+  }
+  if (blePhase === "not_found") {
+    if (usbConnected) {
+      return { text: `${BLE_MSG.not_found} USB bağlı — yedek olarak kullanılıyor.`, tone: "info" };
+    }
+    return { text: BLE_MSG.not_found, tone: "warn" };
+  }
+  if (blePhase === "idle") {
+    if (serialEverConnected) {
+      return { text: DEVICE_MSG_DISCONNECTED, tone: "warn" };
+    }
+    if (usbConnected) {
+      return { text: `${BLE_MSG.idle} ${USB_MSG.fallback}`, tone: "info" };
+    }
+    return { text: `${BLE_MSG.idle} ${DEVICE_MSG_WAITING}`, tone: "warn" };
+  }
+
+  return {
+    text: serialEverConnected ? DEVICE_MSG_DISCONNECTED : DEVICE_MSG_WAITING,
+    tone: "warn",
+  };
+}
+
+function statusDotLabel(status) {
+  const { connected = false, transport = "none", ble_phase: blePhase = "idle" } = status ?? {};
+  if (connected) {
+    const via = TRANSPORT_LABEL[transport] ?? transport;
+    return via ? `● Çalışıyor (${via})` : "● Çalışıyor";
+  }
+  if (blePhase === "scanning") return "● Bluetooth taranıyor";
+  if (blePhase === "connecting") return "● Bluetooth bağlanıyor";
+  if (blePhase === "failed") return "● Bluetooth hatası";
+  if (blePhase === "unavailable") return "● Bluetooth kapalı";
+  if (blePhase === "not_found") return "● Cihaz bulunamadı";
+  return "● Cihaz bağlı değil";
+}
+
+function subtitleLabel(status) {
+  const { connected = false, usb_connected: usbConnected = false, ble_phase: blePhase = "idle", transport = "none" } =
+    status ?? {};
+  if (!setupDone) return "Kurulum";
+  if (connected && transport === "ble") return "Bluetooth üzerinden";
+  if (connected) return "Arka planda";
+  if (blePhase === "scanning") return "Bluetooth taranıyor";
+  if (blePhase === "connecting") return "Bluetooth bağlanıyor";
+  if (blePhase === "failed") return "Bluetooth yeniden deneniyor";
+  if (blePhase === "unavailable") return "Bluetooth kapalı";
+  if (blePhase === "not_found" && usbConnected) return "USB yedek bağlantı";
+  if (blePhase === "not_found") return "Cihaz aranıyor";
+  if (usbConnected) return "Bluetooth bekleniyor";
+  return "Bluetooth veya USB bekleniyor";
+}
+
+function usbConnectionLabel(status) {
+  const {
+    connected = false,
+    transport = "none",
+    usb_connected: usbConnected = false,
+  } = status ?? {};
+
+  if (usbConnected && transport === "usb" && connected) {
+    return { text: "Bağlı (yedek)", tone: "ok" };
+  }
+  if (usbConnected && transport === "ble") {
+    return { text: "Bağlı — kullanılmıyor", tone: "idle" };
+  }
+  if (usbConnected) {
+    return { text: "Bağlı — Bluetooth bekleniyor", tone: "info" };
+  }
+  return { text: "Yedek — takılı değil", tone: "idle" };
+}
+
+function bleConnectionLabel(status) {
+  const { connected = false, transport = "none", ble_phase: blePhase = "idle" } = status ?? {};
+
+  if (transport === "ble" && connected) {
+    return { text: "Bağlı — aktif", tone: "ok" };
+  }
+  if (blePhase === "connected") {
+    return { text: "Bağlı — aktif", tone: "ok" };
+  }
+  if (blePhase === "scanning") {
+    return { text: "Taranıyor…", tone: "scan" };
+  }
+  if (blePhase === "connecting") {
+    return { text: "Bağlanıyor…", tone: "scan" };
+  }
+  if (blePhase === "failed") {
+    return { text: "Tarama/bağlantı hatası — yeniden deneniyor", tone: "warn" };
+  }
+  if (blePhase === "unavailable") {
+    return { text: "Bluetooth kapalı veya adaptör yok", tone: "warn" };
+  }
+  if (blePhase === "not_found") {
+    return { text: "Tarama bitti — cihaz bulunamadı", tone: "warn" };
+  }
+  return { text: "Hazırlanıyor…", tone: "idle" };
+}
+
+function applyConnectionState(el, { text, tone }) {
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove("is-ok", "is-info", "is-warn", "is-scan", "is-idle");
+  if (tone === "ok") el.classList.add("is-ok");
+  else if (tone === "info") el.classList.add("is-info");
+  else if (tone === "warn") el.classList.add("is-warn");
+  else if (tone === "scan") el.classList.add("is-scan");
+  else el.classList.add("is-idle");
+}
+
+function syncConnectionPanel(status) {
+  applyConnectionState(bleConnectionState, bleConnectionLabel(status));
+  applyConnectionState(usbConnectionState, usbConnectionLabel(status));
+}
+
+function syncDeviceUi(status) {
+  const connected = Boolean(status?.connected);
+  const transport = status?.transport ?? "none";
+
   if (connected) {
     serialEverConnected = true;
+    lastTransport = transport;
   }
 
-  if (usbBanner) {
-    if (connected) {
-      usbBanner.classList.add("hidden");
-    } else {
-      usbBanner.textContent = serialEverConnected ? USB_MSG_DISCONNECTED : USB_MSG_WAITING;
-      usbBanner.classList.remove("hidden");
-    }
+  const banner = deviceBannerMessage(status);
+  if (banner) {
+    setDeviceBanner(banner.text, banner.tone);
+  } else {
+    hideDeviceBanner();
   }
 
-  if (statusDot && setupDone) {
-    statusDot.textContent = connected ? "● Çalışıyor" : "● Cihaz bağlı değil";
+  if (statusDot) {
+    statusDot.textContent = statusDotLabel(status);
     statusDot.classList.toggle("is-disconnected", !connected);
+    statusDot.classList.toggle("is-scanning", status?.ble_phase === "scanning" || status?.ble_phase === "connecting");
   }
 
-  if (subtitle && setupDone) {
-    subtitle.textContent = connected ? "Arka planda" : "USB bekleniyor";
+  if (subtitle) {
+    subtitle.textContent = subtitleLabel(status);
   }
+
+  syncConnectionPanel(status);
 }
 
 async function refreshSerialStatus() {
   try {
-    const status = await invoke("get_serial_status");
-    syncUsbUi(Boolean(status.connected));
+    const status = await invoke("get_device_status");
+    syncDeviceUi(status);
   } catch {
-    syncUsbUi(false);
+    try {
+      const status = await invoke("get_serial_status");
+      syncDeviceUi(status);
+    } catch {
+      syncDeviceUi({ connected: false, transport: "none", usb_connected: false, ble_phase: "idle" });
+    }
   }
 }
 
@@ -309,11 +494,11 @@ function bindCs2GunshotControls() {
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
-  subtitle.textContent = "Arka planda";
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
   syncBrightnessUi();
   syncCs2GunshotUi();
+  refreshSerialStatus();
 }
 
 async function refresh() {

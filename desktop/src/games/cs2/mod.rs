@@ -10,7 +10,7 @@ mod wire;
 
 use tokio::sync::mpsc::Receiver;
 
-use crate::serial_link::AutoSerialPort;
+use crate::link_hub::LinkHub;
 
 pub use config::{default_gsi_port, gsi_cfg_template};
 pub use install::{install_gsi_cfg, GsiInstallReport, GSI_CFG_FILENAME};
@@ -53,7 +53,7 @@ pub fn spawn_event_feed() -> Receiver<Cs2Event> {
 }
 
 /// Map a CS2 event to NeoPixel serial lines.
-pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
+pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
     match &ev {
         Cs2Event::WeaponFired {
             shots,
@@ -63,7 +63,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         } => {
             let mut sent = 0u8;
             for _ in 0..*shots {
-                if serial.send_line(wire::LINE_GUNSHOT) {
+                if link.send_line(wire::LINE_GUNSHOT) {
                     sent += 1;
                 }
             }
@@ -95,7 +95,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
                 wire::wire_bomb_ticker(*active, *tenths)
             );
             let line = wire::wire_bomb_ticker(*active, *tenths);
-            if !serial.send_line_reliable(&line) {
+            if !link.send_line_reliable(&line) {
                 eprintln!("[CS2] serial not queued: {line}");
             }
             return;
@@ -111,7 +111,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::SmokedOverlay { level } => {
             println!("[CS2] IN SMOKE level {level} | LED -> CU{level:03}");
             let line = wire::wire_smoked_level(*level);
-            if !serial.send_line_reliable(&line) {
+            if !link.send_line_reliable(&line) {
                 eprintln!("[CS2] serial not queued: {line}");
             }
             return;
@@ -119,7 +119,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
         Cs2Event::FlashedOverlay { level } => {
             println!("[CS2] FLASHED level {level} | LED -> CF{level:03}");
             let line = wire::wire_flashed_level(*level);
-            if !serial.send_line_reliable(&line) {
+            if !link.send_line_reliable(&line) {
                 eprintln!("[CS2] serial not queued: {line}");
             }
             return;
@@ -127,7 +127,7 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
     }
 
     let line = wire::line_for_event(&ev);
-    if !serial.send_line_reliable(line) {
+    if !link.send_line_reliable(line) {
         eprintln!("[CS2] serial not queued: {line}");
     }
 }

@@ -6,6 +6,8 @@ mod led_preempt;
 pub mod games;
 pub mod idle_theme;
 pub mod led_brightness;
+pub mod ble_link;
+pub mod link_hub;
 pub mod serial_link;
 pub mod services;
 

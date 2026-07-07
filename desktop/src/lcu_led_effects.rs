@@ -4,9 +4,9 @@
 //! skip writing these lines to serial (no short LCU flash colliding with E/R); only EOG **`5`/`6`** is sent.
 
 use crate::led::Milestone;
-use crate::serial_link::AutoSerialPort;
+use crate::link_hub::LinkHub;
 
-pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
+pub fn send_milestone_led(link: &LinkHub, ms: &Milestone) {
     let line = match ms {
         Milestone::LeagueClientReady => "0",
         Milestone::LobbyOrQueueWaiting { .. } => "1",
@@ -16,5 +16,5 @@ pub fn send_milestone_led(serial: &AutoSerialPort, ms: &Milestone) {
         Milestone::MatchOutcome { won: true } => "5",
         Milestone::MatchOutcome { won: false } => "6",
     };
-    let _ = serial.send_line(line);
+    let _ = link.send_line(line);
 }

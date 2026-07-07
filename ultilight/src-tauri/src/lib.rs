@@ -18,17 +18,31 @@ use ulti_light::games::cs2::{
 use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
-use ulti_light::serial_link::AutoSerialPort;
+use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
 
 struct BridgeState {
     started: AtomicBool,
 }
 
-struct AppSerial(AutoSerialPort);
+struct AppLink(LinkHub);
 
 #[derive(Serialize)]
-struct SerialStatus {
+struct DeviceStatus {
     connected: bool,
+    transport: TransportKind,
+    usb_connected: bool,
+    ble_phase: BlePhaseDto,
+}
+
+impl From<DeviceLinkStatus> for DeviceStatus {
+    fn from(s: DeviceLinkStatus) -> Self {
+        Self {
+            connected: s.connected,
+            transport: s.transport,
+            usb_connected: s.usb_connected,
+            ble_phase: s.ble_phase,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -83,14 +97,24 @@ fn save_idle_theme(db: &AppDb, theme: u8) -> Result<(), String> {
     Ok(())
 }
 
-fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), String> {
+fn device_send_err(transport: TransportKind) -> String {
+    match transport {
+        TransportKind::Usb => "ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into(),
+        TransportKind::Ble => "ESP32'ye gönderilemedi. Bluetooth bağlantısını kontrol edin.".into(),
+        TransportKind::None => {
+            "Cihaz bağlı değil. USB takın veya Bluetooth ile Ulti Light'ı eşleştirin.".into()
+        }
+    }
+}
+
+fn push_idle_theme_to_esp(link: &LinkHub, theme: u8) -> Result<(), String> {
     let t = idle_theme::clamp_theme(theme);
     idle_theme::set(t);
     let line = idle_theme::wire_line_for(t);
-    if serial.send_line_reliable(&line) {
+    if link.send_line_reliable(&line) {
         Ok(())
     } else {
-        Err("Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err(device_send_err(link.transport()))
     }
 }
 
@@ -138,13 +162,13 @@ fn load_all_brightness(db: &AppDb) -> (u8, u8) {
     (idle, fx)
 }
 
-fn push_brightness_to_esp(serial: &AutoSerialPort) -> Result<(), String> {
+fn push_brightness_to_esp(link: &LinkHub) -> Result<(), String> {
     let idle = led_brightness::wire_idle_brightness(led_brightness::idle_level());
     let fx = led_brightness::wire_fx_brightness(led_brightness::fx_level());
-    if serial.send_line_reliable(&idle) && serial.send_line_reliable(&fx) {
+    if link.send_line_reliable(&idle) && link.send_line_reliable(&fx) {
         Ok(())
     } else {
-        Err("Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err(device_send_err(link.transport()))
     }
 }
 
@@ -176,19 +200,19 @@ fn load_cs2_gunshot_random_vivid(db: &AppDb) -> bool {
         .unwrap_or(DEFAULT_RANDOM_VIVID)
 }
 
-fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), String> {
+fn push_cs2_gunshot_to_esp(link: &LinkHub, db: &AppDb) -> Result<(), String> {
     let hex = load_cs2_gunshot_color(db);
     let (r, g, b) = parse_hex_color(&hex).unwrap_or((DEFAULT_R, DEFAULT_G, DEFAULT_B));
     let random = load_cs2_gunshot_random(db);
     let vivid = load_cs2_gunshot_random_vivid(db);
-    if !serial.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.send_line_reliable(&wire_gunshot_color(r, g, b)) {
+        return Err(device_send_err(link.transport()));
     }
-    if !serial.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.send_line_reliable(&wire_gunshot_random(random)) {
+        return Err(device_send_err(link.transport()));
     }
-    if !serial.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
+        return Err(device_send_err(link.transport()));
     }
     Ok(())
 }
@@ -208,7 +232,7 @@ fn background_launch() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
-fn ensure_bridge_running(state: &BridgeState, serial: AutoSerialPort) {
+fn ensure_bridge_running(state: &BridgeState, link: LinkHub) {
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -220,16 +244,19 @@ fn ensure_bridge_running(state: &BridgeState, serial: AutoSerialPort) {
                 .thread_name("ulti-tokio")
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(ulti_light::run_bridge(serial));
+            rt.block_on(ulti_light::run_bridge(link));
         })
         .expect("bridge thread");
 }
 
 #[tauri::command]
-fn get_serial_status(serial: State<'_, AppSerial>) -> SerialStatus {
-    SerialStatus {
-        connected: serial.0.is_connected(),
-    }
+fn get_device_status(link: State<'_, AppLink>) -> DeviceStatus {
+    link.0.status().into()
+}
+
+#[tauri::command]
+fn get_serial_status(link: State<'_, AppLink>) -> DeviceStatus {
+    get_device_status(link)
 }
 
 #[tauri::command]
@@ -270,11 +297,11 @@ fn get_idle_theme(db: State<'_, AppDb>) -> Result<u8, String> {
 #[tauri::command]
 fn set_idle_theme(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     theme: u8,
 ) -> Result<u8, String> {
     save_idle_theme(&db, theme)?;
-    push_idle_theme_to_esp(&serial.0, theme)?;
+    push_idle_theme_to_esp(&link.0, theme)?;
     Ok(idle_theme::get())
 }
 
@@ -287,46 +314,46 @@ fn get_brightness(db: State<'_, AppDb>) -> Result<BrightnessStatus, String> {
 #[tauri::command]
 fn set_idle_brightness(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     level: u8,
 ) -> Result<u8, String> {
     let l = save_brightness(&db, "idle_brightness", level)?;
     led_brightness::set_idle_level(l);
     let line = led_brightness::wire_idle_brightness(l);
-    if serial.0.send_line_reliable(&line) {
+    if link.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err(device_send_err(link.0.transport()))
     }
 }
 
 #[tauri::command]
 fn set_fx_brightness(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     level: u8,
 ) -> Result<u8, String> {
     let l = save_brightness(&db, "fx_brightness", level)?;
     led_brightness::set_fx_level(l);
     let line = led_brightness::wire_fx_brightness(l);
-    if serial.0.send_line_reliable(&line) {
+    if link.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err(device_send_err(link.0.transport()))
     }
 }
 
 #[tauri::command]
 fn set_cs2_gunshot_color(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     color_hex: String,
 ) -> Result<String, String> {
     let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Geçersiz renk kodu.".to_string())?;
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
-    if !serial.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
+        return Err(device_send_err(link.0.transport()));
     }
     Ok(hex)
 }
@@ -334,12 +361,12 @@ fn set_cs2_gunshot_color(
 #[tauri::command]
 fn set_cs2_gunshot_random(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     random: bool,
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
-    if !serial.0.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.0.send_line_reliable(&wire_gunshot_random(random)) {
+        return Err(device_send_err(link.0.transport()));
     }
     Ok(random)
 }
@@ -347,12 +374,12 @@ fn set_cs2_gunshot_random(
 #[tauri::command]
 fn set_cs2_gunshot_random_vivid(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     vivid: bool,
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
-    if !serial.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+    if !link.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
+        return Err(device_send_err(link.0.transport()));
     }
     Ok(vivid)
 }
@@ -360,7 +387,7 @@ fn set_cs2_gunshot_random_vivid(
 #[tauri::command]
 fn reset_cs2_gunshot_defaults(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
 ) -> Result<Cs2GunshotStatus, String> {
     let hex = default_cs2_gunshot_hex();
     db.set("cs2_gunshot_color", &hex)?;
@@ -369,7 +396,7 @@ fn reset_cs2_gunshot_defaults(
         "cs2_gunshot_random_vivid",
         if DEFAULT_RANDOM_VIVID { "1" } else { "0" },
     )?;
-    push_cs2_gunshot_to_esp(&serial.0, &db)?;
+    push_cs2_gunshot_to_esp(&link.0, &db)?;
     Ok(Cs2GunshotStatus {
         color: hex,
         random: DEFAULT_RANDOM,
@@ -380,13 +407,13 @@ fn reset_cs2_gunshot_defaults(
 #[tauri::command]
 fn reset_brightness_defaults(
     db: State<'_, AppDb>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
 ) -> Result<BrightnessStatus, String> {
     let idle = save_brightness(&db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS)?;
     let fx = save_brightness(&db, "fx_brightness", DEFAULT_FX_BRIGHTNESS)?;
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
-    push_brightness_to_esp(&serial.0)?;
+    push_brightness_to_esp(&link.0)?;
     Ok(BrightnessStatus { idle, fx })
 }
 
@@ -394,7 +421,7 @@ fn reset_brightness_defaults(
 fn complete_setup(
     app: AppHandle,
     state: State<'_, BridgeState>,
-    serial: State<'_, AppSerial>,
+    link: State<'_, AppLink>,
     db: State<'_, AppDb>,
     autostart: bool,
     idle_theme: u8,
@@ -422,9 +449,9 @@ fn complete_setup(
         }
         Err(e) => eprintln!("[CS2] GSI cfg kurulamadı (CS2 yoksa normal): {e}"),
     }
-    ensure_bridge_running(&state, serial.0.clone());
-    push_idle_theme_to_esp(&serial.0, idle_theme)?;
-    push_brightness_to_esp(&serial.0)?;
+    ensure_bridge_running(&state, link.0.clone());
+    push_idle_theme_to_esp(&link.0, idle_theme)?;
+    push_brightness_to_esp(&link.0)?;
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
@@ -502,6 +529,7 @@ pub fn run() {
             started: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
+            get_device_status,
             get_serial_status,
             get_setup_status,
             list_idle_themes,
@@ -528,13 +556,13 @@ pub fn run() {
             let _ = load_all_brightness(&db);
             app.manage(db);
 
-            let serial = AutoSerialPort::start();
+            let link = LinkHub::start();
             idle_theme::set(theme);
-            let _ = serial.send_line_reliable(&idle_theme::wire_line_for(theme));
-            let _ = push_brightness_to_esp(&serial);
+            let _ = link.send_line_reliable(&idle_theme::wire_line_for(theme));
+            let _ = push_brightness_to_esp(&link);
             let db_ref = app.state::<AppDb>();
-            let _ = push_cs2_gunshot_to_esp(&serial, &db_ref);
-            app.manage(AppSerial(serial.clone()));
+            let _ = push_cs2_gunshot_to_esp(&link, &db_ref);
+            app.manage(AppLink(link.clone()));
 
             let state = app.state::<BridgeState>();
             let bg = background_launch();
@@ -548,7 +576,7 @@ pub fn run() {
                     }
                     Err(e) => eprintln!("[CS2] GSI cfg: {e}"),
                 }
-                ensure_bridge_running(&state, serial);
+                ensure_bridge_running(&state, link);
             }
 
             if let Some(win) = app.get_webview_window("main") {

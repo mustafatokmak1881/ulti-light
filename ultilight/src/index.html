@@ -16,9 +16,20 @@
         <p class="subtitle" id="subtitle">Kurulum</p>
       </header>
 
-      <p class="usb-banner hidden" id="usb-banner" role="status">
-        USB bağlı değil — Ulti Light cihazını bilgisayara takın.
+      <p class="device-banner hidden" id="device-banner" role="status" aria-live="polite">
+        Cihaz bağlı değil — Bluetooth taranıyor veya USB yedek olarak kullanılabilir.
       </p>
+
+      <section class="connection-panel" id="connection-panel" aria-label="Cihaz bağlantısı">
+        <div class="connection-row">
+          <span class="connection-label">Bluetooth</span>
+          <span class="connection-state" id="ble-connection-state">Hazırlanıyor…</span>
+        </div>
+        <div class="connection-row">
+          <span class="connection-label">USB</span>
+          <span class="connection-state" id="usb-connection-state">Yedek</span>
+        </div>
+      </section>
 
       <section id="brightness-section" class="panel-section">
         <div class="row-head">
@@ -46,7 +57,7 @@
       </section>
 
       <section id="setup-panel">
-        <p class="setup-note">ESP32 USB · LoL veya CS2</p>
+        <p class="setup-note">Bluetooth öncelikli · USB yedek · LoL veya CS2</p>
         <label class="check compact-check">
           <input type="checkbox" id="autostart" checked />
           <span>Açılışta başlat</span>

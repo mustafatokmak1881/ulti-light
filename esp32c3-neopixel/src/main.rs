@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod ble_nus;
+mod ble_trace;
 mod champion_registry;
 mod constants;
 mod death_effect;
@@ -8,6 +10,7 @@ mod dispatch;
 mod effect_log;
 mod games;
 mod host_events;
+mod host_mux;
 mod host_protocol;
 mod idle_effect;
 mod led_brightness;
@@ -19,87 +22,187 @@ mod rng_rain;
 mod timing;
 
 use dispatch::dispatch_line;
-use idle_effect::{IdleAnimator, IDLE_TICK_MS};
+use embassy_executor::Spawner;
+use embassy_futures::join::join;
+use embassy_time::Timer;
 use esp_backtrace as _;
-use esp_hal::{
-    clock::CpuClock,
-    delay::Delay,
-    main,
-    rmt::Rmt,
-    time::Rate,
-    usb_serial_jtag::UsbSerialJtag,
-};
-use esp_hal_smartled::{smart_led_buffer, SmartLedsAdapter};
+use esp_hal::clock::CpuClock;
+use esp_hal::delay::Delay;
+use esp_hal::rmt::Rmt;
+use esp_hal::time::Rate;
+use esp_hal::timer::timg::TimerGroup;
+use esp_hal::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx};
+use esp_hal::Blocking;
+use esp_hal_smartled::{buffer_size, color_order, RmtSmartLeds, Ws2812Timing};
 use esp_println::println;
+use esp_radio::ble::controller::BleConnector;
+use host_mux::MuxTx;
 use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
+use idle_effect::{IdleAnimator, IDLE_TICK_MS};
 use led_io::clear_leds;
+use smart_leds::{RGB8, SmartLedsWrite};
+
+use crate::constants::LED_COUNT;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-#[main]
-fn main() -> ! {
+type LedColor = RGB8;
+
+#[esp_rtos::main]
+async fn main(_spawner: Spawner) {
+    esp_println::logger::init_logger(log::LevelFilter::Info);
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    let delay = Delay::new();
+    esp_alloc::heap_allocator!(size: 80 * 1024);
 
-    println!("[neopixel] ULTI-LIGHT | idle i0–i9 + host: c, 0–6, QWER, Y/L/J/H/X/T/A… + PROBE");
+    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    #[cfg(target_arch = "riscv32")]
+    let software_interrupt =
+        esp_hal::interrupt::software::SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
 
-    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
-    let mut rmt_buffer = smart_led_buffer!(12); // must match constants::LED_COUNT
-    let mut led = SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO21, &mut rmt_buffer);
+    esp_rtos::start(
+        timg0.timer0,
+        #[cfg(target_arch = "riscv32")]
+        software_interrupt.software_interrupt0,
+    );
 
-    // On boot, force LEDs off with a zero frame: avoid leftover color from a prior run or
-    // RMT/WS2812 uncertain startup state (faint turquoise, etc.).
-    // On some boards we write twice with a short pause so the first frame fully settles.
+    println!("[neopixel] ULTI-LIGHT | USB + BLE | idle i0–i9 + host lines + PROBE");
+
+    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
+    let mut led = RmtSmartLeds::<
+        { buffer_size::<LedColor>(LED_COUNT) },
+        _,
+        LedColor,
+        color_order::Rgb,
+        Ws2812Timing,
+    >::new_with_memsize(rmt.channel0, peripherals.GPIO21, 2)
+    .expect("led");
+
     clear_leds(&mut led);
-    delay.delay_millis(2);
+    Timer::after_millis(2).await;
     clear_leds(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
     let _ = serial.flush_tx();
-    let (mut rx, mut tx) = serial.split();
+    let (mut usb_rx, mut usb_tx) = serial.split();
 
+    ble_trace::stage("main: USB hazir, BLE baslatiliyor");
+    let bluetooth = peripherals.BT;
+    let connector = match BleConnector::new(bluetooth, Default::default()) {
+        Ok(c) => {
+            ble_trace::ok("main: BleConnector::new basarili");
+            c
+        }
+        Err(e) => {
+            ble_trace::fail("main: BleConnector::new BASARISIZ — BLE calismaz");
+            println!("[ble][fail] BleConnector hata: {:?}", e);
+            loop {
+                idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
+            }
+        }
+    };
+
+    ble_trace::stage("main: join(device_loop, ble_nus::run) basliyor");
+    join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
+}
+
+/// Blocking `embedded_io::Read::read` on USB-JTAG spins forever when the FIFO is empty.
+fn read_usb_nonblocking(usb_rx: &mut UsbSerialJtagRx<'_, Blocking>, chunk: &mut [u8]) -> usize {
+    let mut n = 0;
+    while n < chunk.len() {
+        match usb_rx.read_byte() {
+            Ok(b) => {
+                chunk[n] = b;
+                n += 1;
+            }
+            Err(nb::Error::WouldBlock) => break,
+            Err(_) => break,
+        }
+    }
+    n
+}
+
+async fn idle_render_usb_only<W, Tx>(
+    led: &mut W,
+    usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
+    usb_tx: &mut Tx,
+)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    Tx: embedded_io::Write,
+{
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
     let mut acc = LineAccumulator::new();
     let mut idle = IdleAnimator::new();
-    // Idle immediately after boot (don't wait for first loop iteration).
-    idle.render(&mut led);
-
+    let delay = Delay::new();
     loop {
         let mut chunk = [0u8; 64];
-        let n = rx.drain_rx_fifo(&mut chunk);
+        let n = read_usb_nonblocking(usb_rx, &mut chunk);
+        for &byte in chunk.iter().take(n) {
+            let _ = process_host_byte(
+                byte, &mut line, &mut line_len, led, &delay, usb_rx, usb_tx, &mut acc, &mut idle,
+            );
+        }
+        idle.render(led);
+        Timer::after_millis(IDLE_TICK_MS as u64).await;
+    }
+}
+
+async fn device_loop<W, Tx>(
+    led: &mut W,
+    usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
+    usb_tx: &mut Tx,
+)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    Tx: embedded_io::Write,
+{
+    let mut line = [0u8; LINE_CAP];
+    let mut line_len: usize = 0;
+    let mut acc = LineAccumulator::new();
+    let mut idle = IdleAnimator::new();
+    let delay = Delay::new();
+    idle.render(led);
+    ble_trace::ok("main: device_loop basladi (USB + BLE RX)");
+
+    loop {
         let mut handled_line = false;
 
-        for &byte in chunk.iter().take(n) {
-            if byte == b'\r' {
-                continue;
+        while let Ok(byte) = ble_nus::BLE_RX.try_receive() {
+            if process_host_byte(
+                byte,
+                &mut line,
+                &mut line_len,
+                led,
+                &delay,
+                usb_rx,
+                usb_tx,
+                &mut acc,
+                &mut idle,
+            ) {
+                handled_line = true;
             }
-            if byte == b'\n' {
-                if line_len > 0 {
-                    let trimmed = trim_ascii_ws(&line[..line_len]);
-                    let mut rx_drain = |buf: &mut [u8]| rx.drain_rx_fifo(buf);
-                    dispatch_line(
-                        trimmed,
-                        &mut led,
-                        &delay,
-                        &mut rx_drain,
-                        &mut acc,
-                        &mut tx,
-                        &mut idle,
-                    );
-                    handled_line = true;
-                }
-                line_len = 0;
-                continue;
-            }
+        }
 
-            if line_len < LINE_CAP {
-                line[line_len] = byte;
-                line_len += 1;
-            } else {
-                line_len = 0;
+        let mut chunk = [0u8; 64];
+        let n = read_usb_nonblocking(usb_rx, &mut chunk);
+        for &byte in chunk.iter().take(n) {
+            if process_host_byte(
+                byte,
+                &mut line,
+                &mut line_len,
+                led,
+                &delay,
+                usb_rx,
+                usb_tx,
+                &mut acc,
+                &mut idle,
+            ) {
+                handled_line = true;
             }
         }
 
@@ -107,7 +210,47 @@ fn main() -> ! {
             continue;
         }
 
-        idle.render(&mut led);
-        delay.delay_millis(IDLE_TICK_MS);
+        idle.render(led);
+        Timer::after_millis(IDLE_TICK_MS as u64).await;
     }
+}
+
+fn process_host_byte<W, Tx>(
+    byte: u8,
+    line: &mut [u8; LINE_CAP],
+    line_len: &mut usize,
+    led: &mut W,
+    delay: &Delay,
+    usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
+    usb_tx: &mut Tx,
+    acc: &mut LineAccumulator,
+    idle: &mut IdleAnimator,
+) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    Tx: embedded_io::Write,
+{
+    if byte == b'\r' {
+        return false;
+    }
+    if byte == b'\n' {
+        if *line_len > 0 {
+            let trimmed = trim_ascii_ws(&line[..*line_len]);
+            let mut mux = MuxTx::new(usb_tx);
+            let mut rx_drain = |buf: &mut [u8]| read_usb_nonblocking(usb_rx, buf);
+            dispatch_line(trimmed, led, delay, &mut rx_drain, acc, &mut mux, idle);
+            *line_len = 0;
+            return true;
+        }
+        *line_len = 0;
+        return false;
+    }
+    if *line_len < LINE_CAP {
+        line[*line_len] = byte;
+        *line_len += 1;
+    } else {
+        *line_len = 0;
+    }
+    false
 }

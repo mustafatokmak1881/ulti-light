@@ -1,0 +1,443 @@
+//! ESP32-C3 BLE (Nordic UART Service): auto-scan, handshake, line TX/RX.
+
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Once};
+use std::thread;
+use std::time::Duration;
+
+use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::platform::{Adapter, Manager, Peripheral};
+use futures::StreamExt;
+use uuid::{uuid, Uuid};
+
+const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
+const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
+const BLE_TX_QUEUE_CAP: usize = 512;
+const DEVICE_NAME: &str = "ULTI-LIGHT";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BlePhase {
+    Idle = 0,
+    Scanning = 1,
+    Connecting = 2,
+    Connected = 3,
+    NotFound = 4,
+    Failed = 5,
+    Unavailable = 6,
+}
+
+impl BlePhase {
+    #[inline]
+    fn store(self, slot: &AtomicU8) {
+        slot.store(self as u8, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn load(slot: &AtomicU8) -> Self {
+        match slot.load(Ordering::Relaxed) {
+            1 => Self::Scanning,
+            2 => Self::Connecting,
+            3 => Self::Connected,
+            4 => Self::NotFound,
+            5 => Self::Failed,
+            6 => Self::Unavailable,
+            _ => Self::Idle,
+        }
+    }
+}
+
+/// Nordic UART Service (NUS) — same UUIDs as ESP firmware.
+pub const NUS_SERVICE_UUID: Uuid = uuid!("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+pub const NUS_RX_CHAR_UUID: Uuid = uuid!("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+pub const NUS_TX_CHAR_UUID: Uuid = uuid!("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+
+#[derive(Clone)]
+pub struct BleLink {
+    tx: SyncSender<Vec<u8>>,
+    prio_tx: SyncSender<Vec<u8>>,
+    connected: Arc<AtomicBool>,
+    phase: Arc<AtomicU8>,
+}
+
+impl BleLink {
+    pub fn start() -> Self {
+        let connected = Arc::new(AtomicBool::new(false));
+        let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
+        let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
+        thread::spawn({
+            let connected = connected.clone();
+            let phase = phase.clone();
+            move || ble_runtime(connected, phase, rx, prio_rx)
+        });
+        Self {
+            tx,
+            prio_tx,
+            connected,
+            phase,
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    pub fn phase(&self) -> BlePhase {
+        BlePhase::load(&self.phase)
+    }
+
+    pub fn send_line_reliable(&self, line: &str) -> bool {
+        self.send_payload(line.as_bytes(), true)
+    }
+
+    pub fn send_line(&self, line: &str) -> bool {
+        self.send_payload(line.as_bytes(), false)
+    }
+
+    pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
+        if lines.is_empty() {
+            return true;
+        }
+        self.send_lines_payload(lines, false)
+    }
+
+    pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {
+        if lines.is_empty() {
+            return true;
+        }
+        self.send_lines_payload(lines, true)
+    }
+
+    fn send_payload(&self, line: &[u8], reliable: bool) -> bool {
+        let mut v = Vec::with_capacity(line.len() + 2);
+        v.extend_from_slice(line);
+        v.extend_from_slice(b"\r\n");
+        if reliable {
+            self.prio_tx.send(v).is_ok()
+        } else {
+            self.tx.try_send(v).is_ok()
+        }
+    }
+
+    fn send_lines_payload(&self, lines: &[&str], reliable: bool) -> bool {
+        let cap: usize = lines.iter().map(|s| s.len() + 2).sum();
+        let mut v = Vec::with_capacity(cap);
+        for line in lines {
+            v.extend_from_slice(line.as_bytes());
+            v.extend_from_slice(b"\r\n");
+        }
+        if reliable {
+            self.prio_tx.send(v).is_ok()
+        } else {
+            self.tx.try_send(v).is_ok()
+        }
+    }
+}
+
+static BLE_CONNECTED_LOG: Once = Once::new();
+static BLE_RUNTIME_LOG: Once = Once::new();
+
+enum FindOutcome {
+    Found(Adapter, Peripheral),
+    Unavailable,
+    ScanFailed,
+    NotFound { devices_seen: usize },
+}
+
+fn ble_runtime(
+    connected: Arc<AtomicBool>,
+    phase: Arc<AtomicU8>,
+    rx: mpsc::Receiver<Vec<u8>>,
+    prio_rx: mpsc::Receiver<Vec<u8>>,
+) {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("[ble] tokio runtime: {e}");
+            return;
+        }
+    };
+
+    rt.block_on(async move {
+        BLE_RUNTIME_LOG.call_once(|| {
+            eprintln!("[ble] Bluetooth arka plan görevi başladı — ULTI-LIGHT aranıyor.");
+        });
+        loop {
+            connected.store(false, Ordering::Relaxed);
+            BlePhase::Idle.store(&phase);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+
+            BlePhase::Scanning.store(&phase);
+            match find_device().await {
+                FindOutcome::Found(adapter, peripheral) => {
+                    BlePhase::Connecting.store(&phase);
+                    if connect_and_handshake(&adapter, &peripheral).await {
+                        BLE_CONNECTED_LOG.call_once(|| println!("BLE device connected."));
+                        connected.store(true, Ordering::Relaxed);
+                        BlePhase::Connected.store(&phase);
+                        let idle = crate::idle_theme::wire_line();
+                        let mut payload = Vec::with_capacity(idle.len() + 2);
+                        payload.extend_from_slice(idle.as_bytes());
+                        payload.extend_from_slice(b"\r\n");
+                        let _ = write_nus(&peripheral, &payload).await;
+                        if session_loop(&peripheral, &rx, &prio_rx).await.is_err() {
+                            let _ = peripheral.disconnect().await;
+                        }
+                    } else {
+                        eprintln!("[ble] Bağlantı veya el sıkışma başarısız.");
+                        BlePhase::Failed.store(&phase);
+                        let _ = peripheral.disconnect().await;
+                    }
+                }
+                FindOutcome::Unavailable => {
+                    BlePhase::Unavailable.store(&phase);
+                    tokio::time::sleep(Duration::from_millis(5_000)).await;
+                    continue;
+                }
+                FindOutcome::ScanFailed => {
+                    BlePhase::Failed.store(&phase);
+                    tokio::time::sleep(Duration::from_millis(3_000)).await;
+                    continue;
+                }
+                FindOutcome::NotFound { devices_seen } => {
+                    eprintln!(
+                        "[ble] Tarama tamamlandı — {devices_seen} BLE cihazı görüldü, ULTI-LIGHT yok."
+                    );
+                    BlePhase::NotFound.store(&phase);
+                    tokio::time::sleep(Duration::from_millis(2_000)).await;
+                    continue;
+                }
+            }
+
+            connected.store(false, Ordering::Relaxed);
+            BlePhase::Idle.store(&phase);
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        }
+    });
+}
+
+async fn find_device() -> FindOutcome {
+    let manager = match Manager::new().await {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("[ble] Bluetooth yöneticisi açılamadı: {e}");
+            return FindOutcome::Unavailable;
+        }
+    };
+    let adapters = match manager.adapters().await {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("[ble] Bluetooth adaptör listesi alınamadı: {e}");
+            return FindOutcome::Unavailable;
+        }
+    };
+    let adapter = match adapters.into_iter().next() {
+        Some(a) => a,
+        None => {
+            eprintln!("[ble] Bluetooth adaptörü bulunamadı — Windows'ta Bluetooth'u açın.");
+            return FindOutcome::Unavailable;
+        }
+    };
+
+    let adapter_info = adapter.adapter_info().await.unwrap_or_else(|_| "?".into());
+    eprintln!("[ble] Tarama başlıyor (adaptör: {adapter_info})");
+
+    // Scan all devices; Windows often omits service UUIDs in advertisements.
+    if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
+        eprintln!("[ble] Tarama başlatılamadı: {e}");
+        return FindOutcome::ScanFailed;
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let mut found: Option<Peripheral> = None;
+    let mut max_devices = 0usize;
+    let mut sample_names: Vec<String> = Vec::new();
+    let mut ticks = 0u32;
+
+    while tokio::time::Instant::now() < deadline {
+        let peripherals = match adapter.peripherals().await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("[ble] Cihaz listesi okunamadı: {e}");
+                let _ = adapter.stop_scan().await;
+                return FindOutcome::ScanFailed;
+            }
+        };
+        max_devices = max_devices.max(peripherals.len());
+        for p in peripherals {
+            let props = match p.properties().await.ok().flatten() {
+                Some(v) => v,
+                None => continue,
+            };
+            if let Some(name) = props.local_name.as_deref() {
+                if sample_names.len() < 8 && !sample_names.iter().any(|n| n == name) {
+                    sample_names.push(name.to_string());
+                }
+            }
+            let name_match = props
+                .local_name
+                .as_deref()
+                .is_some_and(|n| n.to_ascii_uppercase().contains(DEVICE_NAME));
+            let service_match = props.services.iter().any(|u| *u == NUS_SERVICE_UUID);
+            if name_match || service_match {
+                eprintln!(
+                    "[ble] ULTI-LIGHT adayı bulundu: {:?}",
+                    props.local_name.as_deref().unwrap_or("(isimsiz)")
+                );
+                found = Some(p);
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+        ticks += 1;
+        if ticks % 5 == 0 {
+            eprintln!(
+                "[ble] Tarama sürüyor… şu an {max_devices} cihaz, örnek isimler: {}",
+                if sample_names.is_empty() {
+                    "(henüz yok)".into()
+                } else {
+                    sample_names.join(", ")
+                }
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+
+    let _ = adapter.stop_scan().await;
+    if let Some(p) = found {
+        return FindOutcome::Found(adapter, p);
+    }
+    if !sample_names.is_empty() {
+        eprintln!("[ble] Görülen cihaz isimleri: {}", sample_names.join(", "));
+    }
+    FindOutcome::NotFound {
+        devices_seen: max_devices,
+    }
+}
+
+async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bool {
+    if peripheral.connect().await.is_err() {
+        return false;
+    }
+    if peripheral.discover_services().await.is_err() {
+        return false;
+    }
+
+    let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
+        eprintln!("[ble] NUS characteristics not found");
+        return false;
+    };
+
+    let mut notify = match peripheral.notifications().await {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    if peripheral.subscribe(&tx_char).await.is_err() {
+        return false;
+    }
+
+    if write_nus_char(peripheral, &rx_char, HANDSHAKE_PROBE).await.is_err() {
+        return false;
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(2_500);
+    let mut acc = Vec::<u8>::with_capacity(256);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, notify.next()).await {
+            Ok(Some(n)) if n.uuid == tx_char.uuid => {
+                acc.extend_from_slice(&n.value);
+                if acc.windows(HANDSHAKE_OK.len()).any(|w| w == HANDSHAKE_OK) {
+                    let _ = adapter;
+                    return true;
+                }
+                if acc.len() > 1024 {
+                    acc.drain(..acc.len().saturating_sub(512));
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return false,
+            Err(_) => break,
+        }
+    }
+    false
+}
+
+async fn session_loop(
+    peripheral: &Peripheral,
+    rx: &mpsc::Receiver<Vec<u8>>,
+    prio_rx: &mpsc::Receiver<Vec<u8>>,
+) -> Result<(), ()> {
+    let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
+        return Err(());
+    };
+
+    let mut notify = peripheral.notifications().await.map_err(|_| ())?;
+    loop {
+        while let Ok(payload) = prio_rx.try_recv() {
+            if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+                return Err(());
+            }
+        }
+        match rx.try_recv() {
+            Ok(payload) => {
+                if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+                    return Err(());
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => return Err(()),
+        }
+
+        match tokio::time::timeout(Duration::from_millis(25), notify.next()).await {
+            Ok(Some(n)) if n.uuid == tx_char.uuid => {
+                // Drain device TX notifications so the stack does not stall.
+                let _ = n.value;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(()),
+            Err(_) => {}
+        }
+    }
+}
+
+async fn write_nus(peripheral: &Peripheral, payload: &[u8]) -> Result<(), ()> {
+    let Some((rx_char, _)) = nus_characteristics(peripheral) else {
+        return Err(());
+    };
+    write_nus_char(peripheral, &rx_char, payload).await
+}
+
+async fn write_nus_char(
+    peripheral: &Peripheral,
+    rx_char: &Characteristic,
+    payload: &[u8],
+) -> Result<(), ()> {
+    const CHUNK: usize = 180;
+    for chunk in payload.chunks(CHUNK) {
+        peripheral
+            .write(rx_char, chunk, WriteType::WithoutResponse)
+            .await
+            .map_err(|_| ())?;
+    }
+    Ok(())
+}
+
+fn nus_characteristics(peripheral: &Peripheral) -> Option<(Characteristic, Characteristic)> {
+    let chars: Vec<Characteristic> = peripheral
+        .services()
+        .iter()
+        .filter(|s| s.uuid == NUS_SERVICE_UUID)
+        .flat_map(|s| s.characteristics.iter().cloned())
+        .collect();
+    let rx = chars.iter().find(|c| c.uuid == NUS_RX_CHAR_UUID)?.clone();
+    let tx = chars.iter().find(|c| c.uuid == NUS_TX_CHAR_UUID)?.clone();
+    Some((rx, tx))
+}

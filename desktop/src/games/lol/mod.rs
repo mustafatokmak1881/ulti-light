@@ -8,7 +8,7 @@ use tokio::sync::mpsc::Receiver;
 
 use crate::lcu_led_effects::send_milestone_led;
 use crate::led::LedTracker;
-use crate::serial_link::AutoSerialPort;
+use crate::link_hub::LinkHub;
 use crate::services::lcu::{self, LcuEvent};
 use crate::services::live_game::{spawn_gameplay_event_feed, GameplayEvent};
 
@@ -33,16 +33,16 @@ impl LolFeeds {
         }
     }
 
-    pub fn on_lcu_event(&mut self, serial: &AutoSerialPort, ev: LcuEvent) {
+    pub fn on_lcu_event(&mut self, link: &LinkHub, ev: LcuEvent) {
         for ms in self.tracker.on_lcu_event(&ev) {
             if !self.tracker.should_skip_milestone_led_serial(&ms) {
-                send_milestone_led(serial, &ms);
+                send_milestone_led(link, &ms);
             }
             log_milestone(&ms);
         }
     }
 
-    pub fn on_gameplay_event(&self, serial: &AutoSerialPort, ge: GameplayEvent) {
-        handler::handle_gameplay_event(serial, &self.ability_led_hold, ge);
+    pub fn on_gameplay_event(&self, link: &LinkHub, ge: GameplayEvent) {
+        handler::handle_gameplay_event(link, &self.ability_led_hold, ge);
     }
 }

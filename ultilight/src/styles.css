@@ -53,6 +53,7 @@ header {
   margin-bottom: 1rem;
 }
 
+.device-banner,
 .usb-banner {
   margin: 0 0 0.85rem;
   padding: 0.55rem 0.75rem;
@@ -63,6 +64,70 @@ header {
   background: rgba(255, 170, 70, 0.1);
   border: 1px solid rgba(255, 170, 70, 0.28);
   border-radius: 10px;
+}
+
+.device-banner.is-info {
+  color: #a8d4ff;
+  background: rgba(61, 139, 255, 0.12);
+  border-color: rgba(61, 139, 255, 0.35);
+}
+
+.device-banner.is-warn {
+  color: #ffd9a6;
+  background: rgba(255, 170, 70, 0.1);
+  border-color: rgba(255, 170, 70, 0.28);
+}
+
+.connection-panel {
+  margin: 0 0 0.85rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(61, 139, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(12, 24, 44, 0.55);
+}
+
+.connection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.connection-row + .connection-row {
+  margin-top: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(61, 139, 255, 0.12);
+}
+
+.connection-label {
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.connection-state {
+  text-align: right;
+  color: #9eb4d0;
+}
+
+.connection-state.is-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.connection-state.is-info,
+.connection-state.is-scan {
+  color: #7eb8ff;
+}
+
+.connection-state.is-warn {
+  color: #ffb86a;
+}
+
+.connection-state.is-idle {
+  color: #9eb4d0;
 }
 
 .eyebrow {
@@ -251,6 +316,10 @@ h1 {
 
 .status-dot.is-disconnected {
   color: #ffb86a;
+}
+
+.status-dot.is-scanning {
+  color: #7eb8ff;
 }
 
 .hidden {
