@@ -20,6 +20,7 @@ mod primitives;
 mod rain_effect;
 mod rng_rain;
 mod timing;
+mod ws2812_rmt;
 
 use dispatch::dispatch_line;
 use embassy_executor::Spawner;
@@ -33,20 +34,18 @@ use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx};
 use esp_hal::Blocking;
-use esp_hal_smartled::{buffer_size, color_order, RmtSmartLeds, Ws2812Timing};
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
 use host_mux::MuxTx;
 use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
 use idle_effect::{IdleAnimator, IDLE_TICK_MS};
-use led_io::clear_leds;
+use led_io::{clear_leds, write_frame};
 use smart_leds::{RGB8, SmartLedsWrite};
+use ws2812_rmt::{buffer_size, Ws2812Strip};
 
 use crate::constants::LED_COUNT;
 
 esp_bootloader_esp_idf::esp_app_desc!();
-
-type LedColor = RGB8;
 
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) {
@@ -66,21 +65,20 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE | idle i0–i9 + host lines + PROBE");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-07");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
-    let mut led = RmtSmartLeds::<
-        { buffer_size::<LedColor>(LED_COUNT) },
-        _,
-        LedColor,
-        color_order::Rgb,
-        Ws2812Timing,
-    >::new_with_memsize(rmt.channel0, peripherals.GPIO21, 2)
-    .expect("led");
+    let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)
+        .expect("led");
 
     clear_leds(&mut led);
     Timer::after_millis(2).await;
     clear_leds(&mut led);
+    boot_led_sanity(&mut led).await;
+
+    // v1-publish: idle.render() runs here, before USB/BLE — keeps strip off twilight, not garbage.
+    let mut boot_idle = IdleAnimator::new();
+    boot_idle.render(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let _ = serial.write(b"\r\n[neopixel] ready\r\n");
@@ -105,6 +103,26 @@ async fn main(_spawner: Spawner) {
 
     ble_trace::stage("main: join(device_loop, ble_nus::run) basliyor");
     join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
+}
+
+/// Quick R/G/B/off so a bad RMT config shows up in serial before BLE starts.
+async fn boot_led_sanity<W>(led: &mut W)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    let full = [RGB8::new(40, 0, 0); LED_COUNT];
+    write_frame(led, &full, 255);
+    Timer::after_millis(350).await;
+    let full = [RGB8::new(0, 40, 0); LED_COUNT];
+    write_frame(led, &full, 255);
+    Timer::after_millis(350).await;
+    let full = [RGB8::new(0, 0, 40); LED_COUNT];
+    write_frame(led, &full, 255);
+    Timer::after_millis(350).await;
+    clear_leds(led);
+    Timer::after_millis(100).await;
+    println!("[neopixel] boot LED testi tamam (kirmizi->yesil->mavi->kapali)");
 }
 
 /// Blocking `embedded_io::Read::read` on USB-JTAG spins forever when the FIFO is empty.
@@ -170,10 +188,8 @@ where
     ble_trace::ok("main: device_loop basladi (USB + BLE RX)");
 
     loop {
-        let mut handled_line = false;
-
         while let Ok(byte) = ble_nus::BLE_RX.try_receive() {
-            if process_host_byte(
+            let _ = process_host_byte(
                 byte,
                 &mut line,
                 &mut line_len,
@@ -183,15 +199,13 @@ where
                 usb_tx,
                 &mut acc,
                 &mut idle,
-            ) {
-                handled_line = true;
-            }
+            );
         }
 
         let mut chunk = [0u8; 64];
         let n = read_usb_nonblocking(usb_rx, &mut chunk);
         for &byte in chunk.iter().take(n) {
-            if process_host_byte(
+            let _ = process_host_byte(
                 byte,
                 &mut line,
                 &mut line_len,
@@ -201,15 +215,11 @@ where
                 usb_tx,
                 &mut acc,
                 &mut idle,
-            ) {
-                handled_line = true;
-            }
+            );
         }
 
-        if handled_line {
-            continue;
-        }
-
+        // Always paint idle/overlay and yield — skipping this left LEDs stuck on
+        // garbage/white when BLE runner starved the loop or RMT writes failed silently.
         idle.render(led);
         Timer::after_millis(IDLE_TICK_MS as u64).await;
     }

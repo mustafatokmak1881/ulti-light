@@ -1,6 +1,24 @@
+use core::cell::Cell;
+
+use critical_section::Mutex;
 use crate::constants::{LED_COUNT, USB_SAFE_MAX_BRIGHTNESS};
 use crate::led_brightness::{fx_brightness_cap, idle_min_max, idle_level};
+use esp_println::println;
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
+
+static LED_WRITE_ERRS: Mutex<Cell<u32>> = Mutex::new(Cell::new(0));
+
+#[inline]
+fn log_write_err(op: &str) {
+    critical_section::with(|cs| {
+        let cell = LED_WRITE_ERRS.borrow(cs);
+        let n = cell.get().wrapping_add(1);
+        cell.set(n);
+        if n <= 8 || n % 64 == 0 {
+            println!("[neopixel][led_err] {op} (count={n})");
+        }
+    });
+}
 
 /// Scale effect frame level (0–255) into 0…[`USB_SAFE_MAX_BRIGHTNESS`].
 #[inline]
@@ -14,7 +32,9 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    let _ = led.write(brightness(frame.iter().cloned(), usb_safe(level)));
+    if led.write(brightness(frame.iter().cloned(), usb_safe(level))).is_err() {
+        log_write_err("write_frame");
+    }
 }
 
 /// Idle ambient: user `BiN` level scales min/max pulse (separate from game effects).
@@ -30,7 +50,9 @@ where
     }
     let span = (max - min) as u16;
     let b = (min + ((breath as u16 * span) / 255) as u8).min(USB_SAFE_MAX_BRIGHTNESS);
-    let _ = led.write(brightness(frame.iter().cloned(), b));
+    if led.write(brightness(frame.iter().cloned(), b)).is_err() {
+        log_write_err("write_idle_frame");
+    }
 }
 
 pub fn clear_leds<W>(led: &mut W)
@@ -39,5 +61,7 @@ where
     W::Color: From<RGB8>,
 {
     let off = [RGB8::new(0, 0, 0); LED_COUNT];
-    let _ = led.write(off.iter().cloned());
+    if led.write(off.iter().cloned()).is_err() {
+        log_write_err("clear_leds");
+    }
 }

@@ -692,17 +692,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "esp-hal-smartled2"
-version = "0.28.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "619280768f24529fada045ec05b0ba0f9b116c29d8839cff1bb9c41c57a00a49"
-dependencies = [
- "esp-hal",
- "num-traits",
- "smart-leds-trait",
-]
-
-[[package]]
 name = "esp-metadata-generated"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -961,7 +950,6 @@ dependencies = [
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
- "esp-hal-smartled2",
  "esp-println",
  "esp-radio",
  "esp-rtos",
@@ -969,6 +957,7 @@ dependencies = [
  "heapless 0.9.3",
  "log",
  "nb 1.1.0",
+ "rgb",
  "smart-leds",
  "static_cell",
  "trouble-host",
@@ -1485,6 +1474,9 @@ name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "riscv"

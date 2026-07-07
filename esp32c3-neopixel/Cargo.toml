@@ -20,7 +20,7 @@ static_cell = "2.1.0"
 critical-section = "1.2.0"
 heapless = "0.9.3"
 smart-leds = "0.4.0"
-esp-hal-smartled2 = { version = "0.28.2", features = ["esp32c3"] }
+rgb = "0.8.52"
 fugit = "0.3.9"
 embedded-io = "0.6.1"
 nb = "1.1.0"
