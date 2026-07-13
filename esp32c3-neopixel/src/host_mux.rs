@@ -1,35 +1,35 @@
-//! Reply path: USB serial + BLE NUS TX (when connected).
+//! Reply path: USB serial (non-blocking) + BLE NUS TX (when connected).
 
 use embedded_io::{ErrorType, Write};
+use esp_hal::usb_serial_jtag::UsbSerialJtagTx;
+use esp_hal::Blocking;
 
-pub struct MuxTx<'a, U> {
-    usb: &'a mut U,
+use crate::usb_tx;
+
+pub struct MuxTx<'a, 'd> {
+    usb: &'a mut UsbSerialJtagTx<'d, Blocking>,
 }
 
-impl<'a, U> MuxTx<'a, U> {
-    pub fn new(usb: &'a mut U) -> Self {
+impl<'a, 'd> MuxTx<'a, 'd> {
+    pub fn new(usb: &'a mut UsbSerialJtagTx<'d, Blocking>) -> Self {
         Self { usb }
     }
 }
 
-impl<U> ErrorType for MuxTx<'_, U>
-where
-    U: ErrorType,
-{
-    type Error = U::Error;
+impl ErrorType for MuxTx<'_, '_> {
+    type Error = core::convert::Infallible;
 }
 
-impl<U> Write for MuxTx<'_, U>
-where
-    U: Write,
-{
+impl Write for MuxTx<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        let n = self.usb.write(buf)?;
+        // BLE first so wall-powered + phone still gets replies if USB FIFO stalls.
         crate::ble_nus::queue_tx(buf);
-        Ok(n)
+        let _ = usb_tx::write_nb(self.usb, buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> Result<(), Self::Error> {
-        self.usb.flush()
+        let _ = self.usb.flush_tx_nb();
+        Ok(())
     }
 }

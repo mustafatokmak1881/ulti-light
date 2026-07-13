@@ -20,6 +20,7 @@ mod primitives;
 mod rain_effect;
 mod rng_rain;
 mod timing;
+mod usb_tx;
 mod ws2812_rmt;
 
 use dispatch::dispatch_line;
@@ -32,7 +33,7 @@ use esp_hal::delay::Delay;
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx};
+use esp_hal::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx};
 use esp_hal::Blocking;
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
@@ -65,7 +66,7 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-ble-adv");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)
@@ -81,8 +82,9 @@ async fn main(_spawner: Spawner) {
     boot_idle.render(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    let _ = serial.write(b"\r\n[neopixel] ready\r\n");
-    let _ = serial.flush_tx();
+    // Never use blocking write/flush_tx here: with a wall adapter (5V only, no USB host)
+    // those spin forever and BLE never starts — LEDs still work, which looks "weird".
+    usb_tx::write_boot_banner(&mut serial);
     let (mut usb_rx, mut usb_tx) = serial.split();
 
     ble_trace::stage("main: USB hazir, BLE baslatiliyor");
@@ -141,15 +143,14 @@ fn read_usb_nonblocking(usb_rx: &mut UsbSerialJtagRx<'_, Blocking>, chunk: &mut 
     n
 }
 
-async fn idle_render_usb_only<W, Tx>(
+async fn idle_render_usb_only<W>(
     led: &mut W,
     usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
-    usb_tx: &mut Tx,
+    usb_tx: &mut UsbSerialJtagTx<'_, Blocking>,
 )
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
-    Tx: embedded_io::Write,
 {
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
@@ -169,15 +170,14 @@ where
     }
 }
 
-async fn device_loop<W, Tx>(
+async fn device_loop<W>(
     led: &mut W,
     usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
-    usb_tx: &mut Tx,
+    usb_tx: &mut UsbSerialJtagTx<'_, Blocking>,
 )
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
-    Tx: embedded_io::Write,
 {
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
@@ -225,21 +225,20 @@ where
     }
 }
 
-fn process_host_byte<W, Tx>(
+fn process_host_byte<W>(
     byte: u8,
     line: &mut [u8; LINE_CAP],
     line_len: &mut usize,
     led: &mut W,
     delay: &Delay,
     usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
-    usb_tx: &mut Tx,
+    usb_tx: &mut UsbSerialJtagTx<'_, Blocking>,
     acc: &mut LineAccumulator,
     idle: &mut IdleAnimator,
 ) -> bool
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
-    Tx: embedded_io::Write,
 {
     if byte == b'\r' {
         return false;
