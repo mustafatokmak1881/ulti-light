@@ -19,6 +19,7 @@ use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::serial_link::AutoSerialPort;
+use ulti_light::wifi_provision;
 
 struct BridgeState {
     started: AtomicBool,
@@ -377,6 +378,68 @@ fn reset_cs2_gunshot_defaults(
     })
 }
 
+#[derive(Serialize)]
+struct WifiConnectResult {
+    ok: bool,
+    phase: String,
+    panel_url: String,
+    message: String,
+}
+
+#[tauri::command]
+fn wifi_panel_url() -> String {
+    wifi_provision::panel_url()
+}
+
+#[tauri::command]
+fn provision_wifi(
+    serial: State<'_, AppSerial>,
+    ssid: String,
+    password: String,
+) -> Result<WifiConnectResult, String> {
+    let ssid = ssid.trim();
+    if ssid.is_empty() {
+        return Err("Wi‑Fi ağ adı boş olamaz.".into());
+    }
+    if ssid.len() > 32 {
+        return Err("Wi‑Fi ağ adı en fazla 32 karakter olabilir.".into());
+    }
+    if password.len() > 64 {
+        return Err("Wi‑Fi parolası en fazla 64 karakter olabilir.".into());
+    }
+    if !serial.0.is_connected() {
+        return Err("ESP32 USB bağlı değil — önce cihazı takın.".into());
+    }
+
+    eprintln!("[wifi] SSID gönderiliyor…");
+    if !serial.0.send_line_reliable(&wifi_provision::wire_ssid(ssid)) {
+        return Err("SSID gönderilemedi (USB).".into());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(80));
+
+    eprintln!("[wifi] parola gönderiliyor…");
+    if !serial.0.send_line_reliable(&wifi_provision::wire_password(&password)) {
+        return Err("Parola gönderilemedi (USB).".into());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(80));
+
+    eprintln!("[wifi] bağlanma komutu (WC)…");
+    if !serial.0.send_line_reliable(wifi_provision::wire_connect()) {
+        return Err("Bağlanma komutu gönderilemedi (USB).".into());
+    }
+    let _ = serial.0.send_line_reliable(wifi_provision::wire_status_query());
+
+    let url = wifi_provision::panel_url();
+    Ok(WifiConnectResult {
+        ok: true,
+        phase: "connecting".into(),
+        panel_url: url.clone(),
+        message: format!(
+            "Bağlanma denendi. ESP seri logda [wifi] satırlarına bakın. Panel: {url}"
+        ),
+    })
+}
+
 #[tauri::command]
 fn reset_brightness_defaults(
     db: State<'_, AppDb>,
@@ -515,6 +578,8 @@ pub fn run() {
             set_cs2_gunshot_color,
             set_cs2_gunshot_random,
             set_cs2_gunshot_random_vivid,
+            provision_wifi,
+            wifi_panel_url,
             complete_setup,
             set_autostart,
             show_main_window,

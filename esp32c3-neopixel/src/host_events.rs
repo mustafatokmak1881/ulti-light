@@ -44,6 +44,57 @@ fn log_slot_duration_ms(label: &str, started: Instant) {
     println!("[neopixel] {} {} ms", label, ms);
 }
 
+/// USB WiFi provisioning:
+/// `WS:<ssid>` · `WP:<password>` · `WC` connect · `W?` status
+fn try_wifi_command<Tx>(trimmed: &[u8], tx: &mut Tx) -> bool
+where
+    Tx: embedded_io::Write,
+{
+    if let Some(ssid) = trimmed.strip_prefix(b"WS:") {
+        let ok = crate::wifi_cred::set_ssid(ssid);
+        println!("[wifi] SSID set ({} bayt) ok={ok}", ssid.len());
+        let _ = embedded_io::Write::write_all(tx, if ok { b"ULTI-LIGHT:WIFI:SSID_OK\r\n" } else { b"ULTI-LIGHT:WIFI:SSID_BAD\r\n" });
+        return true;
+    }
+    if let Some(pass) = trimmed.strip_prefix(b"WP:") {
+        let ok = crate::wifi_cred::set_password(pass);
+        println!("[wifi] password set ({} bayt) ok={ok}", pass.len());
+        let _ = embedded_io::Write::write_all(tx, if ok { b"ULTI-LIGHT:WIFI:PASS_OK\r\n" } else { b"ULTI-LIGHT:WIFI:PASS_BAD\r\n" });
+        return true;
+    }
+    if trimmed == b"WC" || trimmed.eq_ignore_ascii_case(b"WC") {
+        println!("[wifi] baglanma komutu alindi (WC)");
+        crate::wifi_cred::request_connect();
+        let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:WIFI:CONNECTING\r\n");
+        return true;
+    }
+    if trimmed == b"W?" {
+        use crate::constants::{WIFI_HTTP_PORT, WIFI_STATIC_IP};
+        let phase = crate::wifi_cred::phase().as_str();
+        let mut line = heapless::String::<96>::new();
+        let _ = line.push_str("ULTI-LIGHT:WIFI:");
+        let _ = line.push_str(phase);
+        let _ = line.push(':');
+        push_ip(&mut line, &WIFI_STATIC_IP);
+        let _ = line.push(':');
+        let _ = core::fmt::write(&mut line, format_args!("{WIFI_HTTP_PORT}"));
+        let _ = line.push_str("\r\n");
+        let _ = embedded_io::Write::write_all(tx, line.as_bytes());
+        println!("[wifi] status -> {}", line.trim_end());
+        return true;
+    }
+    false
+}
+
+fn push_ip(s: &mut heapless::String<96>, ip: &[u8; 4]) {
+    for (i, b) in ip.iter().enumerate() {
+        if i > 0 {
+            let _ = s.push('.');
+        }
+        let _ = core::fmt::write(s, format_args!("{b}"));
+    }
+}
+
 /// `Bi0`…`Bi100` idle, `Bf0`…`Bf100` game effects.
 fn try_brightness_command<W>(
     trimmed: &[u8],
@@ -133,6 +184,9 @@ pub fn handle_host_event<W, F, Tx>(
     Tx: embedded_io::Write,
 {
     if trimmed.is_empty() {
+        return;
+    }
+    if try_wifi_command(trimmed, _tx) {
         return;
     }
     if try_brightness_command(trimmed, led, idle) {

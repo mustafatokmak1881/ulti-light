@@ -45,6 +45,23 @@
         </label>
       </section>
 
+      <section id="wifi-section" class="panel-section">
+        <div class="row-head">
+          <span class="section-label">Wi‑Fi (kablosuz panel)</span>
+        </div>
+        <label class="field-row" for="wifi-ssid">
+          <span class="muted-label">Ağ adı (SSID)</span>
+          <input type="text" id="wifi-ssid" class="text-input" maxlength="32" autocomplete="off" placeholder="EvWiFi" />
+        </label>
+        <label class="field-row" for="wifi-pass">
+          <span class="muted-label">Parola</span>
+          <input type="password" id="wifi-pass" class="text-input" maxlength="64" autocomplete="off" placeholder="••••••••" />
+        </label>
+        <button type="button" class="primary wifi-btn" id="wifi-connect-btn">USB ile Wi‑Fi’ye bağla</button>
+        <p class="wifi-status muted" id="wifi-status">USB bağlıyken SSID/parola ESP’ye gider; sabit adres 192.168.1.99:10181</p>
+        <a class="wifi-link hidden" id="wifi-panel-link" href="http://192.168.1.99:10181/ui" target="_blank" rel="noopener">Ayar paneli → http://192.168.1.99:10181/ui</a>
+      </section>
+
       <section id="setup-panel">
         <p class="setup-note">ESP32 USB · LoL veya CS2</p>
         <label class="check compact-check">

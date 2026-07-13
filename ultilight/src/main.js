@@ -200,6 +200,36 @@ function bindBrightnessDefaultButtons() {
   }
 }
 
+function bindWifiPanel() {
+  const ssidEl = document.getElementById("wifi-ssid");
+  const passEl = document.getElementById("wifi-pass");
+  const btn = document.getElementById("wifi-connect-btn");
+  const statusEl = document.getElementById("wifi-status");
+  const linkEl = document.getElementById("wifi-panel-link");
+  if (!btn || !ssidEl || !passEl) return;
+
+  btn.addEventListener("click", async () => {
+    errorEl.classList.add("hidden");
+    statusEl.textContent = "Bağlanma deneniyor — SSID/parola USB ile gönderiliyor…";
+    statusEl.classList.remove("muted");
+    try {
+      const result = await invoke("provision_wifi", {
+        ssid: ssidEl.value,
+        password: passEl.value,
+      });
+      statusEl.textContent = result.message;
+      if (linkEl && result.panel_url) {
+        linkEl.href = result.panel_url;
+        linkEl.textContent = `Ayar paneli → ${result.panel_url}`;
+        linkEl.classList.remove("hidden");
+      }
+    } catch (e) {
+      statusEl.textContent = "Wi‑Fi provision başarısız.";
+      showError(String(e));
+    }
+  });
+}
+
 function bindThemeSelect() {
   if (!themeSelect) return;
   themeSelect.addEventListener("change", () => {
@@ -377,6 +407,7 @@ hideBtn.addEventListener("click", async () => {
 
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();
+bindWifiPanel();
 bindThemeSelect();
 bindCs2GunshotControls();
 listen("settings-opened", () => refresh());

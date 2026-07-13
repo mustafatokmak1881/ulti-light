@@ -2,6 +2,17 @@
 pub const LED_COUNT: usize = 12;
 pub const USB_SAFE_MAX_BRIGHTNESS: u8 = 180;
 
+/// WiFi STA static address (home LAN). Router must be on 192.168.1.0/24.
+pub const WIFI_STATIC_IP: [u8; 4] = [192, 168, 1, 99];
+pub const WIFI_GATEWAY: [u8; 4] = [192, 168, 1, 1];
+pub const WIFI_PREFIX_LEN: u8 = 24;
+/// HTTP settings UI port (101881 is invalid — max 65535).
+pub const WIFI_HTTP_PORT: u16 = 10181;
+
+/// Embedded home Wi‑Fi (boot-time auto connect). Desktop provision later.
+pub const WIFI_EMBEDDED_SSID: &str = "Galatasaray_2.4GHz";
+pub const WIFI_EMBEDDED_PASSWORD: &str = "Evci1881?";
+
 /// Miss Fortune **E — Make It Rain**.
 pub const MF_E_RAIN_MS: u32 = 2000;
 /// Miss Fortune **R — Bullet Time**.

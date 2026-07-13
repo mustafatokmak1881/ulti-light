@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ulti Light</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #0f141c; color: #e8eef8; }
+    main { max-width: 420px; margin: 0 auto; padding: 1.25rem; }
+    h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+    p { color: #9aadc4; margin: 0 0 1rem; font-size: .9rem; }
+    label { display: block; margin: .85rem 0 .35rem; font-size: .85rem; color: #b7c7da; }
+    input, select, button {
+      width: 100%; box-sizing: border-box; border-radius: 10px; border: 1px solid #2a3a52;
+      background: #172033; color: #e8eef8; padding: .65rem .75rem; font-size: 1rem;
+    }
+    input[type=range] { padding: 0; }
+    input[type=color] { height: 2.5rem; padding: .2rem; }
+    .row { display: flex; gap: .6rem; align-items: center; }
+    .row label { margin: 0; flex: 1; }
+    .row input[type=checkbox] { width: auto; }
+    button {
+      margin-top: 1rem; background: #3d8bff; border-color: #3d8bff; font-weight: 600; cursor: pointer;
+    }
+    button:active { transform: scale(.98); }
+    #msg { min-height: 1.2rem; margin-top: .75rem; color: #7dffa8; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Ulti Light</h1>
+    <p>Wi‑Fi ayar paneli · ESP32</p>
+
+    <label for="theme">Bekleme teması</label>
+    <select id="theme">
+      <option value="0">Twilight</option>
+      <option value="1">Amber</option>
+      <option value="2">Sunset</option>
+      <option value="3">Honey</option>
+      <option value="4">Moss</option>
+      <option value="5">Orchid</option>
+      <option value="6">Rose</option>
+      <option value="7">Ice</option>
+      <option value="8">Lavender</option>
+      <option value="9">Coral</option>
+    </select>
+
+    <label for="idle">Bekleme parlaklığı <span id="idle-v">50</span>%</label>
+    <input id="idle" type="range" min="0" max="100" value="50" />
+
+    <label for="fx">Oyun parlaklığı <span id="fx-v">100</span>%</label>
+    <input id="fx" type="range" min="0" max="100" value="100" />
+
+    <label for="color">CS2 ateş rengi</label>
+    <input id="color" type="color" value="#FFB43C" />
+
+    <div class="row" style="margin-top:.85rem">
+      <label><input id="random" type="checkbox" checked /> Rastgele</label>
+      <label><input id="vivid" type="checkbox" checked /> Canlı</label>
+    </div>
+
+    <button type="button" id="apply">Uygula</button>
+    <div id="msg"></div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const msg = (t) => { $("msg").textContent = t; };
+    $("idle").oninput = () => $("idle-v").textContent = $("idle").value;
+    $("fx").oninput = () => $("fx-v").textContent = $("fx").value;
+
+    async function post(path) {
+      const r = await fetch(path, { method: "POST" });
+      return r.text();
+    }
+
+    $("apply").onclick = async () => {
+      try {
+        const theme = $("theme").value;
+        const idle = $("idle").value;
+        const fx = $("fx").value;
+        const hex = $("color").value.replace("#", "");
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        await post("/api/theme/" + theme);
+        await post("/api/idle/" + idle);
+        await post("/api/fx/" + fx);
+        await post("/api/gunshot/" + r + "/" + g + "/" + b);
+        await post("/api/gunshot-random/" + ($("random").checked ? 1 : 0));
+        await post("/api/gunshot-vivid/" + ($("vivid").checked ? 1 : 0));
+        msg("Uygulandı");
+      } catch (e) {
+        msg("Hata: " + e);
+      }
+    };
+  </script>
+</body>
+</html>

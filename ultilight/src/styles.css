@@ -298,3 +298,41 @@ h1 {
   opacity: 0.45;
   pointer-events: none;
 }
+
+.text-input {
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid #2a3d5c;
+  background: #0f1728;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.muted-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.wifi-btn {
+  margin-top: 0.65rem;
+}
+
+.wifi-status {
+  margin: 0.55rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.wifi-status.muted {
+  color: var(--muted);
+}
+
+.wifi-link {
+  display: block;
+  margin-top: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--accent);
+  word-break: break-all;
+}
