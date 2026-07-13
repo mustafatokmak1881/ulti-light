@@ -247,7 +247,23 @@ where
         if *line_len > 0 {
             let trimmed = trim_ascii_ws(&line[..*line_len]);
             let mut mux = MuxTx::new(usb_tx);
-            let mut rx_drain = |buf: &mut [u8]| read_usb_nonblocking(usb_rx, buf);
+            // Drain both USB and BLE so spray `F`s queue during effects over either link.
+            let mut rx_drain = |buf: &mut [u8]| {
+                let mut n = 0;
+                while n < buf.len() {
+                    match ble_nus::BLE_RX.try_receive() {
+                        Ok(b) => {
+                            buf[n] = b;
+                            n += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if n < buf.len() {
+                    n += read_usb_nonblocking(usb_rx, &mut buf[n..]);
+                }
+                n
+            };
             dispatch_line(trimmed, led, delay, &mut rx_drain, acc, &mut mux, idle);
             *line_len = 0;
             return true;

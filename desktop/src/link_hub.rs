@@ -1,4 +1,5 @@
-//! USB-serial and BLE transport multiplexer (BLE preferred when both are up).
+//! USB-serial and BLE transport multiplexer (USB preferred when both are up —
+//! lower latency / fewer drops for dense CS2 fire traffic).
 
 use serde::Serialize;
 
@@ -79,10 +80,11 @@ impl LinkHub {
     }
 
     fn active_transport(&self) -> TransportKind {
-        if self.ble.is_connected() {
-            TransportKind::Ble
-        } else if self.usb.is_connected() {
+        // Prefer USB when both are up — denser CS2 spray (`F` bursts) drops less than BLE.
+        if self.usb.is_connected() {
             TransportKind::Usb
+        } else if self.ble.is_connected() {
+            TransportKind::Ble
         } else {
             TransportKind::None
         }

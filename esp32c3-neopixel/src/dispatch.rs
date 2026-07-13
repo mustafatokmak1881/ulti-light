@@ -5,6 +5,10 @@ use esp_hal::delay::Delay;
 use smart_leds::{RGB8, SmartLedsWrite};
 
 fn peel_identical_consecutive_hosts(acc: &mut LineAccumulator, head: &[u8], peel: &mut [u8; LINE_CAP]) {
+    // Each gunshot is a separate muzzle flash — never collapse stacked `F` / `CF`.
+    if is_gunshot_line(head) {
+        return;
+    }
     loop {
         let Some(m) = acc.peek_front_line(peel) else {
             break;
@@ -15,6 +19,10 @@ fn peel_identical_consecutive_hosts(acc: &mut LineAccumulator, head: &[u8], peel
             break;
         }
     }
+}
+
+fn is_gunshot_line(line: &[u8]) -> bool {
+    line.eq_ignore_ascii_case(b"F") || line.eq_ignore_ascii_case(b"CF")
 }
 
 fn drain_serial_into_accumulator<F>(rx_drain: &mut F, acc: &mut LineAccumulator)

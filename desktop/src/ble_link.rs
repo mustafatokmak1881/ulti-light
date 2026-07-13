@@ -381,22 +381,33 @@ async fn session_loop(
 
     let mut notify = peripheral.notifications().await.map_err(|_| ())?;
     loop {
+        let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {
             if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
                 return Err(());
             }
+            wrote = true;
         }
-        match rx.try_recv() {
-            Ok(payload) => {
-                if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
-                    return Err(());
+        // Drain the normal queue in a burst so spray batches aren't paced by notify waits.
+        loop {
+            match rx.try_recv() {
+                Ok(payload) => {
+                    if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+                        return Err(());
+                    }
+                    wrote = true;
                 }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => return Err(()),
         }
 
-        match tokio::time::timeout(Duration::from_millis(25), notify.next()).await {
+        let wait = if wrote {
+            Duration::from_millis(1)
+        } else {
+            Duration::from_millis(25)
+        };
+        match tokio::time::timeout(wait, notify.next()).await {
             Ok(Some(n)) if n.uuid == tx_char.uuid => {
                 // Drain device TX notifications so the stack does not stall.
                 let _ = n.value;

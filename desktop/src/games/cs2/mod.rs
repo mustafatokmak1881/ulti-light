@@ -61,14 +61,14 @@ pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
             prev_clip,
             new_clip,
         } => {
-            let mut sent = 0u8;
-            for _ in 0..*shots {
-                if link.send_line(wire::LINE_GUNSHOT) {
-                    sent += 1;
-                }
-            }
+            // One wire payload for the whole burst — BLE WithoutResponse drops many
+            // tiny `F\r\n` writes under spray; USB also benefits from one queue slot.
+            let n = (*shots as usize).min(8);
+            let refs: [&str; 8] = [wire::LINE_GUNSHOT; 8];
+            let ok = link.send_lines_concatenated(&refs[..n]);
+            let sent = if ok { n as u8 } else { 0 };
             println!(
-                "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F"
+                "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F (batched)"
             );
             return;
         }
