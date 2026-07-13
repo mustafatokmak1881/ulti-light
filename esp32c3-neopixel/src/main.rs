@@ -65,7 +65,7 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-07");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-ble-adv");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)

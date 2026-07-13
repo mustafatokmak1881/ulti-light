@@ -3,9 +3,10 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_futures::join::join;
+use embassy_futures::select::{select, Either};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::Timer;
+use embassy_time::{Duration, Timer};
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
 use heapless::Vec;
@@ -20,6 +21,12 @@ const L2CAP_CHANNELS_MAX: usize = 2;
 const BLE_RX_CAP: usize = 512;
 const BLE_TX_CAP: usize = 4;
 const NUS_PAYLOAD: usize = 180;
+
+/// Faster than default 160 ms — Windows / phone scans catch ULTI-LIGHT more reliably.
+const ADV_INTERVAL_MIN_MS: u64 = 50;
+const ADV_INTERVAL_MAX_MS: u64 = 100;
+/// Restart advertising periodically so a stuck accept/controller state recovers.
+const ADV_REFRESH_SECS: u64 = 25;
 
 /// Host → device bytes (NUS RX writes).
 pub static BLE_RX: Channel<CriticalSectionRawMutex, u8, BLE_RX_CAP> = Channel::new();
@@ -115,16 +122,24 @@ async fn advertise_loop<'values, 'server, C: Controller>(
         println!("[ble][stage] adv tur #{}: advertise() cagriliyor", round);
 
         match advertise(peripheral, server, round).await {
-            Ok(conn) => {
+            Ok(AdvOutcome::Connected(conn)) => {
                 BLE_LINK_UP.store(true, Ordering::Relaxed);
                 println!("[ble][ok] adv tur #{}: merkez baglandi", round);
                 let a = gatt_events_task(&server, &conn);
                 let b = tx_notify_task(&server, &conn);
-                embassy_futures::select::select(a, b).await;
+                select(a, b).await;
                 BLE_LINK_UP.store(false, Ordering::Relaxed);
                 println!(
                     "[ble][warn] adv tur #{}: baglanti koptu, yeniden yayin",
                     round
+                );
+                // Brief gap helps the controller settle before re-advertise.
+                Timer::after_millis(400).await;
+            }
+            Ok(AdvOutcome::Refresh) => {
+                println!(
+                    "[ble][ok] adv tur #{}: {}s yenileme — yayin yeniden basliyor",
+                    round, ADV_REFRESH_SECS
                 );
             }
             Err(e) => {
@@ -133,6 +148,11 @@ async fn advertise_loop<'values, 'server, C: Controller>(
             }
         }
     }
+}
+
+enum AdvOutcome<'values, 'server> {
+    Connected(GattConnection<'values, 'server, DefaultPacketPool>),
+    Refresh,
 }
 
 async fn ble_task<C: Controller, P: PacketPool>(mut runner: Runner<'_, C, P>) {
@@ -156,7 +176,7 @@ async fn advertise<'values, 'server, C: Controller>(
     peripheral: &mut Peripheral<'values, C, DefaultPacketPool>,
     server: &'server Server<'values>,
     round: u32,
-) -> Result<GattConnection<'values, 'server, DefaultPacketPool>, BleHostError<C::Error>> {
+) -> Result<AdvOutcome<'values, 'server>, BleHostError<C::Error>> {
     println!("[ble][stage] adv #{}: reklam paketi hazirlaniyor", round);
 
     let mut advertiser_data = [0u8; 31];
@@ -173,15 +193,38 @@ async fn advertise<'values, 'server, C: Controller>(
             return Err(e.into());
         }
     };
-    println!("[ble][ok] adv #{}: reklam verisi {} bayt", round, len);
+
+    // Some scanners only surface the name from the scan response.
+    let mut scan_data = [0u8; 31];
+    let scan_len = match AdStructure::encode_slice(
+        &[AdStructure::CompleteLocalName(DEVICE_NAME.as_bytes())],
+        &mut scan_data[..],
+    ) {
+        Ok(n) => n,
+        Err(e) => {
+            println!("[ble][fail] adv #{}: scan_data encode hatasi: {:?}", round, e);
+            return Err(e.into());
+        }
+    };
+    println!(
+        "[ble][ok] adv #{}: reklam {} bayt, scan rsp {} bayt",
+        round, len, scan_len
+    );
+
+    let params = AdvertisementParameters {
+        interval_min: Duration::from_millis(ADV_INTERVAL_MIN_MS),
+        interval_max: Duration::from_millis(ADV_INTERVAL_MAX_MS),
+        tx_power: TxPower::Plus8dBm,
+        ..Default::default()
+    };
 
     println!("[ble][stage] adv #{}: peripheral.advertise()...", round);
     let advertiser = match peripheral
         .advertise(
-            &Default::default(),
+            &params,
             Advertisement::ConnectableScannableUndirected {
                 adv_data: &advertiser_data[..len],
-                scan_data: &[],
+                scan_data: &scan_data[..scan_len],
             },
         )
         .await
@@ -194,16 +237,28 @@ async fn advertise<'values, 'server, C: Controller>(
     };
 
     println!(
-        "[ble][ok] adv #{}: YAYINDA — Windows'ta '{}' gorunmeli",
-        round, DEVICE_NAME
+        "[ble][ok] adv #{}: YAYINDA — Windows'ta '{}' gorunmeli ({}–{} ms)",
+        round, DEVICE_NAME, ADV_INTERVAL_MIN_MS, ADV_INTERVAL_MAX_MS
     );
-    println!("[ble][stage] adv #{}: baglanti bekleniyor (accept)...", round);
+    println!(
+        "[ble][stage] adv #{}: baglanti bekleniyor (max {}s, sonra yenile)...",
+        round, ADV_REFRESH_SECS
+    );
 
-    let conn = match advertiser.accept().await {
-        Ok(c) => c,
-        Err(e) => {
+    // Dropping `accept` on timer cancels the Advertiser and stops this round cleanly.
+    let conn = match select(
+        advertiser.accept(),
+        Timer::after_secs(ADV_REFRESH_SECS),
+    )
+    .await
+    {
+        Either::First(Ok(c)) => c,
+        Either::First(Err(e)) => {
             println!("[ble][fail] adv #{}: accept() hatasi: {:?}", round, e);
             return Err(BleHostError::BleHost(e));
+        }
+        Either::Second(_) => {
+            return Ok(AdvOutcome::Refresh);
         }
     };
     println!("[ble][ok] adv #{}: accept() tamam", round);
@@ -216,7 +271,7 @@ async fn advertise<'values, 'server, C: Controller>(
         }
     };
     println!("[ble][ok] adv #{}: GATT sunucu baglandi", round);
-    Ok(conn)
+    Ok(AdvOutcome::Connected(conn))
 }
 
 async fn gatt_events_task<P: PacketPool>(
