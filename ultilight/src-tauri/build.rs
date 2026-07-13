@@ -73,16 +73,6 @@ fn fill_circle(buf: &mut [u8], cx: f32, cy: f32, radius: f32, color: [u8; 4]) {
     }
 }
 
-fn fill_rounded_rect(buf: &mut [u8], w: f32, h: f32, radius: f32, color: [u8; 4]) {
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            if rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, w, h, radius) <= 0.0 {
-                put_pixel(buf, x as i32, y as i32, color);
-            }
-        }
-    }
-}
-
 fn fill_rotated_square(buf: &mut [u8], cx: f32, cy: f32, half: f32, angle: f32, color: [u8; 4]) {
     let cos = angle.cos();
     let sin = angle.sin();

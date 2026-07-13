@@ -46,7 +46,8 @@ fn effect_strength(percent: u8) -> u16 {
     }
 }
 
-/// Idle pulse floor/ceiling. **0** = off. **50** = original coaster (10…24).
+/// Idle pulse floor/ceiling. **0** = off. **50** @ USB_SAFE=100 = original coaster (10…24).
+/// Scales with [`USB_SAFE_MAX_BRIGHTNESS`] so raising the USB cap also brightens ambient.
 #[must_use]
 pub fn idle_min_max(percent: u8) -> (u8, u8) {
     let t = effect_strength(percent);
@@ -54,9 +55,13 @@ pub fn idle_min_max(percent: u8) -> (u8, u8) {
         return (0, 0);
     }
     let cap = USB_SAFE_MAX_BRIGHTNESS as u16;
-    let min = 1 + t * 9 / 50;
-    let mut max = 2 + t * 22 / 50;
+    // Baseline formulas were tuned for USB_SAFE=100; scale when the cap changes.
+    let min = ((1 + t * 9 / 50) * cap / 100).max(1);
+    let mut max = (2 + t * 22 / 50) * cap / 100;
     if t == 1 {
+        max = min;
+    }
+    if max < min {
         max = min;
     }
     (
