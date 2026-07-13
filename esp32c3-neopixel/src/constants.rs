@@ -1,6 +1,6 @@
 /// Must match `smart_led_buffer!(N)` in `main`.
 pub const LED_COUNT: usize = 12;
-pub const USB_SAFE_MAX_BRIGHTNESS: u8 = 160;
+pub const USB_SAFE_MAX_BRIGHTNESS: u8 = 180;
 
 /// Miss Fortune **E — Make It Rain**.
 pub const MF_E_RAIN_MS: u32 = 2000;
