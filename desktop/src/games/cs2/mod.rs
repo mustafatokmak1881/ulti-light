@@ -61,14 +61,13 @@ pub fn handle_event(serial: &AutoSerialPort, ev: Cs2Event) {
             prev_clip,
             new_clip,
         } => {
-            let mut sent = 0u8;
-            for _ in 0..*shots {
-                if serial.send_line(wire::LINE_GUNSHOT) {
-                    sent += 1;
-                }
-            }
+            // One queue payload for the whole burst — fewer drops under spray.
+            let n = (*shots as usize).min(8);
+            let refs: [&str; 8] = [wire::LINE_GUNSHOT; 8];
+            let ok = serial.send_lines_concatenated(&refs[..n]);
+            let sent = if ok { n as u8 } else { 0 };
             println!(
-                "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F"
+                "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F (batched)"
             );
             return;
         }

@@ -1,6 +1,6 @@
 pub const LINE_CAP: usize = 192;
 /// Complete-line queue: FIFO instead of a single `pending` — in one `drain`, sequences like `A\nc\n` no longer drop the prior line.
-pub const LINE_QUEUE_CAP: usize = 16;
+pub const LINE_QUEUE_CAP: usize = 32;
 
 #[inline]
 pub fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
