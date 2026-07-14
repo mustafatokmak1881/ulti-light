@@ -222,24 +222,43 @@ fn ble_runtime(
 }
 
 async fn find_device() -> FindOutcome {
+    #[cfg(windows)]
+    crate::win_bluetooth::ensure_bluetooth_ready();
+
     let manager = match Manager::new().await {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("[ble] Bluetooth yöneticisi açılamadı: {e}");
+            eprintln!("[ble] Bluetooth manager failed: {e}");
+            #[cfg(windows)]
+            crate::win_bluetooth::ensure_bluetooth_ready();
             return FindOutcome::Unavailable;
         }
     };
-    let adapters = match manager.adapters().await {
+    let mut adapters = match manager.adapters().await {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("[ble] Bluetooth adaptör listesi alınamadı: {e}");
+            eprintln!("[ble] Bluetooth adapter list failed: {e}");
             return FindOutcome::Unavailable;
         }
     };
+    if adapters.is_empty() {
+        eprintln!("[ble] No Bluetooth adapter yet — requesting radio ON and retrying…");
+        #[cfg(windows)]
+        {
+            crate::win_bluetooth::ensure_bluetooth_ready();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            adapters = match manager.adapters().await {
+                Ok(a) => a,
+                Err(_) => Vec::new(),
+            };
+        }
+    }
     let adapter = match adapters.into_iter().next() {
         Some(a) => a,
         None => {
-            eprintln!("[ble] Bluetooth adaptörü bulunamadı — Windows'ta Bluetooth'u açın.");
+            eprintln!("[ble] Bluetooth adapter not found — enable Bluetooth in Windows Settings.");
+            #[cfg(windows)]
+            crate::win_bluetooth::ensure_bluetooth_ready();
             return FindOutcome::Unavailable;
         }
     };

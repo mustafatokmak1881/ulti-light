@@ -10,5 +10,7 @@ pub mod ble_link;
 pub mod link_hub;
 pub mod serial_link;
 pub mod services;
+#[cfg(windows)]
+mod win_bluetooth;
 
 pub use bridge::run_bridge;

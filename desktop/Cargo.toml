@@ -26,3 +26,9 @@ serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+windows = { version = "0.61", features = [
+  "Devices_Radios",
+  "Foundation",
+  "Foundation_Collections",
+  "Win32_System_Com",
+] }
