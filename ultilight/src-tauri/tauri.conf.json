@@ -36,7 +36,7 @@
         "displayLanguageSelector": false
       }
     },
-    "shortDescription": "LoL ve CS2 NeoPixel LED köprüsü",
-    "longDescription": "LoL ve CS2 oyun verisini ESP32 NeoPixel LED'lere aktarır. Kurulumdan sonra arka planda çalışır."
+    "shortDescription": "LoL and CS2 NeoPixel LED bridge",
+    "longDescription": "Forwards LoL and CS2 game data to ESP32 NeoPixel LEDs. After setup, runs in the background."
   }
 }

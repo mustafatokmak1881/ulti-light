@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,31 +13,31 @@
       <header>
         <p class="eyebrow">LoL / CS2</p>
         <h1>Ulti Light</h1>
-        <p class="subtitle" id="subtitle">Kurulum</p>
+        <p class="subtitle" id="subtitle">Setup</p>
       </header>
 
       <p class="usb-banner hidden" id="usb-banner" role="status">
-        USB bağlı değil — Ulti Light cihazını bilgisayara takın.
+        USB not connected — plug in your Ulti Light device.
       </p>
 
       <section id="brightness-section" class="panel-section">
         <div class="row-head">
-          <span class="section-label">Parlaklık</span>
-          <button type="button" class="link-btn" data-reset-brightness>Varsayılan</button>
+          <span class="section-label">Brightness</span>
+          <button type="button" class="link-btn" data-reset-brightness>Default</button>
         </div>
         <label class="slider-row">
-          <span class="slider-top"><span>Bekleme</span><span class="slider-value" data-kind="idle">50%</span></span>
+          <span class="slider-top"><span>Idle</span><span class="slider-value" data-kind="idle">50%</span></span>
           <input type="range" class="brightness-slider" data-kind="idle" min="0" max="100" step="1" value="50" />
         </label>
         <label class="slider-row">
-          <span class="slider-top"><span>Oyun</span><span class="slider-value" data-kind="fx">100%</span></span>
+          <span class="slider-top"><span>Game</span><span class="slider-value" data-kind="fx">100%</span></span>
           <input type="range" class="brightness-slider" data-kind="fx" min="0" max="100" step="1" value="100" />
         </label>
       </section>
 
       <section id="theme-section" class="panel-section">
         <label class="field-row" for="theme-select">
-          <span class="section-label">Bekleme teması</span>
+          <span class="section-label">Idle theme</span>
           <div class="theme-picker">
             <span class="theme-swatch" id="theme-swatch" aria-hidden="true"></span>
             <select id="theme-select" class="theme-select"></select>
@@ -46,40 +46,40 @@
       </section>
 
       <section id="setup-panel">
-        <p class="setup-note">ESP32 USB · LoL veya CS2</p>
+        <p class="setup-note">ESP32 USB · LoL or CS2</p>
         <label class="check compact-check">
           <input type="checkbox" id="autostart" checked />
-          <span>Açılışta başlat</span>
+          <span>Launch at startup</span>
         </label>
-        <button type="button" class="primary" id="start-btn">Kur ve çalıştır</button>
+        <button type="button" class="primary" id="start-btn">Set up and run</button>
       </section>
 
       <section id="running-panel" class="hidden">
-        <p class="status-dot" id="status-dot">● Çalışıyor</p>
+        <p class="status-dot" id="status-dot">● Running</p>
 
         <div class="panel-section cs2-block">
           <div class="row-head">
-            <span class="section-label">CS2 ateş</span>
-            <button type="button" class="link-btn" data-reset-cs2-gunshot>Varsayılan</button>
+            <span class="section-label">CS2 gunshot</span>
+            <button type="button" class="link-btn" data-reset-cs2-gunshot>Default</button>
           </div>
           <div class="cs2-row">
-            <input type="color" id="cs2-gunshot-color" value="#FFB43C" title="Ateş rengi" />
+            <input type="color" id="cs2-gunshot-color" value="#FFB43C" title="Gunshot color" />
             <label class="check inline-check">
               <input type="checkbox" id="cs2-gunshot-random" checked />
-              <span>Rastgele</span>
+              <span>Random</span>
             </label>
             <label class="check inline-check cs2-random-vivid-check">
               <input type="checkbox" id="cs2-gunshot-random-vivid" checked />
-              <span>Canlı</span>
+              <span>Vivid</span>
             </label>
           </div>
         </div>
 
         <label class="check compact-check">
           <input type="checkbox" id="autostart-running" />
-          <span>Açılışta başlat</span>
+          <span>Launch at startup</span>
         </label>
-        <button type="button" class="ghost" id="hide-btn">Tepsiye gizle</button>
+        <button type="button" class="ghost" id="hide-btn">Hide to tray</button>
       </section>
 
       <p class="error hidden" id="error"></p>

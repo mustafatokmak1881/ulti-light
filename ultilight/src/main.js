@@ -29,28 +29,11 @@ let setupDone = false;
 let themes = [];
 let serialEverConnected = false;
 
-const USB_MSG_WAITING = "USB bağlı değil — Ulti Light cihazını bilgisayara takın.";
-const USB_MSG_DISCONNECTED = "Cihaz ayrıldı — Ulti Light'ı bilgisayara tekrar takın.";
-
-const ERROR_TR = {
-  "invalid color hex": "Geçersiz renk kodu.",
-  "failed to enqueue theme on serial port": "Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue brightness on serial port": "Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue idle brightness on serial port": "Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue effects brightness on serial port": "Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot color on serial port": "CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot random on serial port": "CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.",
-  "failed to enqueue CS2 gunshot vivid random on serial port": "CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.",
-  "database lock poisoned": "Veritabanı kilidi bozuldu.",
-};
-
-function translateError(msg) {
-  const raw = String(msg).replace(/^Error:\s*/i, "").trim();
-  return ERROR_TR[raw] ?? raw;
-}
+const USB_MSG_WAITING = "USB not connected — plug in your Ulti Light device.";
+const USB_MSG_DISCONNECTED = "Device disconnected — plug Ulti Light back in.";
 
 function showError(msg) {
-  errorEl.textContent = translateError(msg);
+  errorEl.textContent = String(msg).replace(/^Error:\s*/i, "").trim();
   errorEl.classList.remove("hidden");
 }
 
@@ -69,12 +52,12 @@ function syncUsbUi(connected) {
   }
 
   if (statusDot && setupDone) {
-    statusDot.textContent = connected ? "● Çalışıyor" : "● Cihaz bağlı değil";
+    statusDot.textContent = connected ? "● Running" : "● Device not connected";
     statusDot.classList.toggle("is-disconnected", !connected);
   }
 
   if (subtitle && setupDone) {
-    subtitle.textContent = connected ? "Arka planda" : "USB bekleniyor";
+    subtitle.textContent = connected ? "Running in background" : "Waiting for USB";
   }
 }
 
@@ -309,7 +292,7 @@ function bindCs2GunshotControls() {
 function showRunning(autostartEnabled, themeId) {
   setupPanel.classList.add("hidden");
   runningPanel.classList.remove("hidden");
-  subtitle.textContent = "Arka planda";
+  subtitle.textContent = "Running in background";
   autostartRunning.checked = autostartEnabled;
   syncThemeSelection(themeId);
   syncBrightnessUi();
@@ -336,7 +319,7 @@ async function refresh() {
     } else {
       setupPanel.classList.remove("hidden");
       runningPanel.classList.add("hidden");
-      subtitle.textContent = "Kurulum";
+      subtitle.textContent = "Setup";
     }
     await refreshSerialStatus();
   } catch (e) {

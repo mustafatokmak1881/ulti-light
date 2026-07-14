@@ -90,7 +90,7 @@ fn push_idle_theme_to_esp(serial: &AutoSerialPort, theme: u8) -> Result<(), Stri
     if serial.send_line_reliable(&line) {
         Ok(())
     } else {
-        Err("Tema ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err("Failed to send theme to ESP32. Check the USB connection.".into())
     }
 }
 
@@ -144,7 +144,7 @@ fn push_brightness_to_esp(serial: &AutoSerialPort) -> Result<(), String> {
     if serial.send_line_reliable(&idle) && serial.send_line_reliable(&fx) {
         Ok(())
     } else {
-        Err("Parlaklık ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err("Failed to send brightness to ESP32. Check the USB connection.".into())
     }
 }
 
@@ -182,13 +182,13 @@ fn push_cs2_gunshot_to_esp(serial: &AutoSerialPort, db: &AppDb) -> Result<(), St
     let random = load_cs2_gunshot_random(db);
     let vivid = load_cs2_gunshot_random_vivid(db);
     if !serial.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 gunshot color. Check the USB connection.".into());
     }
     if !serial.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 random gunshot setting. Check the USB connection.".into());
     }
     if !serial.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 vivid random setting. Check the USB connection.".into());
     }
     Ok(())
 }
@@ -296,7 +296,7 @@ fn set_idle_brightness(
     if serial.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("Bekleme parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err("Failed to send idle brightness. Check the USB connection.".into())
     }
 }
 
@@ -312,7 +312,7 @@ fn set_fx_brightness(
     if serial.0.send_line_reliable(&line) {
         Ok(l)
     } else {
-        Err("Oyun parlaklığı gönderilemedi. USB bağlantısını kontrol edin.".into())
+        Err("Failed to send game brightness. Check the USB connection.".into())
     }
 }
 
@@ -322,11 +322,11 @@ fn set_cs2_gunshot_color(
     serial: State<'_, AppSerial>,
     color_hex: String,
 ) -> Result<String, String> {
-    let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Geçersiz renk kodu.".to_string())?;
+    let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Invalid color code.".to_string())?;
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
     if !serial.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err("CS2 ateş rengi gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 gunshot color. Check the USB connection.".into());
     }
     Ok(hex)
 }
@@ -339,7 +339,7 @@ fn set_cs2_gunshot_random(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
     if !serial.0.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err("CS2 rastgele ateş ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 random gunshot setting. Check the USB connection.".into());
     }
     Ok(random)
 }
@@ -352,7 +352,7 @@ fn set_cs2_gunshot_random_vivid(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
     if !serial.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err("CS2 canlı rastgele ayarı gönderilemedi. USB bağlantısını kontrol edin.".into());
+        return Err("Failed to send CS2 vivid random setting. Check the USB connection.".into());
     }
     Ok(vivid)
 }
@@ -404,7 +404,7 @@ fn complete_setup(
     if autostart {
         app.autolaunch()
             .enable()
-            .map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
+            .map_err(|e| format!("Could not enable launch at startup: {e}"))?;
     } else {
         let _ = app.autolaunch().disable();
     }
@@ -417,10 +417,10 @@ fn complete_setup(
     match install_gsi_cfg() {
         Ok(report) => {
             for path in &report.paths {
-                eprintln!("[CS2] GSI cfg yazıldı: {}", path.display());
+                eprintln!("[CS2] GSI cfg written: {}", path.display());
             }
         }
-        Err(e) => eprintln!("[CS2] GSI cfg kurulamadı (CS2 yoksa normal): {e}"),
+        Err(e) => eprintln!("[CS2] GSI cfg install failed (OK if CS2 is not installed): {e}"),
     }
     ensure_bridge_running(&state, serial.0.clone());
     push_idle_theme_to_esp(&serial.0, idle_theme)?;
@@ -435,9 +435,9 @@ fn complete_setup(
 #[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
-        app.autolaunch().enable().map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
+        app.autolaunch().enable().map_err(|e| format!("Could not enable launch at startup: {e}"))?;
     } else {
-        app.autolaunch().disable().map_err(|e| format!("Açılışta başlat kapatılamadı: {e}"))?;
+        app.autolaunch().disable().map_err(|e| format!("Could not disable launch at startup: {e}"))?;
     }
     Ok(())
 }
@@ -445,27 +445,27 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        win.show().map_err(|e| format!("Pencere gösterilemedi: {e}"))?;
-        win.set_focus().map_err(|e| format!("Pencere odaklanamadı: {e}"))?;
+        win.show().map_err(|e| format!("Could not show window: {e}"))?;
+        win.set_focus().map_err(|e| format!("Could not focus window: {e}"))?;
         let _ = win.emit("settings-opened", ());
     }
     Ok(())
 }
 
 fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = MenuItem::with_id(app, "settings", "Ayarlar", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &quit])?;
 
     let icon = app
         .default_window_icon()
         .cloned()
-        .ok_or_else(|| "Uygulama simgesi bulunamadı.".to_string())?;
+        .ok_or_else(|| "App icon not found.".to_string())?;
 
     TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .tooltip("Ulti Light — arka planda çalışıyor")
+        .tooltip("Ulti Light — running in the background")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = show_main_window(app.clone());
@@ -543,7 +543,7 @@ pub fn run() {
                 match install_gsi_cfg() {
                     Ok(report) => {
                         for path in &report.paths {
-                            eprintln!("[CS2] GSI cfg güncellendi: {}", path.display());
+                            eprintln!("[CS2] GSI cfg updated: {}", path.display());
                         }
                     }
                     Err(e) => eprintln!("[CS2] GSI cfg: {e}"),
