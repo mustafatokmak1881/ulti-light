@@ -1,4 +1,4 @@
-//! BLE boot/advertise aşamaları — USB serial üzerinden her zaman görünür (println).
+//! BLE boot/advertise stages — always visible over USB serial (println).
 
 use esp_println::println;
 

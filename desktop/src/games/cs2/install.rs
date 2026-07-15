@@ -17,7 +17,7 @@ pub fn install_gsi_cfg() -> Result<GsiInstallReport, String> {
     let dirs = discover_cs2_cfg_dirs();
     if dirs.is_empty() {
         return Err(
-            "Counter-Strike 2 cfg klasörü bulunamadı. Steam ve CS2 kurulu olduğundan emin olun."
+            "Counter-Strike 2 cfg folder not found. Make sure Steam and CS2 are installed."
                 .into(),
         );
     }

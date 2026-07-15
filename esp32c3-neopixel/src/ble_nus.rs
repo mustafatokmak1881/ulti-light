@@ -71,17 +71,17 @@ struct NusService {
 type EspController<'d> = ExternalController<BleConnector<'d>, 20>;
 
 pub async fn run<'d>(connector: BleConnector<'d>) {
-    ble_trace::stage("1/9 run() basladi");
+    ble_trace::stage("1/9 run() started");
 
     let controller: EspController<'_> = ExternalController::new(connector);
     ble_trace::ok("2/9 BleConnector -> ExternalController");
 
     let address = Address::random([0x4c, 0x54, 0x49, 0x55, 0x4c, 0xff]);
-    println!("[ble][stage] 3/9 rastgele BLE adresi: {:?}", address);
+    println!("[ble][stage] 3/9 random BLE address: {:?}", address);
 
     let mut resources: HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX> =
         HostResources::new();
-    ble_trace::ok("4/9 HostResources hazir");
+    ble_trace::ok("4/9 HostResources ready");
 
     let stack = trouble_host::new(controller, &mut resources).set_random_address(address);
     ble_trace::ok("5/9 trouble_host::new + set_random_address");
@@ -91,25 +91,25 @@ pub async fn run<'d>(connector: BleConnector<'d>) {
         runner,
         ..
     } = stack.build();
-    ble_trace::ok("6/9 stack.build() — runner + peripheral hazir");
+    ble_trace::ok("6/9 stack.build() — runner + peripheral ready");
 
     let server = match Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
         name: DEVICE_NAME,
         appearance: &appearance::power_device::GENERIC_POWER_DEVICE,
     })) {
         Ok(s) => {
-            ble_trace::ok("7/9 GATT NUS sunucusu olusturuldu");
+            ble_trace::ok("7/9 GATT NUS server created");
             s
         }
         Err(e) => {
-            println!("[ble][fail] 7/9 GATT sunucu hatasi: {:?}", e);
+            println!("[ble][fail] 7/9 GATT server error: {:?}", e);
             return;
         }
     };
 
-    ble_trace::stage("8/9 runner + advertise dongusu basliyor");
+    ble_trace::stage("8/9 runner + advertise loop starting");
     let _ = join(ble_task(runner), advertise_loop(&mut peripheral, &server)).await;
-    ble_trace::warn("9/9 run() beklenmedik sekilde bitti");
+    ble_trace::warn("9/9 run() ended unexpectedly");
 }
 
 async fn advertise_loop<'values, 'server, C: Controller>(
@@ -119,18 +119,18 @@ async fn advertise_loop<'values, 'server, C: Controller>(
     let mut round: u32 = 0;
     loop {
         round = round.wrapping_add(1);
-        println!("[ble][stage] adv tur #{}: advertise() cagriliyor", round);
+        println!("[ble][stage] adv round #{}: calling advertise()", round);
 
         match advertise(peripheral, server, round).await {
             Ok(AdvOutcome::Connected(conn)) => {
                 BLE_LINK_UP.store(true, Ordering::Relaxed);
-                println!("[ble][ok] adv tur #{}: merkez baglandi", round);
+                println!("[ble][ok] adv round #{}: central connected", round);
                 let a = gatt_events_task(&server, &conn);
                 let b = tx_notify_task(&server, &conn);
                 select(a, b).await;
                 BLE_LINK_UP.store(false, Ordering::Relaxed);
                 println!(
-                    "[ble][warn] adv tur #{}: baglanti koptu, yeniden yayin",
+                    "[ble][warn] adv round #{}: connection dropped, re-advertising",
                     round
                 );
                 // Brief gap helps the controller settle before re-advertise.
@@ -138,12 +138,12 @@ async fn advertise_loop<'values, 'server, C: Controller>(
             }
             Ok(AdvOutcome::Refresh) => {
                 println!(
-                    "[ble][ok] adv tur #{}: {}s yenileme — yayin yeniden basliyor",
+                    "[ble][ok] adv round #{}: {}s refresh — advertising restarting",
                     round, ADV_REFRESH_SECS
                 );
             }
             Err(e) => {
-                println!("[ble][fail] adv tur #{}: hata -> {:?}", round, e);
+                println!("[ble][fail] adv round #{}: error -> {:?}", round, e);
                 Timer::after_secs(2).await;
             }
         }
@@ -156,17 +156,17 @@ enum AdvOutcome<'values, 'server> {
 }
 
 async fn ble_task<C: Controller, P: PacketPool>(mut runner: Runner<'_, C, P>) {
-    ble_trace::stage("runner gorevi basladi");
+    ble_trace::stage("runner task started");
     let mut ticks: u32 = 0;
     loop {
         ticks = ticks.wrapping_add(1);
         if ticks == 1 {
-            ble_trace::ok("runner ilk run() — HCI aktif olmali");
+            ble_trace::ok("runner first run() — HCI should be active");
         } else if ticks % 100 == 0 {
             println!("[ble][stage] runner.run() tick #{}", ticks);
         }
         if let Err(e) = runner.run().await {
-            println!("[ble][fail] runner hatasi (tick #{}): {:?}", ticks, e);
+            println!("[ble][fail] runner error (tick #{}): {:?}", ticks, e);
             Timer::after_secs(1).await;
         }
     }
@@ -177,7 +177,7 @@ async fn advertise<'values, 'server, C: Controller>(
     server: &'server Server<'values>,
     round: u32,
 ) -> Result<AdvOutcome<'values, 'server>, BleHostError<C::Error>> {
-    println!("[ble][stage] adv #{}: reklam paketi hazirlaniyor", round);
+    println!("[ble][stage] adv #{}: preparing advertisement packet", round);
 
     let mut advertiser_data = [0u8; 31];
     let len = match AdStructure::encode_slice(
@@ -189,7 +189,7 @@ async fn advertise<'values, 'server, C: Controller>(
     ) {
         Ok(n) => n,
         Err(e) => {
-            println!("[ble][fail] adv #{}: encode_slice hatasi: {:?}", round, e);
+            println!("[ble][fail] adv #{}: encode_slice error: {:?}", round, e);
             return Err(e.into());
         }
     };
@@ -202,12 +202,12 @@ async fn advertise<'values, 'server, C: Controller>(
     ) {
         Ok(n) => n,
         Err(e) => {
-            println!("[ble][fail] adv #{}: scan_data encode hatasi: {:?}", round, e);
+            println!("[ble][fail] adv #{}: scan_data encode error: {:?}", round, e);
             return Err(e.into());
         }
     };
     println!(
-        "[ble][ok] adv #{}: reklam {} bayt, scan rsp {} bayt",
+        "[ble][ok] adv #{}: advertisement {} bytes, scan rsp {} bytes",
         round, len, scan_len
     );
 
@@ -231,17 +231,17 @@ async fn advertise<'values, 'server, C: Controller>(
     {
         Ok(a) => a,
         Err(e) => {
-            println!("[ble][fail] adv #{}: advertise() hatasi: {:?}", round, e);
+            println!("[ble][fail] adv #{}: advertise() error: {:?}", round, e);
             return Err(e);
         }
     };
 
     println!(
-        "[ble][ok] adv #{}: YAYINDA — Windows'ta '{}' gorunmeli ({}–{} ms)",
+        "[ble][ok] adv #{}: ADVERTISING — '{}' should appear on Windows ({}–{} ms)",
         round, DEVICE_NAME, ADV_INTERVAL_MIN_MS, ADV_INTERVAL_MAX_MS
     );
     println!(
-        "[ble][stage] adv #{}: baglanti bekleniyor (max {}s, sonra yenile)...",
+        "[ble][stage] adv #{}: waiting for connection (max {}s, then refresh)...",
         round, ADV_REFRESH_SECS
     );
 
@@ -254,23 +254,23 @@ async fn advertise<'values, 'server, C: Controller>(
     {
         Either::First(Ok(c)) => c,
         Either::First(Err(e)) => {
-            println!("[ble][fail] adv #{}: accept() hatasi: {:?}", round, e);
+            println!("[ble][fail] adv #{}: accept() error: {:?}", round, e);
             return Err(BleHostError::BleHost(e));
         }
         Either::Second(_) => {
             return Ok(AdvOutcome::Refresh);
         }
     };
-    println!("[ble][ok] adv #{}: accept() tamam", round);
+    println!("[ble][ok] adv #{}: accept() done", round);
 
     let conn = match conn.with_attribute_server(server) {
         Ok(c) => c,
         Err(e) => {
-            println!("[ble][fail] adv #{}: GATT attach hatasi: {:?}", round, e);
+            println!("[ble][fail] adv #{}: GATT attach error: {:?}", round, e);
             return Err(BleHostError::BleHost(e));
         }
     };
-    println!("[ble][ok] adv #{}: GATT sunucu baglandi", round);
+    println!("[ble][ok] adv #{}: GATT server connected", round);
     Ok(AdvOutcome::Connected(conn))
 }
 
@@ -278,7 +278,7 @@ async fn gatt_events_task<P: PacketPool>(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, P>,
 ) -> Result<(), Error> {
-    ble_trace::stage("gatt_events_task basladi");
+    ble_trace::stage("gatt_events_task started");
     let rx_handle = server.nus.rx.handle;
     let reason = loop {
         match conn.next().await {
@@ -288,7 +288,7 @@ async fn gatt_events_task<P: PacketPool>(
                     GattEvent::Write(write) if write.handle() == rx_handle => {
                         let n = write.data().len();
                         if n > 0 {
-                            println!("[ble][stage] NUS RX: {} bayt", n);
+                            println!("[ble][stage] NUS RX: {} bytes", n);
                         }
                         for &b in write.data() {
                             let _ = BLE_RX.try_send(b);
@@ -300,13 +300,13 @@ async fn gatt_events_task<P: PacketPool>(
                     Ok(reply) => {
                         let _ = reply.send().await;
                     }
-                    Err(e) => println!("[ble][warn] gatt reply hatasi: {:?}", e),
+                    Err(e) => println!("[ble][warn] gatt reply error: {:?}", e),
                 }
             }
             _ => {}
         }
     };
-    println!("[ble][warn] gatt baglanti kapandi: {:?}", reason);
+    println!("[ble][warn] gatt connection closed: {:?}", reason);
     Ok(())
 }
 
@@ -314,16 +314,16 @@ async fn tx_notify_task<P: PacketPool>(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, P>,
 ) {
-    ble_trace::stage("tx_notify_task basladi");
+    ble_trace::stage("tx_notify_task started");
     let tx = server.nus.tx;
     loop {
         let payload = BLE_TX.receive().await;
-        println!("[ble][stage] NUS TX: {} bayt gonderiliyor", payload.len());
+        println!("[ble][stage] NUS TX: sending {} bytes", payload.len());
         for chunk in payload.as_slice().chunks(NUS_PAYLOAD) {
             let mut frame = [0u8; NUS_PAYLOAD];
             frame[..chunk.len()].copy_from_slice(chunk);
             if tx.notify(conn, &frame).await.is_err() {
-                ble_trace::fail("NUS TX notify basarisiz");
+                ble_trace::fail("NUS TX notify failed");
                 return;
             }
         }

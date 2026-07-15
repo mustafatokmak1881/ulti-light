@@ -99,10 +99,10 @@ fn save_idle_theme(db: &AppDb, theme: u8) -> Result<(), String> {
 
 fn device_send_err(transport: TransportKind) -> String {
     match transport {
-        TransportKind::Usb => "ESP32'ye gönderilemedi. USB bağlantısını kontrol edin.".into(),
-        TransportKind::Ble => "ESP32'ye gönderilemedi. Bluetooth bağlantısını kontrol edin.".into(),
+        TransportKind::Usb => "Could not send to the ESP32. Check the USB connection.".into(),
+        TransportKind::Ble => "Could not send to the ESP32. Check the Bluetooth connection.".into(),
         TransportKind::None => {
-            "Cihaz bağlı değil. USB takın veya Bluetooth ile Ulti Light'ı eşleştirin.".into()
+            "Device not connected. Plug in USB or pair Ulti Light over Bluetooth.".into()
         }
     }
 }
@@ -349,7 +349,7 @@ fn set_cs2_gunshot_color(
     link: State<'_, AppLink>,
     color_hex: String,
 ) -> Result<String, String> {
-    let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Geçersiz renk kodu.".to_string())?;
+    let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Invalid color code.".to_string())?;
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
     if !link.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
@@ -431,7 +431,7 @@ fn complete_setup(
     if autostart {
         app.autolaunch()
             .enable()
-            .map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
+            .map_err(|e| format!("Could not enable launch at startup: {e}"))?;
     } else {
         let _ = app.autolaunch().disable();
     }
@@ -444,10 +444,10 @@ fn complete_setup(
     match install_gsi_cfg() {
         Ok(report) => {
             for path in &report.paths {
-                eprintln!("[CS2] GSI cfg yazıldı: {}", path.display());
+                eprintln!("[CS2] GSI cfg written: {}", path.display());
             }
         }
-        Err(e) => eprintln!("[CS2] GSI cfg kurulamadı (CS2 yoksa normal): {e}"),
+        Err(e) => eprintln!("[CS2] GSI cfg install failed (normal if CS2 is not installed): {e}"),
     }
     ensure_bridge_running(&state, link.0.clone());
     push_idle_theme_to_esp(&link.0, idle_theme)?;
@@ -462,9 +462,9 @@ fn complete_setup(
 #[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
-        app.autolaunch().enable().map_err(|e| format!("Açılışta başlatılamadı: {e}"))?;
+        app.autolaunch().enable().map_err(|e| format!("Could not enable launch at startup: {e}"))?;
     } else {
-        app.autolaunch().disable().map_err(|e| format!("Açılışta başlat kapatılamadı: {e}"))?;
+        app.autolaunch().disable().map_err(|e| format!("Could not disable launch at startup: {e}"))?;
     }
     Ok(())
 }
@@ -472,27 +472,27 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        win.show().map_err(|e| format!("Pencere gösterilemedi: {e}"))?;
-        win.set_focus().map_err(|e| format!("Pencere odaklanamadı: {e}"))?;
+        win.show().map_err(|e| format!("Could not show window: {e}"))?;
+        win.set_focus().map_err(|e| format!("Could not focus window: {e}"))?;
         let _ = win.emit("settings-opened", ());
     }
     Ok(())
 }
 
 fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = MenuItem::with_id(app, "settings", "Ayarlar", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &quit])?;
 
     let icon = app
         .default_window_icon()
         .cloned()
-        .ok_or_else(|| "Uygulama simgesi bulunamadı.".to_string())?;
+        .ok_or_else(|| "Application icon not found.".to_string())?;
 
     TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .tooltip("Ulti Light — arka planda çalışıyor")
+        .tooltip("Ulti Light — running in the background")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = show_main_window(app.clone());
@@ -571,7 +571,7 @@ pub fn run() {
                 match install_gsi_cfg() {
                     Ok(report) => {
                         for path in &report.paths {
-                            eprintln!("[CS2] GSI cfg güncellendi: {}", path.display());
+                            eprintln!("[CS2] GSI cfg updated: {}", path.display());
                         }
                     }
                     Err(e) => eprintln!("[CS2] GSI cfg: {e}"),

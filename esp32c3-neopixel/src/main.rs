@@ -87,23 +87,23 @@ async fn main(_spawner: Spawner) {
     usb_tx::write_boot_banner(&mut serial);
     let (mut usb_rx, mut usb_tx) = serial.split();
 
-    ble_trace::stage("main: USB hazir, BLE baslatiliyor");
+    ble_trace::stage("main: USB ready, starting BLE");
     let bluetooth = peripherals.BT;
     let connector = match BleConnector::new(bluetooth, Default::default()) {
         Ok(c) => {
-            ble_trace::ok("main: BleConnector::new basarili");
+            ble_trace::ok("main: BleConnector::new succeeded");
             c
         }
         Err(e) => {
-            ble_trace::fail("main: BleConnector::new BASARISIZ — BLE calismaz");
-            println!("[ble][fail] BleConnector hata: {:?}", e);
+            ble_trace::fail("main: BleConnector::new FAILED — BLE will not work");
+            println!("[ble][fail] BleConnector error: {:?}", e);
             loop {
                 idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
             }
         }
     };
 
-    ble_trace::stage("main: join(device_loop, ble_nus::run) basliyor");
+    ble_trace::stage("main: join(device_loop, ble_nus::run) starting");
     join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
 }
 
@@ -124,7 +124,7 @@ where
     Timer::after_millis(350).await;
     clear_leds(led);
     Timer::after_millis(100).await;
-    println!("[neopixel] boot LED testi tamam (kirmizi->yesil->mavi->kapali)");
+    println!("[neopixel] boot LED test done (red->green->blue->off)");
 }
 
 /// Blocking `embedded_io::Read::read` on USB-JTAG spins forever when the FIFO is empty.
@@ -185,7 +185,7 @@ where
     let mut idle = IdleAnimator::new();
     let delay = Delay::new();
     idle.render(led);
-    ble_trace::ok("main: device_loop basladi (USB + BLE RX)");
+    ble_trace::ok("main: device_loop started (USB + BLE RX)");
 
     loop {
         while let Ok(byte) = ble_nus::BLE_RX.try_receive() {

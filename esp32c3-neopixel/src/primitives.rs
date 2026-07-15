@@ -212,7 +212,7 @@ where
 }
 
 /// Miss Fortune **Double Up (Q)** — 2 fast random-color strikes (bouncing bullet: first target → ricochet).
-/// Toplam ~170 ms.
+/// Total duration: ~170 ms.
 pub fn run_mf_double_up<W, F>(
     led: &mut W,
     delay: &Delay,

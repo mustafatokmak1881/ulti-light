@@ -165,7 +165,7 @@ fn ble_runtime(
 
     rt.block_on(async move {
         BLE_RUNTIME_LOG.call_once(|| {
-            eprintln!("[ble] Bluetooth arka plan görevi başladı — ULTI-LIGHT aranıyor.");
+            eprintln!("[ble] Bluetooth background task started — looking for ULTI-LIGHT.");
         });
         loop {
             connected.store(false, Ordering::Relaxed);
@@ -189,7 +189,7 @@ fn ble_runtime(
                             let _ = peripheral.disconnect().await;
                         }
                     } else {
-                        eprintln!("[ble] Bağlantı veya el sıkışma başarısız.");
+                        eprintln!("[ble] Connection or handshake failed.");
                         BlePhase::Failed.store(&phase);
                         let _ = peripheral.disconnect().await;
                     }
@@ -206,7 +206,7 @@ fn ble_runtime(
                 }
                 FindOutcome::NotFound { devices_seen } => {
                     eprintln!(
-                        "[ble] Tarama tamamlandı — {devices_seen} BLE cihazı görüldü, ULTI-LIGHT yok."
+                        "[ble] Scan complete — {devices_seen} BLE devices seen, no ULTI-LIGHT."
                     );
                     BlePhase::NotFound.store(&phase);
                     tokio::time::sleep(Duration::from_millis(2_000)).await;
@@ -264,11 +264,11 @@ async fn find_device() -> FindOutcome {
     };
 
     let adapter_info = adapter.adapter_info().await.unwrap_or_else(|_| "?".into());
-    eprintln!("[ble] Tarama başlıyor (adaptör: {adapter_info})");
+    eprintln!("[ble] Scan starting (adapter: {adapter_info})");
 
     // Scan all devices; Windows often omits service UUIDs in advertisements.
     if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
-        eprintln!("[ble] Tarama başlatılamadı: {e}");
+        eprintln!("[ble] Could not start scan: {e}");
         return FindOutcome::ScanFailed;
     }
 
@@ -282,7 +282,7 @@ async fn find_device() -> FindOutcome {
         let peripherals = match adapter.peripherals().await {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("[ble] Cihaz listesi okunamadı: {e}");
+                eprintln!("[ble] Could not read device list: {e}");
                 let _ = adapter.stop_scan().await;
                 return FindOutcome::ScanFailed;
             }
@@ -305,8 +305,8 @@ async fn find_device() -> FindOutcome {
             let service_match = props.services.iter().any(|u| *u == NUS_SERVICE_UUID);
             if name_match || service_match {
                 eprintln!(
-                    "[ble] ULTI-LIGHT adayı bulundu: {:?}",
-                    props.local_name.as_deref().unwrap_or("(isimsiz)")
+                    "[ble] ULTI-LIGHT candidate found: {:?}",
+                    props.local_name.as_deref().unwrap_or("(unnamed)")
                 );
                 found = Some(p);
                 break;
@@ -318,9 +318,9 @@ async fn find_device() -> FindOutcome {
         ticks += 1;
         if ticks % 5 == 0 {
             eprintln!(
-                "[ble] Tarama sürüyor… şu an {max_devices} cihaz, örnek isimler: {}",
+                "[ble] Scan in progress… {max_devices} devices so far, sample names: {}",
                 if sample_names.is_empty() {
-                    "(henüz yok)".into()
+                    "(none yet)".into()
                 } else {
                     sample_names.join(", ")
                 }
@@ -334,7 +334,7 @@ async fn find_device() -> FindOutcome {
         return FindOutcome::Found(adapter, p);
     }
     if !sample_names.is_empty() {
-        eprintln!("[ble] Görülen cihaz isimleri: {}", sample_names.join(", "));
+        eprintln!("[ble] Device names seen: {}", sample_names.join(", "));
     }
     FindOutcome::NotFound {
         devices_seen: max_devices,

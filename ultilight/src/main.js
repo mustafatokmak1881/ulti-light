@@ -34,19 +34,19 @@ let serialEverConnected = false;
 let lastTransport = "none";
 
 const DEVICE_MSG_WAITING =
-  "Ulti Light aranıyor — önce Bluetooth, USB yedek olarak kullanılır.";
+  "Looking for Ulti Light — Bluetooth first, USB used as fallback.";
 const DEVICE_MSG_DISCONNECTED =
-  "Cihaz ayrıldı — Bluetooth yeniden bağlanıyor veya USB yedeğini kontrol edin.";
+  "Device disconnected — reconnecting Bluetooth or check the USB fallback.";
 const BLE_MSG = {
-  scanning: "Bluetooth taranıyor — Ulti Light cihazı aranıyor…",
-  connecting: "Ulti Light bulundu — Bluetooth bağlantısı kuruluyor…",
-  not_found: "Bluetooth taraması bitti — Ulti Light bulunamadı. USB yedek olarak kullanılabilir.",
-  failed: "Bluetooth taraması veya bağlantısı başarısız — yeniden deneniyor…",
-  unavailable: "Bluetooth kapalı veya adaptör yok — Windows Ayarlar'dan Bluetooth'u açın.",
-  idle: "Bluetooth taraması hazırlanıyor…",
+  scanning: "Scanning Bluetooth — looking for the Ulti Light device…",
+  connecting: "Ulti Light found — establishing Bluetooth connection…",
+  not_found: "Bluetooth scan finished — Ulti Light not found. USB can be used as fallback.",
+  failed: "Bluetooth scan or connection failed — retrying…",
+  unavailable: "Bluetooth is off or no adapter is available — turn on Bluetooth in Windows Settings.",
+  idle: "Preparing Bluetooth scan…",
 };
 const USB_MSG = {
-  fallback: "USB yedek — Bluetooth bulunamazsa kullanılır.",
+  fallback: "USB fallback — used if Bluetooth is not found.",
 };
 
 const TRANSPORT_LABEL = {
@@ -55,25 +55,8 @@ const TRANSPORT_LABEL = {
   none: "",
 };
 
-const ERROR_TR = {
-  "invalid color hex": "Geçersiz renk kodu.",
-  "failed to enqueue theme on serial port": "Tema ESP32'ye gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue brightness on serial port": "Parlaklık ESP32'ye gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue idle brightness on serial port": "Bekleme parlaklığı gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue effects brightness on serial port": "Oyun parlaklığı gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue CS2 gunshot color on serial port": "CS2 ateş rengi gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue CS2 gunshot random on serial port": "CS2 rastgele ateş ayarı gönderilemedi. Bağlantıyı kontrol edin.",
-  "failed to enqueue CS2 gunshot vivid random on serial port": "CS2 canlı rastgele ayarı gönderilemedi. Bağlantıyı kontrol edin.",
-  "database lock poisoned": "Veritabanı kilidi bozuldu.",
-};
-
-function translateError(msg) {
-  const raw = String(msg).replace(/^Error:\s*/i, "").trim();
-  return ERROR_TR[raw] ?? raw;
-}
-
 function showError(msg) {
-  errorEl.textContent = translateError(msg);
+  errorEl.textContent = String(msg).replace(/^Error:\s*/i, "").trim();
   errorEl.classList.remove("hidden");
 }
 
@@ -117,7 +100,7 @@ function deviceBannerMessage(status) {
   }
   if (blePhase === "not_found") {
     if (usbConnected) {
-      return { text: `${BLE_MSG.not_found} USB bağlı — yedek olarak kullanılıyor.`, tone: "info" };
+      return { text: `${BLE_MSG.not_found} USB connected — being used as fallback.`, tone: "info" };
     }
     return { text: BLE_MSG.not_found, tone: "warn" };
   }
@@ -141,30 +124,30 @@ function statusDotLabel(status) {
   const { connected = false, transport = "none", ble_phase: blePhase = "idle" } = status ?? {};
   if (connected) {
     const via = TRANSPORT_LABEL[transport] ?? transport;
-    return via ? `● Çalışıyor (${via})` : "● Çalışıyor";
+    return via ? `● Running (${via})` : "● Running";
   }
-  if (blePhase === "scanning") return "● Bluetooth taranıyor";
-  if (blePhase === "connecting") return "● Bluetooth bağlanıyor";
-  if (blePhase === "failed") return "● Bluetooth hatası";
-  if (blePhase === "unavailable") return "● Bluetooth kapalı";
-  if (blePhase === "not_found") return "● Cihaz bulunamadı";
-  return "● Cihaz bağlı değil";
+  if (blePhase === "scanning") return "● Scanning Bluetooth";
+  if (blePhase === "connecting") return "● Connecting Bluetooth";
+  if (blePhase === "failed") return "● Bluetooth error";
+  if (blePhase === "unavailable") return "● Bluetooth off";
+  if (blePhase === "not_found") return "● Device not found";
+  return "● Device not connected";
 }
 
 function subtitleLabel(status) {
   const { connected = false, usb_connected: usbConnected = false, ble_phase: blePhase = "idle", transport = "none" } =
     status ?? {};
-  if (!setupDone) return "Kurulum";
-  if (connected && transport === "ble") return "Bluetooth üzerinden";
-  if (connected) return "Arka planda";
-  if (blePhase === "scanning") return "Bluetooth taranıyor";
-  if (blePhase === "connecting") return "Bluetooth bağlanıyor";
-  if (blePhase === "failed") return "Bluetooth yeniden deneniyor";
-  if (blePhase === "unavailable") return "Bluetooth kapalı";
-  if (blePhase === "not_found" && usbConnected) return "USB yedek bağlantı";
-  if (blePhase === "not_found") return "Cihaz aranıyor";
-  if (usbConnected) return "Bluetooth bekleniyor";
-  return "Bluetooth veya USB bekleniyor";
+  if (!setupDone) return "Setup";
+  if (connected && transport === "ble") return "Connected over Bluetooth";
+  if (connected) return "Running in background";
+  if (blePhase === "scanning") return "Scanning Bluetooth";
+  if (blePhase === "connecting") return "Connecting Bluetooth";
+  if (blePhase === "failed") return "Retrying Bluetooth";
+  if (blePhase === "unavailable") return "Bluetooth off";
+  if (blePhase === "not_found" && usbConnected) return "USB fallback connection";
+  if (blePhase === "not_found") return "Looking for device";
+  if (usbConnected) return "Waiting for Bluetooth";
+  return "Waiting for Bluetooth or USB";
 }
 
 function usbConnectionLabel(status) {
@@ -175,42 +158,42 @@ function usbConnectionLabel(status) {
   } = status ?? {};
 
   if (usbConnected && transport === "usb" && connected) {
-    return { text: "Bağlı (yedek)", tone: "ok" };
+    return { text: "Connected (fallback)", tone: "ok" };
   }
   if (usbConnected && transport === "ble") {
-    return { text: "Bağlı — kullanılmıyor", tone: "idle" };
+    return { text: "Connected — not in use", tone: "idle" };
   }
   if (usbConnected) {
-    return { text: "Bağlı — Bluetooth bekleniyor", tone: "info" };
+    return { text: "Connected — waiting for Bluetooth", tone: "info" };
   }
-  return { text: "Yedek — takılı değil", tone: "idle" };
+  return { text: "Fallback — not plugged in", tone: "idle" };
 }
 
 function bleConnectionLabel(status) {
   const { connected = false, transport = "none", ble_phase: blePhase = "idle" } = status ?? {};
 
   if (transport === "ble" && connected) {
-    return { text: "Bağlı — aktif", tone: "ok" };
+    return { text: "Connected — active", tone: "ok" };
   }
   if (blePhase === "connected") {
-    return { text: "Bağlı — aktif", tone: "ok" };
+    return { text: "Connected — active", tone: "ok" };
   }
   if (blePhase === "scanning") {
-    return { text: "Taranıyor…", tone: "scan" };
+    return { text: "Scanning…", tone: "scan" };
   }
   if (blePhase === "connecting") {
-    return { text: "Bağlanıyor…", tone: "scan" };
+    return { text: "Connecting…", tone: "scan" };
   }
   if (blePhase === "failed") {
-    return { text: "Tarama/bağlantı hatası — yeniden deneniyor", tone: "warn" };
+    return { text: "Scan/connection error — retrying", tone: "warn" };
   }
   if (blePhase === "unavailable") {
-    return { text: "Bluetooth kapalı veya adaptör yok", tone: "warn" };
+    return { text: "Bluetooth off or no adapter", tone: "warn" };
   }
   if (blePhase === "not_found") {
-    return { text: "Tarama bitti — cihaz bulunamadı", tone: "warn" };
+    return { text: "Scan finished — device not found", tone: "warn" };
   }
-  return { text: "Hazırlanıyor…", tone: "idle" };
+  return { text: "Preparing…", tone: "idle" };
 }
 
 function applyConnectionState(el, { text, tone }) {
@@ -521,7 +504,7 @@ async function refresh() {
     } else {
       setupPanel.classList.remove("hidden");
       runningPanel.classList.add("hidden");
-      subtitle.textContent = "Kurulum";
+      subtitle.textContent = "Setup";
     }
     await refreshSerialStatus();
   } catch (e) {
