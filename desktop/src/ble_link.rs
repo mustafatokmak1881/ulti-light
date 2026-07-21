@@ -13,7 +13,7 @@ use btleplug::api::{
     WriteType,
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use uuid::{Uuid, uuid};
 
 /// A single notification stream reused for a connection's whole lifetime.
@@ -451,19 +451,31 @@ async fn session_loop(
             }
         }
 
-        let wait = if wrote {
-            Duration::from_millis(1)
-        } else {
-            Duration::from_millis(25)
-        };
-        match tokio::time::timeout(wait, notify.next()).await {
-            Ok(Some(n)) if n.uuid == tx_char.uuid => {
-                // Drain device TX notifications so the stack does not stall.
-                decoder.push_bytes(&n.value, device_input);
+        // Drain EVERY notification already buffered, not just one. Reading a
+        // single notification per loop let btleplug's buffer back up, so motion
+        // played out seconds late until the user paused and it caught up.
+        let mut got_any = false;
+        while let Some(item) = notify.next().now_or_never() {
+            match item {
+                Some(n) if n.uuid == tx_char.uuid => {
+                    decoder.push_bytes(&n.value, device_input);
+                    got_any = true;
+                }
+                Some(_) => {}
+                None => return Err(()),
             }
-            Ok(Some(_)) => {}
-            Ok(None) => return Err(()),
-            Err(_) => {}
+        }
+
+        // Nothing pending in either direction: block briefly so we don't spin.
+        if !wrote && !got_any {
+            match tokio::time::timeout(Duration::from_millis(25), notify.next()).await {
+                Ok(Some(n)) if n.uuid == tx_char.uuid => {
+                    decoder.push_bytes(&n.value, device_input);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(()),
+                Err(_) => {}
+            }
         }
     }
 }
