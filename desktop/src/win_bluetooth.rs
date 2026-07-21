@@ -42,7 +42,7 @@ enum RadioEnableResult {
 #[cfg(windows)]
 fn try_enable_bluetooth_radio() -> Result<RadioEnableResult, String> {
     use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     // WinRT radio APIs need COM on this thread.
     unsafe {

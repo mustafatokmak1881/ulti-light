@@ -4,7 +4,7 @@ use super::effects;
 use super::gunshot;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 pub fn run_cs2_command<W, F>(
     slot: u8,

@@ -945,6 +945,7 @@ dependencies = [
  "embassy-futures",
  "embassy-sync 0.7.2",
  "embassy-time",
+ "embedded-hal 1.0.0",
  "embedded-io 0.6.1",
  "esp-alloc",
  "esp-backtrace",
@@ -956,6 +957,7 @@ dependencies = [
  "fugit",
  "heapless 0.9.3",
  "log",
+ "mpu6050-driver",
  "nb 1.1.0",
  "rgb",
  "smart-leds",
@@ -1255,6 +1257,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "linked_list_allocator"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1308,6 +1316,16 @@ name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
+
+[[package]]
+name = "mpu6050-driver"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d75fdcda7660cc3a6ae92801faad4ef0cb7d8f833635ca189112af894cf52ffe"
+dependencies = [
+ "embedded-hal 1.0.0",
+ "libm",
+]
 
 [[package]]
 name = "nb"

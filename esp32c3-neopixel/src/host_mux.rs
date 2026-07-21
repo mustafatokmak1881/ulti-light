@@ -14,6 +14,12 @@ impl<'a, 'd> MuxTx<'a, 'd> {
     pub fn new(usb: &'a mut UsbSerialJtagTx<'d, Blocking>) -> Self {
         Self { usb }
     }
+
+    pub fn send(&mut self, buf: &[u8]) {
+        // BLE first so wall-powered + phone still gets replies if USB FIFO stalls.
+        crate::ble_nus::queue_tx(buf);
+        let _ = usb_tx::write_nb(self.usb, buf);
+    }
 }
 
 impl ErrorType for MuxTx<'_, '_> {
@@ -22,9 +28,7 @@ impl ErrorType for MuxTx<'_, '_> {
 
 impl Write for MuxTx<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        // BLE first so wall-powered + phone still gets replies if USB FIFO stalls.
-        crate::ble_nus::queue_tx(buf);
-        let _ = usb_tx::write_nb(self.usb, buf);
+        self.send(buf);
         Ok(buf.len())
     }
 

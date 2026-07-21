@@ -4,12 +4,7 @@ use serde_json::Value;
 use super::helpers::{ability_block, active_player_champion_name};
 
 /// These ids appear in most Riot Live Client versions; we catch `MasterYi*` prefix or post-VG differences via `masteryi`.
-const YI_ABILITY_SPELL_IDS: &[&str] = &[
-    "AlphaStrike",
-    "Meditate",
-    "WujuStyle",
-    "Highlander",
-];
+const YI_ABILITY_SPELL_IDS: &[&str] = &["AlphaStrike", "Meditate", "WujuStyle", "Highlander"];
 
 pub fn has_alpha_strike_q(json: &Value) -> bool {
     ability_block(json, "Q")
@@ -24,7 +19,7 @@ fn champion_name_suggests_master_yi(name: &str) -> bool {
         || t == "masteryi"
         || t.contains("master yi")
         || t.contains("usta yi")
-        ||     t.contains("maestro yi")
+        || t.contains("maestro yi")
         || (t.contains("yi") && t.contains("master"))
         || t.contains("maître yi")
 }
@@ -160,10 +155,16 @@ pub fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usi
         }
     }
     if levels[1] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
-        hits.push(Hit { slot: 1, cost: 50.0 });
+        hits.push(Hit {
+            slot: 1,
+            cost: 50.0,
+        });
     }
     if levels[2] > 0 && (mana_lost - 50.0).abs() <= 14.0 {
-        hits.push(Hit { slot: 2, cost: 50.0 });
+        hits.push(Hit {
+            slot: 2,
+            cost: 50.0,
+        });
     }
     if hits.is_empty() {
         return None;
@@ -171,12 +172,10 @@ pub fn yi_infer_mana_spell_slot(mana_lost: f64, levels: &[u64; 4]) -> Option<usi
     hits.sort_by(|a, b| {
         let da = (mana_lost - a.cost).abs();
         let db = (mana_lost - b.cost).abs();
-        da.partial_cmp(&db)
-            .unwrap()
-            .then_with(|| {
-                yi_slot_tie_priority(a.slot, levels, mana_lost)
-                    .cmp(&yi_slot_tie_priority(b.slot, levels, mana_lost))
-            })
+        da.partial_cmp(&db).unwrap().then_with(|| {
+            yi_slot_tie_priority(a.slot, levels, mana_lost)
+                .cmp(&yi_slot_tie_priority(b.slot, levels, mana_lost))
+        })
     });
     Some(hits[0].slot)
 }

@@ -50,8 +50,7 @@ pub fn themed_pick_best_qwe_candidate(
     // Last resort: largest ΔCD if clearly ahead of runner-up.
     let mut sorted = cands.to_vec();
     sorted.sort_by(|a, b| {
-        b.1
-            .partial_cmp(&a.1)
+        b.1.partial_cmp(&a.1)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
     });
@@ -101,8 +100,7 @@ fn themed_pick_with_costs(
     }
     let mut sorted = undominated;
     sorted.sort_by(|a, b| {
-        b.1
-            .partial_cmp(&a.1)
+        b.1.partial_cmp(&a.1)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
     });
@@ -121,11 +119,7 @@ pub fn themed_qwe_fire_ok(
     last_qwe_led_slot: Option<usize>,
     is_teemo: bool,
 ) -> bool {
-    if is_teemo
-        && slot_index == 2
-        && !edge_ready_to_cd
-        && cd_delta < THEMED_QWE_E_CD_SPIKE_MIN
-    {
+    if is_teemo && slot_index == 2 && !edge_ready_to_cd && cd_delta < THEMED_QWE_E_CD_SPIKE_MIN {
         return false;
     }
     if let (Some(t), Some(last_slot)) = (last_qwe_led_at, last_qwe_led_slot) {
@@ -156,21 +150,7 @@ mod tests {
     #[test]
     fn post_emit_blocks_other_slot_only() {
         let t = Instant::now();
-        assert!(!themed_qwe_fire_ok(
-            1,
-            false,
-            0.15,
-            Some(t),
-            Some(0),
-            true
-        ));
-        assert!(themed_qwe_fire_ok(
-            0,
-            false,
-            0.15,
-            Some(t),
-            Some(0),
-            true
-        ));
+        assert!(!themed_qwe_fire_ok(1, false, 0.15, Some(t), Some(0), true));
+        assert!(themed_qwe_fire_ok(0, false, 0.15, Some(t), Some(0), true));
     }
 }

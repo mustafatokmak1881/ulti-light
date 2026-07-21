@@ -2,8 +2,8 @@
 mod ammo;
 mod config;
 mod grenades;
-mod gunshot_settings;
 mod gsi;
+mod gunshot_settings;
 mod install;
 mod state;
 mod wire;
@@ -13,12 +13,11 @@ use tokio::sync::mpsc::Receiver;
 use crate::link_hub::LinkHub;
 
 pub use config::{default_gsi_port, gsi_cfg_template};
-pub use install::{install_gsi_cfg, GsiInstallReport, GSI_CFG_FILENAME};
 pub use gunshot_settings::{
-    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
-    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
-    DEFAULT_RANDOM_VIVID,
+    DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM, DEFAULT_RANDOM_VIVID, color_to_hex,
+    parse_hex_color, wire_gunshot_color, wire_gunshot_random, wire_gunshot_random_vivid,
 };
+pub use install::{GSI_CFG_FILENAME, GsiInstallReport, install_gsi_cfg};
 
 /// CS2 gameplay events derived from GSI payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,22 +28,40 @@ pub enum Cs2Event {
         prev_clip: u32,
         new_clip: u32,
     },
-    Kill { total: u32 },
-    HeadshotKill { total: u32 },
-    Hit { damage: u8 },
-    Died { health_before: u32 },
-    Hurt { damage: u8, health: u8 },
+    Kill {
+        total: u32,
+    },
+    HeadshotKill {
+        total: u32,
+    },
+    Hit {
+        damage: u8,
+    },
+    Died {
+        health_before: u32,
+    },
+    Hurt {
+        damage: u8,
+        health: u8,
+    },
     Assist,
     RoundLive,
     RoundWon,
     RoundLost,
-    BombTicker { active: bool, tenths: Option<u16> },
+    BombTicker {
+        active: bool,
+        tenths: Option<u16>,
+    },
     BombDefused,
     SmokeThrown,
     FlashThrown,
     HeGrenadeThrown,
-    SmokedOverlay { level: u8 },
-    FlashedOverlay { level: u8 },
+    SmokedOverlay {
+        level: u8,
+    },
+    FlashedOverlay {
+        level: u8,
+    },
 }
 
 /// Start the local GSI HTTP server and return a channel of derived events.

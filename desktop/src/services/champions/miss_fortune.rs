@@ -1,8 +1,8 @@
 //! Miss Fortune detection/selection logic + identity (not LCU — 2999 `activePlayer`).
 use serde_json::Value;
 
-use super::cooldown::slot_cd_not_spiking;
 use super::common::OTHER_SLOT_CD_STABLE_EPS;
+use super::cooldown::slot_cd_not_spiking;
 use super::helpers::{ability_block, active_player_champion_name};
 
 const ABILITY_KEYS: [&str; 4] = ["Q", "W", "E", "R"];
@@ -94,15 +94,21 @@ pub fn slot_r_neighbor_stable_for_mf_qwe(last_cd: &[f64; 4], cds: &[f64; 4]) -> 
 pub fn other_slots_stable_for_mf_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
     let eps = OTHER_SLOT_CD_STABLE_EPS;
     match slot {
-        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
-        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
-        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds),
+        0 => {
+            slot_cd_not_spiking(1, last_cd, cds, eps)
+                && slot_cd_not_spiking(2, last_cd, cds, eps)
+                && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds)
+        }
+        1 => {
+            slot_cd_not_spiking(0, last_cd, cds, eps)
+                && slot_cd_not_spiking(2, last_cd, cds, eps)
+                && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds)
+        }
+        2 => {
+            slot_cd_not_spiking(0, last_cd, cds, eps)
+                && slot_cd_not_spiking(1, last_cd, cds, eps)
+                && slot_r_neighbor_stable_for_mf_qwe(last_cd, cds)
+        }
         _ => false,
     }
 }
@@ -133,10 +139,7 @@ fn abilities_suggest_miss_fortune(json: &Value) -> bool {
         else {
             continue;
         };
-        if MF_ABILITY_IDS
-            .iter()
-            .any(|m| id.eq_ignore_ascii_case(m))
-        {
+        if MF_ABILITY_IDS.iter().any(|m| id.eq_ignore_ascii_case(m)) {
             return true;
         }
     }

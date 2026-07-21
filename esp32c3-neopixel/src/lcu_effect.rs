@@ -12,7 +12,7 @@
 use crate::host_protocol::LineAccumulator;
 use crate::primitives::{run_flash, run_solid};
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 pub fn run_lcu_milestone<W, F>(
     digit: u8,
@@ -82,8 +82,12 @@ where
 }
 
 /// 3 — Champion locked: strong gold flash + sustained gold hold.
-fn run_champion_locked<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
-where
+fn run_champion_locked<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
@@ -124,15 +128,15 @@ where
     // 2) Gold burst (3 big flashes).
     let _ = run_flash(led, delay, rx_drain, acc, 255, 225, 65, 255, 95, 55, 3);
     // 3) Colorful celebration sequence: green → cyan → pink → pearl.
-    let _ = run_flash(led, delay, rx_drain, acc,  60, 255, 110, 240, 75, 45, 2);
-    let _ = run_flash(led, delay, rx_drain, acc,  90, 220, 255, 240, 70, 45, 1);
-    let _ = run_flash(led, delay, rx_drain, acc, 255,  90, 200, 245, 70, 45, 1);
+    let _ = run_flash(led, delay, rx_drain, acc, 60, 255, 110, 240, 75, 45, 2);
+    let _ = run_flash(led, delay, rx_drain, acc, 90, 220, 255, 240, 70, 45, 1);
+    let _ = run_flash(led, delay, rx_drain, acc, 255, 90, 200, 245, 70, 45, 1);
     let _ = run_flash(led, delay, rx_drain, acc, 255, 255, 220, 250, 80, 55, 2);
     // 4) Long gold victory hold.
     let _ = run_solid(led, delay, rx_drain, acc, 255, 200, 55, 235, 500);
     // 5) Soft fade-out.
     let _ = run_solid(led, delay, rx_drain, acc, 130, 100, 25, 130, 280);
-    let _ = run_solid(led, delay, rx_drain, acc,  50,  40, 10,  60, 240);
+    let _ = run_solid(led, delay, rx_drain, acc, 50, 40, 10, 60, 240);
 }
 
 /// 6 — Defeat: heavy red hit + long purple-blue fade.
@@ -145,12 +149,12 @@ where
     // 1) Heavy red hit (heart sinking).
     let _ = run_solid(led, delay, rx_drain, acc, 200, 30, 35, 235, 260);
     // 2) Brief darkness (swallowing hard).
-    let _ = run_solid(led, delay, rx_drain, acc,   8,  3,  4,  20, 140);
+    let _ = run_solid(led, delay, rx_drain, acc, 8, 3, 4, 20, 140);
     // 3) Slow gradual purple-blue fade (descent into despair).
     let _ = run_solid(led, delay, rx_drain, acc, 110, 30, 90, 180, 340);
-    let _ = run_solid(led, delay, rx_drain, acc,  75, 25, 85, 140, 360);
-    let _ = run_solid(led, delay, rx_drain, acc,  50, 20, 70, 100, 380);
-    let _ = run_solid(led, delay, rx_drain, acc,  30, 15, 50,  70, 400);
-    let _ = run_solid(led, delay, rx_drain, acc,  15, 10, 30,  40, 420);
-    let _ = run_solid(led, delay, rx_drain, acc,   6,  4, 14,  18, 460);
+    let _ = run_solid(led, delay, rx_drain, acc, 75, 25, 85, 140, 360);
+    let _ = run_solid(led, delay, rx_drain, acc, 50, 20, 70, 100, 380);
+    let _ = run_solid(led, delay, rx_drain, acc, 30, 15, 50, 70, 400);
+    let _ = run_solid(led, delay, rx_drain, acc, 15, 10, 30, 40, 420);
+    let _ = run_solid(led, delay, rx_drain, acc, 6, 4, 14, 18, 460);
 }

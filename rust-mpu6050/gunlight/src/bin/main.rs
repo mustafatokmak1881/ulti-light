@@ -19,8 +19,6 @@ use mpu6050_driver::{
 
 extern crate alloc;
 
-// This creates a default app-descriptor required by the esp-idf bootloader.
-// For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// ESP32-C3 SuperMini ↔ MPU6050 wiring (I2C):
@@ -31,6 +29,68 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// - AD0 → GND (address 0x68). Tie AD0 to 3V3 for 0x69.
 const MPU_SDA_PIN: u8 = 8;
 const MPU_SCL_PIN: u8 = 9;
+
+/// Degrees from level that still count as "upright / level".
+const LEVEL_TOLERANCE_DEG: f64 = 15.0;
+
+/// Convert accel (g) into pitch/roll in degrees.
+///
+/// - pitch: forward / backward tilt  (+ = nose up)
+/// - roll:  left / right tilt         (+ = right side down)
+fn accel_to_pitch_roll(ax: f64, ay: f64, az: f64) -> (f64, f64) {
+    let pitch = libm::atan2(ax, libm::sqrt(ay * ay + az * az)).to_degrees();
+    let roll = libm::atan2(ay, libm::sqrt(ax * ax + az * az)).to_degrees();
+    (pitch, roll)
+}
+
+fn describe_orientation(pitch: f64, roll: f64) -> &'static str {
+    let pitch_abs = libm::fabs(pitch);
+    let roll_abs = libm::fabs(roll);
+
+    if pitch_abs < LEVEL_TOLERANCE_DEG && roll_abs < LEVEL_TOLERANCE_DEG {
+        return "dik / duz";
+    }
+
+    if pitch_abs > 60.0 && pitch_abs >= roll_abs {
+        return if pitch > 0.0 {
+            "one egik (neredeyse dik)"
+        } else {
+            "arkaya egik (neredeyse dik)"
+        };
+    }
+
+    if roll_abs > 60.0 && roll_abs >= pitch_abs {
+        return if roll > 0.0 {
+            "saga yatik"
+        } else {
+            "sola yatik"
+        };
+    }
+
+    // Mild / combined tilts.
+    if pitch_abs >= roll_abs {
+        if pitch > 0.0 {
+            "one egik"
+        } else {
+            "arkaya egik"
+        }
+    } else if roll > 0.0 {
+        "saga egik"
+    } else {
+        "sola egik"
+    }
+}
+
+fn describe_motion(gx: f64, gy: f64, gz: f64) -> &'static str {
+    let mag = libm::sqrt(gx * gx + gy * gy + gz * gz);
+    if mag < 5.0 {
+        "duruyor"
+    } else if mag < 40.0 {
+        "yavas donuyor"
+    } else {
+        "hizli donuyor"
+    }
+}
 
 #[allow(
     clippy::large_stack_frames,
@@ -56,9 +116,7 @@ fn main() -> ! {
         }
     };
 
-    info!(
-        "MPU6050 on I2C SDA=GPIO{MPU_SDA_PIN} SCL=GPIO{MPU_SCL_PIN} addr=0x68"
-    );
+    info!("MPU6050 on I2C SDA=GPIO{MPU_SDA_PIN} SCL=GPIO{MPU_SCL_PIN} addr=0x68");
 
     let mut mpu = Mpu6050::new(i2c, Address::Ad0Low);
 
@@ -88,22 +146,21 @@ fn main() -> ! {
         }
     }
 
+    info!("tilt: pitch=ileri/geri  roll=sag/sol | motion: gyro hizi");
+
     loop {
         match mpu.read_raw_accel_gyro_temp() {
             Ok(raw) => {
                 let sample = raw_to_imu_sample(raw);
                 let [ax, ay, az] = sample.accel_g;
                 let [gx, gy, gz] = sample.gyro_dps;
-                let temp_c = raw.temp_degrees_c();
+
+                let (pitch, roll) = accel_to_pitch_roll(ax, ay, az);
+                let pose = describe_orientation(pitch, roll);
+                let motion = describe_motion(gx, gy, gz);
 
                 info!(
-                    "accel g: x={ax:.3} y={ay:.3} z={az:.3} | gyro dps: x={gx:.2} y={gy:.2} z={gz:.2} | temp={temp_c:.1}C | raw a=[{},{},{}] g=[{},{},{}]",
-                    raw.accel[0],
-                    raw.accel[1],
-                    raw.accel[2],
-                    raw.gyro[0],
-                    raw.gyro[1],
-                    raw.gyro[2],
+                    "{pose} | pitch={pitch:+.0} deg  roll={roll:+.0} deg | {motion} (gyro {gx:+.0},{gy:+.0},{gz:+.0} dps)"
                 );
             }
             Err(e) => info!("MPU6050 read failed: {e:?}"),

@@ -21,6 +21,7 @@ esp-backtrace = { version = "0.19.0", features = [
   "println",
 ] }
 esp-println = { version = "0.17.0", features = ["esp32c3", "log-04"] }
+libm = "0.2"
 mpu6050-driver = "0.1.1"
 
 

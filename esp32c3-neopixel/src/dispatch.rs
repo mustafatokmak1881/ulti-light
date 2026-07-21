@@ -2,9 +2,13 @@ use crate::host_events::handle_host_event;
 use crate::host_protocol::{LineAccumulator, LINE_CAP};
 use crate::idle_effect::IdleAnimator;
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
-fn peel_identical_consecutive_hosts(acc: &mut LineAccumulator, head: &[u8], peel: &mut [u8; LINE_CAP]) {
+fn peel_identical_consecutive_hosts(
+    acc: &mut LineAccumulator,
+    head: &[u8],
+    peel: &mut [u8; LINE_CAP],
+) {
     // Each gunshot is a separate muzzle flash — never collapse stacked `F` / `CF`.
     if is_gunshot_line(head) {
         return;

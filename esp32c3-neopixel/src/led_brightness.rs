@@ -59,10 +59,7 @@ pub fn idle_min_max(percent: u8) -> (u8, u8) {
     if t == 1 {
         max = min;
     }
-    (
-        min.min(cap) as u8,
-        max.min(cap) as u8,
-    )
+    (min.min(cap) as u8, max.min(cap) as u8)
 }
 
 /// Game / ability cap. **0** = off; **50+** = full USB-safe; low end uses [`effect_strength`].

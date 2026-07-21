@@ -13,8 +13,9 @@ mod host_events;
 mod host_mux;
 mod host_protocol;
 mod idle_effect;
-mod led_brightness;
+mod imu;
 mod lcu_effect;
+mod led_brightness;
 mod led_io;
 mod primitives;
 mod rain_effect;
@@ -27,9 +28,11 @@ use dispatch::dispatch_line;
 use embassy_executor::Spawner;
 use embassy_futures::join::join;
 use embassy_time::Timer;
+use embedded_hal::i2c::I2c as I2cBus;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
+use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
@@ -40,8 +43,9 @@ use esp_radio::ble::controller::BleConnector;
 use host_mux::MuxTx;
 use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
 use idle_effect::{IdleAnimator, IDLE_TICK_MS};
+use imu::{Imu, SAMPLE_MS};
 use led_io::{clear_leds, write_frame};
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 use ws2812_rmt::{buffer_size, Ws2812Strip};
 
 use crate::constants::LED_COUNT;
@@ -67,6 +71,15 @@ async fn main(_spawner: Spawner) {
     );
 
     println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
+
+    let i2c = I2c::new(
+        peripherals.I2C0,
+        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+    )
+    .expect("i2c config")
+    .with_sda(peripherals.GPIO8)
+    .with_scl(peripherals.GPIO9);
+    let mut imu = Imu::new(i2c);
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)
@@ -98,13 +111,17 @@ async fn main(_spawner: Spawner) {
             ble_trace::fail("main: BleConnector::new FAILED — BLE will not work");
             println!("[ble][fail] BleConnector error: {:?}", e);
             loop {
-                idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
+                idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx, &mut imu).await;
             }
         }
     };
 
     ble_trace::stage("main: join(device_loop, ble_nus::run) starting");
-    join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
+    join(
+        device_loop(&mut led, &mut usb_rx, &mut usb_tx, &mut imu),
+        ble_nus::run(connector),
+    )
+    .await;
 }
 
 /// Quick R/G/B/off so a bad RMT config shows up in serial before BLE starts.
@@ -143,41 +160,57 @@ fn read_usb_nonblocking(usb_rx: &mut UsbSerialJtagRx<'_, Blocking>, chunk: &mut 
     n
 }
 
-async fn idle_render_usb_only<W>(
+async fn idle_render_usb_only<W, I2C>(
     led: &mut W,
     usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
     usb_tx: &mut UsbSerialJtagTx<'_, Blocking>,
-)
-where
+    imu: &mut Imu<I2C>,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    I2C: I2cBus,
 {
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
     let mut acc = LineAccumulator::new();
     let mut idle = IdleAnimator::new();
     let delay = Delay::new();
+    let mut idle_elapsed_ms = IDLE_TICK_MS;
     loop {
         let mut chunk = [0u8; 64];
         let n = read_usb_nonblocking(usb_rx, &mut chunk);
         for &byte in chunk.iter().take(n) {
             let _ = process_host_byte(
-                byte, &mut line, &mut line_len, led, &delay, usb_rx, usb_tx, &mut acc, &mut idle,
+                byte,
+                &mut line,
+                &mut line_len,
+                led,
+                &delay,
+                usb_rx,
+                usb_tx,
+                &mut acc,
+                &mut idle,
             );
         }
-        idle.render(led);
-        Timer::after_millis(IDLE_TICK_MS as u64).await;
+        publish_imu(imu, usb_tx);
+        if idle_elapsed_ms >= IDLE_TICK_MS {
+            idle.render(led);
+            idle_elapsed_ms = 0;
+        }
+        Timer::after_millis(SAMPLE_MS).await;
+        idle_elapsed_ms = idle_elapsed_ms.saturating_add(SAMPLE_MS as u32);
     }
 }
 
-async fn device_loop<W>(
+async fn device_loop<W, I2C>(
     led: &mut W,
     usb_rx: &mut UsbSerialJtagRx<'_, Blocking>,
     usb_tx: &mut UsbSerialJtagTx<'_, Blocking>,
-)
-where
+    imu: &mut Imu<I2C>,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
+    I2C: I2cBus,
 {
     let mut line = [0u8; LINE_CAP];
     let mut line_len: usize = 0;
@@ -185,6 +218,7 @@ where
     let mut idle = IdleAnimator::new();
     let delay = Delay::new();
     idle.render(led);
+    let mut idle_elapsed_ms = 0u32;
     ble_trace::ok("main: device_loop started (USB + BLE RX)");
 
     loop {
@@ -218,10 +252,24 @@ where
             );
         }
 
-        // Always paint idle/overlay and yield — skipping this left LEDs stuck on
-        // garbage/white when BLE runner starved the loop or RMT writes failed silently.
-        idle.render(led);
-        Timer::after_millis(IDLE_TICK_MS as u64).await;
+        publish_imu(imu, usb_tx);
+
+        // Keep the established LED cadence while polling motion at 50 Hz.
+        if idle_elapsed_ms >= IDLE_TICK_MS {
+            idle.render(led);
+            idle_elapsed_ms = 0;
+        }
+        Timer::after_millis(SAMPLE_MS).await;
+        idle_elapsed_ms = idle_elapsed_ms.saturating_add(SAMPLE_MS as u32);
+    }
+}
+
+fn publish_imu<I2C>(imu: &mut Imu<I2C>, usb_tx: &mut UsbSerialJtagTx<'_, Blocking>)
+where
+    I2C: I2cBus,
+{
+    if let Some(line) = imu.sample_line() {
+        MuxTx::new(usb_tx).send(line.as_bytes());
     }
 }
 

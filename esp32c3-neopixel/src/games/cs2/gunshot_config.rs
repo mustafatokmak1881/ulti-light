@@ -1,6 +1,6 @@
 //! CS2 gunshot color + random mode (stored on ESP, set via `CG…` / `CY…` / `CS…`).
 
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 /// Default: warm gold (not red — death uses red).
 pub const DEFAULT_R: u8 = 255;
@@ -88,7 +88,8 @@ pub fn try_parse_config_line(trimmed: &[u8]) -> bool {
     if trimmed.len() == 11 {
         let u = |i| trimmed[i];
         if u(0) == b'C' && (u(1) == b'G' || u(1) == b'g') {
-            if let Some((r, g, b)) = parse_digits3(&trimmed[2..5], &trimmed[5..8], &trimmed[8..11]) {
+            if let Some((r, g, b)) = parse_digits3(&trimmed[2..5], &trimmed[5..8], &trimmed[8..11])
+            {
                 set_color(r, g, b);
                 return true;
             }

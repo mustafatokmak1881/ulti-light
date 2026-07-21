@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::Cs2Event;
 use super::ammo::AmmoTracker;
 use super::grenades::GrenadeTracker;
-use super::Cs2Event;
 
 const HURT_DEBOUNCE: Duration = Duration::from_millis(280);
 const SMOKE_ENTER: u32 = 12;
@@ -84,7 +84,10 @@ impl PlayerTracker {
             return Vec::new();
         };
 
-        let health = player.get("state").and_then(|s| s.get("health")).and_then(json_u32);
+        let health = player
+            .get("state")
+            .and_then(|s| s.get("health"))
+            .and_then(json_u32);
         let smoked = player
             .get("state")
             .and_then(|s| read_state_amount(s, &["smoked", "smoke_amount"]));
@@ -152,7 +155,9 @@ impl PlayerTracker {
             });
         } else if let (Some(prev), Some(now)) = (self.health, health) {
             if now == 0 && prev > 0 {
-                out.push(Cs2Event::Died { health_before: prev });
+                out.push(Cs2Event::Died {
+                    health_before: prev,
+                });
             } else if now < prev && now > 0 {
                 let drop = prev - now;
                 if drop > 0 && self.hurt_ok() {
@@ -431,11 +436,7 @@ fn read_phase_countdown_tenths(pc: &Value) -> Option<u16> {
 
 /// GSI sends seconds (`40.0`) or tenths (`400` = 40.0 s).
 fn normalize_phase_ends_in_secs(raw: f32) -> f32 {
-    if raw > 45.0 {
-        raw / 10.0
-    } else {
-        raw
-    }
+    if raw > 45.0 { raw / 10.0 } else { raw }
 }
 
 fn json_u32(v: &Value) -> Option<u32> {
@@ -500,7 +501,10 @@ mod tests {
             "round": { "phase": "live" }
         });
         let ev = t.ingest(&kill);
-        assert!(ev.iter().any(|e| matches!(e, Cs2Event::HeadshotKill { total: 1 })));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, Cs2Event::HeadshotKill { total: 1 }))
+        );
     }
 
     #[test]

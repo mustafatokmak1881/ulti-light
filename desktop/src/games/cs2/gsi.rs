@@ -1,16 +1,16 @@
 //! Local HTTP server that receives CS2 Game State Integration POST bodies.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::{body::Bytes, http::StatusCode, routing::post, Router};
+use axum::{Router, body::Bytes, http::StatusCode, routing::post};
 use serde_json::Value;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 
+use super::Cs2Event;
 use super::config::default_gsi_port;
 use super::state::GsiTracker;
-use super::Cs2Event;
 
 const EVENT_BUFFER: usize = 256;
 static GSI_CONNECTED: AtomicBool = AtomicBool::new(false);
@@ -31,7 +31,9 @@ pub fn spawn_server() -> mpsc::Receiver<Cs2Event> {
     rx
 }
 
-async fn run_server(tx: mpsc::Sender<Cs2Event>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run_server(
+    tx: mpsc::Sender<Cs2Event>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let port = default_gsi_port();
     let state = Arc::new(Mutex::new(GsiTracker::default()));
     let tx = Arc::new(tx);
@@ -62,7 +64,10 @@ async fn run_server(tx: mpsc::Sender<Cs2Event>) -> Result<(), Box<dyn std::error
 async fn handle_post(state: &Mutex<GsiTracker>, tx: &mpsc::Sender<Cs2Event>, body: &[u8]) {
     let Ok(json) = serde_json::from_slice::<Value>(body) else {
         if gsi_verbose_log() {
-            eprintln!("[CS2-GSI] ignored POST (invalid JSON, {} bytes)", body.len());
+            eprintln!(
+                "[CS2-GSI] ignored POST (invalid JSON, {} bytes)",
+                body.len()
+            );
         }
         return;
     };

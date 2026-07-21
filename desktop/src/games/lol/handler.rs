@@ -8,8 +8,8 @@ use crate::led_preempt::take_led_generation_with_line;
 use crate::link_hub::LinkHub;
 use crate::services::champions::{champions_needs_led_theme, themed_ability_wire_line};
 use crate::services::live_game::{
-    ability_serial_led_hold, game_poll_extend_hold, game_poll_hold_active, AbilitySlot,
-    GameplayEvent,
+    AbilitySlot, GameplayEvent, ability_serial_led_hold, game_poll_extend_hold,
+    game_poll_hold_active,
 };
 
 pub fn log_milestone(ms: &Milestone) {
@@ -66,7 +66,9 @@ pub fn handle_gameplay_event(
                     game_poll_extend_hold(ability_led_hold, d);
                 }
             } else {
-                eprintln!("[LOL serial] no wire line for ability {c} (champion_led={champion_led:?})");
+                eprintln!(
+                    "[LOL serial] no wire line for ability {c} (champion_led={champion_led:?})"
+                );
             }
         }
         GameplayEvent::SummonerCast { slot, .. } => {

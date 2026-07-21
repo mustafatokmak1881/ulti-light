@@ -3,7 +3,7 @@ use crate::led_io::{clear_leds, write_frame};
 use crate::rng_rain::XorShift;
 use crate::timing::{blocking_ms, blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 /// Counter so Alpha Strike can pick a different layout on each call.
 /// `riscv32imc` lacks atomic RMW, so no `AtomicU32::fetch_add`;
@@ -136,14 +136,14 @@ where
 
 /// Vivid, saturated, 9 distinguishable colors (shared by Yi Q + MF Q).
 const STRIKE_PALETTE: [(u8, u8, u8); 9] = [
-    (255,  35,  35), // red
-    (255, 140,  20), // orange
-    (255, 240,  35), // yellow
-    ( 45, 255,  70), // green
-    ( 30, 230, 255), // turquoise
-    ( 45,  90, 255), // blue
-    (175,  35, 255), // purple
-    (255,  70, 180), // pink
+    (255, 35, 35),   // red
+    (255, 140, 20),  // orange
+    (255, 240, 35),  // yellow
+    (45, 255, 70),   // green
+    (30, 230, 255),  // turquoise
+    (45, 90, 255),   // blue
+    (175, 35, 255),  // purple
+    (255, 70, 180),  // pink
     (255, 255, 255), // white
 ];
 
@@ -1329,56 +1329,130 @@ where
 
 /// Lux **Light Binding (Q)** — 2 sharp gold flashes + bright root hold + fade. ~1.5 s.
 pub fn run_lux_light_binding<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 255, 240, 90, 255, 80, 50, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 255, 220, 70, 250, 70, 45, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 255, 200, 50, 230, 800) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 130, 95, 25, 110, 300) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 240, 90, 255, 80, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 220, 70, 250, 70, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 255, 200, 50, 230, 800) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 130, 95, 25, 110, 300) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Lux **Prismatic Barrier (W)** — cast flash + breathing gold shield. ~3 s.
 pub fn run_lux_prismatic_barrier<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 255, 250, 200, 255, 100, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 250, 200, 255, 100, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(150);
-    run_breathing(led, delay, rx_drain, acc, sustain, (180, 130, 30), 130, (255, 220, 80), 240, 600)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (180, 130, 30),
+        130,
+        (255, 220, 80),
+        240,
+        600,
+    )
 }
 
 /// Lux **Lucent Singularity (E)** — cast flash + breathing cyan-teal singularity. ~5 s.
 pub fn run_lux_singularity<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 120, 220, 255, 245, 80, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 120, 220, 255, 245, 80, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(130);
-    run_breathing(led, delay, rx_drain, acc, sustain, (20, 80, 130), 90, (90, 200, 255), 220, 800)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (20, 80, 130),
+        90,
+        (90, 200, 255),
+        220,
+        800,
+    )
 }
 
 /// Lux **Final Spark (R)** — white burst → gold peak → fade. ~1 s.
 pub fn run_lux_final_spark<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_solid(led, delay, rx_drain, acc, 255, 255, 220, 255, 180) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 255, 230, 90, 250, 350) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 200, 160, 50, 180, 250) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 80, 60, 20, 80, 200) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 255, 220, 255, 180) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 255, 230, 90, 250, 350) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 200, 160, 50, 180, 250) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 80, 60, 20, 80, 200) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
@@ -1389,66 +1463,143 @@ where
 
 /// Jinx **Switcheroo (Q)** — fast pink-orange burst (minigun). ~0.8 s.
 pub fn run_jinx_switcheroo<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
     // 3 pink + 3 orange bursts.
-    if run_flash(led, delay, rx_drain, acc, 255, 70, 180, 250, 45, 30, 3) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 255, 130, 50, 250, 45, 30, 3) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 180, 60, 130, 160, 180) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 70, 180, 250, 45, 30, 3) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 130, 50, 250, 45, 30, 3) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 180, 60, 130, 160, 180) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Jinx **Zap! (W)** — long-range blue-purple shock. ~0.6 s.
 pub fn run_jinx_zap<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 200, 150, 255, 255, 80, 40, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 130, 90, 220, 220, 60, 40, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 60, 40, 130, 110, 200) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 20, 15, 60, 50, 150) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 200, 150, 255, 255, 80, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 130, 90, 220, 220, 60, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 60, 40, 130, 110, 200) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 20, 15, 60, 50, 150) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Jinx **Flame Chompers (E)** — pink-orange biting teeth. ~1.5 s.
 pub fn run_jinx_chompers<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 255, 80, 60, 250, 90, 60, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 60, 250, 90, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(150);
-    run_breathing(led, delay, rx_drain, acc, sustain, (180, 50, 30), 130, (255, 100, 40), 230, 400)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (180, 50, 30),
+        130,
+        (255, 100, 40),
+        230,
+        400,
+    )
 }
 
 /// Jinx **Super Mega Death Rocket (R)** — flight, peak, explosion, smoke. ~2 s.
 pub fn run_jinx_rocket<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
     // Rocket lifting off: purplish purple → orange peak.
-    if run_solid(led, delay, rx_drain, acc, 80, 30, 150, 130, 200) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 200, 100, 50, 220, 350) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 255, 200, 80, 250, 200) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 150, 130, 200) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 200, 100, 50, 220, 350) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 255, 200, 80, 250, 200) {
+        clear_leds(led);
+        return true;
+    }
     // Explosion!
-    if run_flash(led, delay, rx_drain, acc, 255, 255, 220, 255, 80, 50, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 255, 150, 50, 250, 60, 50, 3) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 255, 220, 255, 80, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 150, 50, 250, 60, 50, 3) {
+        clear_leds(led);
+        return true;
+    }
     // Smoke.
-    if run_solid(led, delay, rx_drain, acc, 180, 80, 30, 180, 250) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 80, 40, 15, 90, 250) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 180, 80, 30, 180, 250) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 80, 40, 15, 90, 250) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
@@ -1459,62 +1610,136 @@ where
 
 /// Ahri **Orb of Deception (Q)** — pink orb out + back + trail. ~1.2 s.
 pub fn run_ahri_orb<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
     // Orb launch (bright pink).
-    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 255, 90, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 255, 90, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
     // Orb outbound.
-    if run_solid(led, delay, rx_drain, acc, 200, 60, 160, 180, 300) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 200, 60, 160, 180, 300) {
+        clear_leds(led);
+        return true;
+    }
     // Orb return (bluish).
-    if run_solid(led, delay, rx_drain, acc, 180, 100, 200, 170, 300) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 180, 100, 200, 170, 300) {
+        clear_leds(led);
+        return true;
+    }
     // Return hit.
-    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 250, 70, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 80, 200, 250, 70, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
     // Fade.
-    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 80, 250) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 80, 250) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Ahri **Fox-Fire (W)** — 3 orbiting flames (breathing white-blue). ~3 s.
 pub fn run_ahri_foxfire<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 180, 200, 255, 240, 80, 50, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 180, 200, 255, 240, 80, 50, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(130);
-    run_breathing(led, delay, rx_drain, acc, sustain, (60, 100, 180), 110, (200, 230, 255), 235, 600)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (60, 100, 180),
+        110,
+        (200, 230, 255),
+        235,
+        600,
+    )
 }
 
 /// Ahri **Charm (E)** — pink heart pull. ~1.5 s.
 pub fn run_ahri_charm<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 255, 100, 200, 255, 110, 60, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 255, 80, 180, 230, 400) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 255, 130, 220, 250, 80, 60, 2) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 90, 250) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 100, 200, 255, 110, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 255, 80, 180, 230, 400) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 255, 130, 220, 250, 80, 60, 2) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 80, 30, 80, 90, 250) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Ahri **Spirit Rush (R)** — 3 dash windows (long breathing pink-white). ~7 s.
 pub fn run_ahri_spirit_rush<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    run_breathing(led, delay, rx_drain, acc, total_ms, (80, 50, 100), 100, (255, 150, 220), 245, 700)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        total_ms,
+        (80, 50, 100),
+        100,
+        (255, 150, 220),
+        245,
+        700,
+    )
 }
 
 // ============================================================================
@@ -1523,60 +1748,131 @@ where
 
 /// Ezreal **Mystic Shot (Q)** — fast blue bolt. ~0.5 s.
 pub fn run_ezreal_mystic_shot<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 80, 200, 255, 255, 75, 45, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 180, 230, 255, 245, 55, 40, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 140, 150) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 80, 200, 255, 255, 75, 45, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 180, 230, 255, 245, 55, 40, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 140, 150) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Ezreal **Essence Flux (W)** — gold mark + breathing gold hold. ~3.5 s.
 pub fn run_ezreal_essence_flux<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 255, 220, 80, 250, 100, 60, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 255, 220, 80, 250, 100, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(160);
-    run_breathing(led, delay, rx_drain, acc, sustain, (130, 100, 30), 100, (255, 220, 80), 220, 800)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (130, 100, 30),
+        100,
+        (255, 220, 80),
+        220,
+        800,
+    )
 }
 
 /// Ezreal **Arcane Shift (E)** — fast cyan blink. ~0.4 s.
 pub fn run_ezreal_arcane_shift<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 120, 240, 255, 255, 60, 35, 1) { clear_leds(led); return true; }
-    if run_flash(led, delay, rx_drain, acc, 200, 250, 255, 245, 50, 35, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 130, 130) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 120, 240, 255, 255, 60, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_flash(led, delay, rx_drain, acc, 200, 250, 255, 245, 50, 35, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 30, 100, 180, 130, 130) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Ezreal **Trueshot Barrage (R)** — giant white burst + blue peak + fade. ~1.5 s.
 pub fn run_ezreal_trueshot<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_solid(led, delay, rx_drain, acc, 255, 255, 255, 255, 150) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 80, 200, 255, 250, 300) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 40, 130, 220, 200, 400) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 150, 220, 255, 240, 200) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 20, 80, 150, 120, 300) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 8, 30, 60, 50, 150) { clear_leds(led); return true; }
+    if run_solid(led, delay, rx_drain, acc, 255, 255, 255, 255, 150) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 80, 200, 255, 250, 300) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 40, 130, 220, 200, 400) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 150, 220, 255, 240, 200) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 20, 80, 150, 120, 300) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 8, 30, 60, 50, 150) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
@@ -1587,59 +1883,136 @@ where
 
 /// Thresh **Death Sentence (Q)** — green hook throw + return. ~1.75 s.
 pub fn run_thresh_hook<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 80, 255, 130, 250, 120, 70, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 60, 200, 100, 180, 500) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 40, 150, 80, 130, 500) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 20, 80, 50, 80, 300) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 8, 30, 20, 40, 250) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 80, 255, 130, 250, 120, 70, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 60, 200, 100, 180, 500) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 40, 150, 80, 130, 500) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 20, 80, 50, 80, 300) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 8, 30, 20, 40, 250) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Thresh **Dark Passage (W)** — green lantern sustained light. ~6 s.
 pub fn run_thresh_lantern<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(200);
-    run_breathing(led, delay, rx_drain, acc, sustain, (30, 130, 60), 100, (100, 220, 130), 220, 1000)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (30, 130, 60),
+        100,
+        (100, 220, 130),
+        220,
+        1000,
+    )
 }
 
 /// Thresh **Flay (E)** — green sweep strike. ~1 s.
 pub fn run_thresh_flay<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, 80, 230, 100, 250, 100, 60, 1) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 60, 180, 80, 200, 400) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 30, 120, 50, 130, 250) { clear_leds(led); return true; }
-    if run_solid(led, delay, rx_drain, acc, 15, 60, 25, 70, 200) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 80, 230, 100, 250, 100, 60, 1) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 60, 180, 80, 200, 400) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 30, 120, 50, 130, 250) {
+        clear_leds(led);
+        return true;
+    }
+    if run_solid(led, delay, rx_drain, acc, 15, 60, 25, 70, 200) {
+        clear_leds(led);
+        return true;
+    }
     clear_leds(led);
     false
 }
 
 /// Thresh **The Box (R)** — green soul prison (bright breathing walls). ~4 s.
 pub fn run_thresh_box<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    total_ms: u32,
 ) -> bool
 where
-    W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) { clear_leds(led); return true; }
+    if run_flash(led, delay, rx_drain, acc, 180, 255, 180, 255, 130, 70, 1) {
+        clear_leds(led);
+        return true;
+    }
     let sustain = total_ms.saturating_sub(200);
-    run_breathing(led, delay, rx_drain, acc, sustain, (20, 110, 60), 110, (80, 220, 120), 240, 700)
+    run_breathing(
+        led,
+        delay,
+        rx_drain,
+        acc,
+        sustain,
+        (20, 110, 60),
+        110,
+        (80, 220, 120),
+        240,
+        700,
+    )
 }
 
 // ============================================================================
@@ -1674,145 +2047,222 @@ pub struct ThemePalette {
 
 /// Annie — Q pure fireball (red), W cone flame (gold), E Molten Shield (orange), R Tibbers (burgundy).
 pub const PALETTE_ANNIE: ThemePalette = ThemePalette {
-    q_a: (255,  50,  20), q_b: (130,  30,  10), // Disintegrate red
-    w_a: (255, 200,  50), w_b: (170, 110,  20), // Incinerate gold
-    e_a: (255, 140,  30), e_b: (110,  50,  10), // Molten Shield orange
-    r_a: (200,  50,  80), r_b: ( 80,  20,  40), // Tibbers burgundy
+    q_a: (255, 50, 20),
+    q_b: (130, 30, 10), // Disintegrate red
+    w_a: (255, 200, 50),
+    w_b: (170, 110, 20), // Incinerate gold
+    e_a: (255, 140, 30),
+    e_b: (110, 50, 10), // Molten Shield orange
+    r_a: (200, 50, 80),
+    r_b: (80, 20, 40), // Tibbers burgundy
 };
 
 /// Brand — Q single-target orange, W AOE burst yellow, E spread amber, R chain hellfire red.
 pub const PALETTE_BRAND: ThemePalette = ThemePalette {
-    q_a: (255,  90,   0), q_b: (140,  50,   0), // Sear orange
-    w_a: (255, 230,  60), w_b: (160, 130,  20), // Pillar of Flame yellow
-    e_a: (255, 160,  40), e_b: (130,  70,  15), // Conflagration amber
-    r_a: (255,  30,  30), r_b: (110,  10,  20), // Pyroclasm red
+    q_a: (255, 90, 0),
+    q_b: (140, 50, 0), // Sear orange
+    w_a: (255, 230, 60),
+    w_b: (160, 130, 20), // Pillar of Flame yellow
+    e_a: (255, 160, 40),
+    e_b: (130, 70, 15), // Conflagration amber
+    r_a: (255, 30, 30),
+    r_b: (110, 10, 20), // Pyroclasm red
 };
 
 /// Veigar — Q purple projectile, W dark blue-purple meteor, E pink-purple cage, R violet nuke.
 pub const PALETTE_VEIGAR: ThemePalette = ThemePalette {
-    q_a: (170,  40, 230), q_b: ( 60,  15, 100), // Baleful Strike purple
-    w_a: (100,  30, 200), w_b: ( 30,   5,  70), // Dark Matter blue-purple
-    e_a: (210, 100, 240), e_b: ( 90,  30, 130), // Event Horizon pink-purple
-    r_a: (220,  60, 250), r_b: ( 80,  20, 130), // Primordial Burst violet
+    q_a: (170, 40, 230),
+    q_b: (60, 15, 100), // Baleful Strike purple
+    w_a: (100, 30, 200),
+    w_b: (30, 5, 70), // Dark Matter blue-purple
+    e_a: (210, 100, 240),
+    e_b: (90, 30, 130), // Event Horizon pink-purple
+    r_a: (220, 60, 250),
+    r_b: (80, 20, 130), // Primordial Burst violet
 };
 
 /// Ashe — Q steroid light blue, W cone pinkish-blue, E scout silver, R big arrow deep blue.
 pub const PALETTE_ASHE: ThemePalette = ThemePalette {
-    q_a: (150, 220, 255), q_b: ( 50, 100, 170), // Ranger's Focus light blue
-    w_a: (200, 230, 255), w_b: ( 90, 130, 180), // Volley pinkish-blue
-    e_a: (220, 230, 240), e_b: ( 90, 100, 130), // Hawkshot silver
-    r_a: ( 60, 130, 255), r_b: ( 15,  40, 110), // Crystal Arrow deep blue
+    q_a: (150, 220, 255),
+    q_b: (50, 100, 170), // Ranger's Focus light blue
+    w_a: (200, 230, 255),
+    w_b: (90, 130, 180), // Volley pinkish-blue
+    e_a: (220, 230, 240),
+    e_b: (90, 100, 130), // Hawkshot silver
+    r_a: (60, 130, 255),
+    r_b: (15, 40, 110), // Crystal Arrow deep blue
 };
 
 /// Caitlyn — Q charged shot gold, W trap brown, E net cream, R pure white laser.
 pub const PALETTE_CAITLYN: ThemePalette = ThemePalette {
-    q_a: (255, 220,  80), q_b: (140, 100,  20), // Piltover Peacemaker gold
-    w_a: (190, 130,  50), w_b: ( 90,  50,  15), // Yordle Snap Trap brown
-    e_a: (255, 240, 200), e_b: (140, 110,  60), // 90 Caliber Net cream
-    r_a: (255, 255, 255), r_b: (130, 130, 110), // Ace in the Hole white
+    q_a: (255, 220, 80),
+    q_b: (140, 100, 20), // Piltover Peacemaker gold
+    w_a: (190, 130, 50),
+    w_b: (90, 50, 15), // Yordle Snap Trap brown
+    e_a: (255, 240, 200),
+    e_b: (140, 110, 60), // 90 Caliber Net cream
+    r_a: (255, 255, 255),
+    r_b: (130, 130, 110), // Ace in the Hole white
 };
 
 /// Vayne — Q dash silver-pink, W silver bolts silver, E condemn dark purple, R Final Hour pink-violet.
 pub const PALETTE_VAYNE: ThemePalette = ThemePalette {
-    q_a: (220, 180, 230), q_b: ( 90,  60, 110), // Tumble silver-pink
-    w_a: (200, 200, 220), w_b: ( 80,  80, 100), // Silver Bolts silver
-    e_a: (130,  50, 180), e_b: ( 40,  15,  70), // Condemn purple
-    r_a: (200,  40, 150), r_b: ( 90,  15,  70), // Final Hour pink-violet
+    q_a: (220, 180, 230),
+    q_b: (90, 60, 110), // Tumble silver-pink
+    w_a: (200, 200, 220),
+    w_b: (80, 80, 100), // Silver Bolts silver
+    e_a: (130, 50, 180),
+    e_b: (40, 15, 70), // Condemn purple
+    r_a: (200, 40, 150),
+    r_b: (90, 15, 70), // Final Hour pink-violet
 };
 
 /// Diana — Q crescent silver-blue, W shield orb white, E lunar rush pure blue, R Moonfall moon-silver.
 pub const PALETTE_DIANA: ThemePalette = ThemePalette {
-    q_a: (180, 220, 255), q_b: ( 60, 100, 170), // Crescent Strike silver-blue
-    w_a: (240, 240, 255), w_b: (110, 110, 180), // Pale Cascade white orb
-    e_a: ( 80, 150, 255), e_b: ( 20,  50, 130), // Lunar Rush pure blue
-    r_a: (200, 220, 255), r_b: ( 80, 110, 200), // Moonfall moon-silver
+    q_a: (180, 220, 255),
+    q_b: (60, 100, 170), // Crescent Strike silver-blue
+    w_a: (240, 240, 255),
+    w_b: (110, 110, 180), // Pale Cascade white orb
+    e_a: (80, 150, 255),
+    e_b: (20, 50, 130), // Lunar Rush pure blue
+    r_a: (200, 220, 255),
+    r_b: (80, 110, 200), // Moonfall moon-silver
 };
 
 /// Morgana — Q root dark purple, W shadow DOT purple-red, E Black Shield violet, R Soul Shackles bloody magenta.
 pub const PALETTE_MORGANA: ThemePalette = ThemePalette {
-    q_a: (150,  30, 130), q_b: ( 60,  10,  50), // Dark Binding dark purple
-    w_a: (180,  50,  80), w_b: ( 70,  15,  30), // Tormented Shadow purple-red
-    e_a: (110,  30,  90), e_b: ( 30,   5,  25), // Black Shield blackish violet
-    r_a: (220,  60, 130), r_b: ( 90,  15,  50), // Soul Shackles magenta
+    q_a: (150, 30, 130),
+    q_b: (60, 10, 50), // Dark Binding dark purple
+    w_a: (180, 50, 80),
+    w_b: (70, 15, 30), // Tormented Shadow purple-red
+    e_a: (110, 30, 90),
+    e_b: (30, 5, 25), // Black Shield blackish violet
+    r_a: (220, 60, 130),
+    r_b: (90, 15, 50), // Soul Shackles magenta
 };
 
 /// Sona — Q attack hymn gold, W heal white-green, E speed blue, R Crescendo purple-gold.
 pub const PALETTE_SONA: ThemePalette = ThemePalette {
-    q_a: (255, 220,  80), q_b: (140, 110,  30), // Hymn of Valor gold
-    w_a: (220, 255, 220), w_b: ( 90, 140,  90), // Aria heal white-green
-    e_a: (130, 200, 255), e_b: ( 40,  90, 170), // Celerity blue
-    r_a: (200, 130, 255), r_b: ( 80,  30, 130), // Crescendo purple-gold
+    q_a: (255, 220, 80),
+    q_b: (140, 110, 30), // Hymn of Valor gold
+    w_a: (220, 255, 220),
+    w_b: (90, 140, 90), // Aria heal white-green
+    e_a: (130, 200, 255),
+    e_b: (40, 90, 170), // Celerity blue
+    r_a: (200, 130, 255),
+    r_b: (80, 30, 130), // Crescendo purple-gold
 };
 
 /// Janna — Q tornado dark blue, W Zephyr cyan-green, E Eye of Storm gold-green, R Monsoon pure white.
 pub const PALETTE_JANNA: ThemePalette = ThemePalette {
-    q_a: (100, 180, 255), q_b: ( 30,  70, 150), // Howling Gale dark blue
-    w_a: (180, 240, 230), w_b: ( 50, 130, 130), // Zephyr cyan-green
-    e_a: (220, 255, 180), e_b: ( 90, 130,  70), // Eye of Storm gold-green
-    r_a: (240, 250, 255), r_b: (110, 150, 180), // Monsoon white
+    q_a: (100, 180, 255),
+    q_b: (30, 70, 150), // Howling Gale dark blue
+    w_a: (180, 240, 230),
+    w_b: (50, 130, 130), // Zephyr cyan-green
+    e_a: (220, 255, 180),
+    e_b: (90, 130, 70), // Eye of Storm gold-green
+    r_a: (240, 250, 255),
+    r_b: (110, 150, 180), // Monsoon white
 };
 
 /// Lulu — Q twin beam pink-purple, W polymorph green-pink, E Pix turquoise, R Wild Growth magenta.
 pub const PALETTE_LULU: ThemePalette = ThemePalette {
-    q_a: (240, 130, 230), q_b: (110,  40, 130), // Glitterlance pink-purple
-    w_a: (180, 240, 130), w_b: ( 70, 130,  50), // Whimsy green-pink
-    e_a: (130, 230, 230), e_b: ( 40, 110, 130), // Help Pix turquoise
-    r_a: (240, 100, 200), r_b: (110,  30,  90), // Wild Growth magenta
+    q_a: (240, 130, 230),
+    q_b: (110, 40, 130), // Glitterlance pink-purple
+    w_a: (180, 240, 130),
+    w_b: (70, 130, 50), // Whimsy green-pink
+    e_a: (130, 230, 230),
+    e_b: (40, 110, 130), // Help Pix turquoise
+    r_a: (240, 100, 200),
+    r_b: (110, 30, 90), // Wild Growth magenta
 };
 
 /// Garen — Q golden strike, W armor steel, E spinning steel, R Demacian justice gold-green.
 pub const PALETTE_GAREN: ThemePalette = ThemePalette {
-    q_a: (255, 210,  70), q_b: (140, 100,  20),
-    w_a: (170, 180, 190), w_b: ( 60,  70,  80),
-    e_a: (210, 215, 225), e_b: ( 80,  85, 100),
-    r_a: (255, 230,  90), r_b: ( 50, 140,  40),
+    q_a: (255, 210, 70),
+    q_b: (140, 100, 20),
+    w_a: (170, 180, 190),
+    w_b: (60, 70, 80),
+    e_a: (210, 215, 225),
+    e_b: (80, 85, 100),
+    r_a: (255, 230, 90),
+    r_b: (50, 140, 40),
 };
 
 /// Darius — Q axe crimson, W cripple rust, E pull grey-red, R Noxian guillotine deep red.
 pub const PALETTE_DARIUS: ThemePalette = ThemePalette {
-    q_a: (220,  40,  50), q_b: ( 90,  15,  20),
-    w_a: (160,  80,  50), w_b: ( 60,  30,  15),
-    e_a: (140,  50,  55), e_b: ( 50,  15,  20),
-    r_a: (255,  25,  35), r_b: (100,   8,  12),
+    q_a: (220, 40, 50),
+    q_b: (90, 15, 20),
+    w_a: (160, 80, 50),
+    w_b: (60, 30, 15),
+    e_a: (140, 50, 55),
+    e_b: (50, 15, 20),
+    r_a: (255, 25, 35),
+    r_b: (100, 8, 12),
 };
 
 /// Jhin — Q bounce crimson, W long shot magenta, E lotus trap purple, R curtain call white-red.
 pub const PALETTE_JHIN: ThemePalette = ThemePalette {
-    q_a: (255,  80,  90), q_b: (130,  30,  40),
-    w_a: (240, 120, 180), w_b: (100,  40,  80),
-    e_a: (180,  60, 200), e_b: ( 70,  20,  90),
-    r_a: (255, 240, 240), r_b: (200,  50,  60),
+    q_a: (255, 80, 90),
+    q_b: (130, 30, 40),
+    w_a: (240, 120, 180),
+    w_b: (100, 40, 80),
+    e_a: (180, 60, 200),
+    e_b: (70, 20, 90),
+    r_a: (255, 240, 240),
+    r_b: (200, 50, 60),
 };
 
 /// Warwick — Q blood hunt red-purple, W howl amber, E lunge crimson, R suppress dark blood.
 pub const PALETTE_WARWICK: ThemePalette = ThemePalette {
-    q_a: (220,  50,  90), q_b: ( 90,  15,  40),
-    w_a: (255, 170,  60), w_b: (140,  80,  20),
-    e_a: (255,  60,  70), e_b: (110,  20,  25),
-    r_a: (160,  20,  80), r_b: ( 50,   5,  30),
+    q_a: (220, 50, 90),
+    q_b: (90, 15, 40),
+    w_a: (255, 170, 60),
+    w_b: (140, 80, 20),
+    e_a: (255, 60, 70),
+    e_b: (110, 20, 25),
+    r_a: (160, 20, 80),
+    r_b: (50, 5, 30),
 };
 
 /// Karma — Q spirit bolt green-gold, W focus bond white-green, E shield teal, R mantra radiant white.
 pub const PALETTE_KARMA: ThemePalette = ThemePalette {
-    q_a: (180, 255, 120), q_b: ( 60, 140,  40),
-    w_a: (240, 255, 230), w_b: ( 90, 150, 100),
-    e_a: (120, 230, 210), e_b: ( 40, 110,  90),
-    r_a: (255, 255, 240), r_b: (160, 200, 140),
+    q_a: (180, 255, 120),
+    q_b: (60, 140, 40),
+    w_a: (240, 255, 230),
+    w_b: (90, 150, 100),
+    e_a: (120, 230, 210),
+    e_b: (40, 110, 90),
+    r_a: (255, 255, 240),
+    r_b: (160, 200, 140),
 };
 
 /// Q (instant sharp strike) — ONE sharp flash + short dim afterglow. ~230 ms.
 /// Uses only **q_a/q_b** (separate color group per slot).
 pub fn run_themed_q<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    p: ThemePalette,
 ) -> bool
-where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
-    if run_flash(led, delay, rx_drain, acc, p.q_a.0, p.q_a.1, p.q_a.2, 255, 90, 40, 1) {
-        clear_leds(led); return true;
+    if run_flash(
+        led, delay, rx_drain, acc, p.q_a.0, p.q_a.1, p.q_a.2, 255, 90, 40, 1,
+    ) {
+        clear_leds(led);
+        return true;
     }
-    if run_flash(led, delay, rx_drain, acc, p.q_b.0, p.q_b.1, p.q_b.2, 200, 50, 30, 1) {
-        clear_leds(led); return true;
+    if run_flash(
+        led, delay, rx_drain, acc, p.q_b.0, p.q_b.1, p.q_b.2, 200, 50, 30, 1,
+    ) {
+        clear_leds(led);
+        return true;
     }
     clear_leds(led);
     false
@@ -1821,24 +2271,44 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 /// W (slow smooth breath) — cast flash + long soft sine. Gentle shield/buff feel.
 /// Uses only **w_a/w_b**.
 pub fn run_themed_w<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    p: ThemePalette,
+    total_ms: u32,
 ) -> bool
-where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
-    if run_flash(led, delay, rx_drain, acc, p.w_a.0, p.w_a.1, p.w_a.2, 250, 100, 50, 1) {
-        clear_leds(led); return true;
+    if run_flash(
+        led, delay, rx_drain, acc, p.w_a.0, p.w_a.1, p.w_a.2, 250, 100, 50, 1,
+    ) {
+        clear_leds(led);
+        return true;
     }
     let sustain = total_ms.saturating_sub(150);
     // Slow (900 ms), soft w_b (low) ↔ w_a (high) transition.
-    run_breathing(led, delay, rx_drain, acc, sustain, p.w_b, 95, p.w_a, 225, 900)
+    run_breathing(
+        led, delay, rx_drain, acc, sustain, p.w_b, 95, p.w_a, 225, 900,
+    )
 }
 
 /// E (comet running around ring) — head + 3-LED fading trail, ~1.4 laps.
 /// Uses only **e_a/e_b** (head a, trail gradient from b toward black).
 pub fn run_themed_e<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    p: ThemePalette,
 ) -> bool
-where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
     let led_count = crate::constants::LED_COUNT;
@@ -1856,9 +2326,9 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
         for i in 0..led_count {
             let dist = (i + led_count - pos) % led_count;
             frame[i] = match dist {
-                0 => RGB8::new(p.e_a.0, p.e_a.1, p.e_a.2),         // head: bright
-                1 => RGB8::new(p.e_b.0, p.e_b.1, p.e_b.2),         // trail-1: dark tone
-                2 => RGB8::new(half_b.0, half_b.1, half_b.2),       // trail-2: half dim
+                0 => RGB8::new(p.e_a.0, p.e_a.1, p.e_a.2), // head: bright
+                1 => RGB8::new(p.e_b.0, p.e_b.1, p.e_b.2), // trail-1: dark tone
+                2 => RGB8::new(half_b.0, half_b.1, half_b.2), // trail-2: half dim
                 3 => RGB8::new(quarter_b.0, quarter_b.1, quarter_b.2), // trail-3: very dim
                 _ => RGB8::new(0, 0, 0),
             };
@@ -1866,7 +2336,8 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
         write_frame(led, &frame, 240);
         let chunk = STEP_MS.min(total_ms - spent);
         if interruptible_ms(delay, rx_drain, acc, chunk) {
-            clear_leds(led); return true;
+            clear_leds(led);
+            return true;
         }
         spent += chunk;
     }
@@ -1877,25 +2348,45 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
 /// R (dramatic burst + hard square-wave pulse) — pre-burst dim → climax → sharp pulse.
 /// Uses only **r_a/r_b**.
 pub fn run_themed_r<W, F>(
-    led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator, p: ThemePalette, total_ms: u32,
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+    p: ThemePalette,
+    total_ms: u32,
 ) -> bool
-where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+    F: FnMut(&mut [u8]) -> usize,
 {
     acc.reset_line_buffer_only();
     // Pre-burst: dim build with a dimmer half of r_b.
     let r_b_dim = (p.r_b.0 / 2, p.r_b.1 / 2, p.r_b.2 / 2);
-    if run_solid(led, delay, rx_drain, acc, r_b_dim.0, r_b_dim.1, r_b_dim.2, 110, 140) {
-        clear_leds(led); return true;
+    if run_solid(
+        led, delay, rx_drain, acc, r_b_dim.0, r_b_dim.1, r_b_dim.2, 110, 140,
+    ) {
+        clear_leds(led);
+        return true;
     }
-    if run_solid(led, delay, rx_drain, acc, p.r_b.0, p.r_b.1, p.r_b.2, 170, 90) {
-        clear_leds(led); return true;
+    if run_solid(
+        led, delay, rx_drain, acc, p.r_b.0, p.r_b.1, p.r_b.2, 170, 90,
+    ) {
+        clear_leds(led);
+        return true;
     }
     // Climax: r_a peak flash.
-    if run_solid(led, delay, rx_drain, acc, p.r_a.0, p.r_a.1, p.r_a.2, 255, 180) {
-        clear_leds(led); return true;
+    if run_solid(
+        led, delay, rx_drain, acc, p.r_a.0, p.r_a.1, p.r_a.2, 255, 180,
+    ) {
+        clear_leds(led);
+        return true;
     }
-    if run_solid(led, delay, rx_drain, acc, p.r_a.0, p.r_a.1, p.r_a.2, 240, 90) {
-        clear_leds(led); return true;
+    if run_solid(
+        led, delay, rx_drain, acc, p.r_a.0, p.r_a.1, p.r_a.2, 240, 90,
+    ) {
+        clear_leds(led);
+        return true;
     }
 
     let consumed: u32 = 500;
@@ -1907,13 +2398,18 @@ where W: SmartLedsWrite, W::Color: From<RGB8>, F: FnMut(&mut [u8]) -> usize,
     let mut spent: u32 = 0;
     let mut on_phase = true;
     while spent < sustain_ms {
-        let (rgb, br) = if on_phase { (p.r_a, 245u8) } else { (p.r_b, 125u8) };
+        let (rgb, br) = if on_phase {
+            (p.r_a, 245u8)
+        } else {
+            (p.r_b, 125u8)
+        };
         let frame = [RGB8::new(rgb.0, rgb.1, rgb.2); crate::constants::LED_COUNT];
         write_frame(led, &frame, br);
         let want = if on_phase { PULSE_ON } else { PULSE_OFF };
         let chunk = want.min(sustain_ms - spent);
         if interruptible_ms(delay, rx_drain, acc, chunk) {
-            clear_leds(led); return true;
+            clear_leds(led);
+            return true;
         }
         spent += chunk;
         on_phase = !on_phase;

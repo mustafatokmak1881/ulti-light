@@ -10,7 +10,7 @@ use crate::lcu_led_effects::send_milestone_led;
 use crate::led::LedTracker;
 use crate::link_hub::LinkHub;
 use crate::services::lcu::{self, LcuEvent};
-use crate::services::live_game::{spawn_gameplay_event_feed, GameplayEvent};
+use crate::services::live_game::{GameplayEvent, spawn_gameplay_event_feed};
 
 pub use handler::log_milestone;
 

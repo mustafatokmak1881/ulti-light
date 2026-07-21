@@ -74,10 +74,7 @@ impl LedTracker {
         if payload.get("invalid").and_then(|v| v.as_bool()) == Some(true) {
             return Vec::new();
         }
-        let Some(game_id) = payload
-            .get("gameId")
-            .and_then(json_u64)
-        else {
+        let Some(game_id) = payload.get("gameId").and_then(json_u64) else {
             return Vec::new();
         };
         if self.last_eog_announced_game_id == Some(game_id) {
@@ -98,10 +95,7 @@ impl LedTracker {
             out.push(Milestone::LeagueClientReady);
         }
 
-        let phase = data
-            .get("phase")
-            .and_then(|p| p.as_str())
-            .unwrap_or("");
+        let phase = data.get("phase").and_then(|p| p.as_str()).unwrap_or("");
 
         // Empty phase: keep last phase so interim LCU updates do not trigger a false "return to client" (c+4).
         if phase.is_empty() {
@@ -115,9 +109,7 @@ impl LedTracker {
         );
         let now_client_nav = matches!(phase, "Lobby" | "None");
         if prev_in_match && now_client_nav && !prev.is_empty() {
-            out.push(Milestone::ExitedMatchToClient {
-                from_phase: prev,
-            });
+            out.push(Milestone::ExitedMatchToClient { from_phase: prev });
         }
 
         let now_wait = matches!(

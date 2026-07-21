@@ -45,10 +45,7 @@ impl AmmoTracker {
 }
 
 fn active_weapon_clip(root: &Value) -> Option<(String, u32)> {
-    let weapons = root
-        .get("player")?
-        .get("weapons")?
-        .as_object()?;
+    let weapons = root.get("player")?.get("weapons")?.as_object()?;
 
     for weapon in weapons.values() {
         if weapon.get("state").and_then(json_str) != Some("active") {

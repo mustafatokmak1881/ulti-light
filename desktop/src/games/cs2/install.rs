@@ -17,8 +17,7 @@ pub fn install_gsi_cfg() -> Result<GsiInstallReport, String> {
     let dirs = discover_cs2_cfg_dirs();
     if dirs.is_empty() {
         return Err(
-            "Counter-Strike 2 cfg folder not found. Make sure Steam and CS2 are installed."
-                .into(),
+            "Counter-Strike 2 cfg folder not found. Make sure Steam and CS2 are installed.".into(),
         );
     }
 
@@ -72,8 +71,8 @@ fn steam_roots() -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn steam_roots_windows() -> Vec<PathBuf> {
-    use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
 
     let mut roots = Vec::new();
     if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam") {

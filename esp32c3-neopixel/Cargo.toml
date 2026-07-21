@@ -23,6 +23,8 @@ smart-leds = "0.4.0"
 rgb = "0.8.52"
 fugit = "0.3.9"
 embedded-io = "0.6.1"
+embedded-hal = "1.0"
+mpu6050-driver = "0.1.1"
 nb = "1.1.0"
 log = "0.4"
 

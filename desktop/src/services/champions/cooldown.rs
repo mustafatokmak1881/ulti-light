@@ -24,15 +24,21 @@ pub fn abilities_cds_unreliable(levels: &[u64; 4], cds: &[f64; 4]) -> bool {
 pub fn other_slots_stable_for_qwe(slot: usize, last_cd: &[f64; 4], cds: &[f64; 4]) -> bool {
     let eps = OTHER_SLOT_CD_STABLE_EPS;
     match slot {
-        0 => slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
-        1 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(2, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
-        2 => slot_cd_not_spiking(0, last_cd, cds, eps)
-            && slot_cd_not_spiking(1, last_cd, cds, eps)
-            && slot_cd_not_spiking(3, last_cd, cds, eps),
+        0 => {
+            slot_cd_not_spiking(1, last_cd, cds, eps)
+                && slot_cd_not_spiking(2, last_cd, cds, eps)
+                && slot_cd_not_spiking(3, last_cd, cds, eps)
+        }
+        1 => {
+            slot_cd_not_spiking(0, last_cd, cds, eps)
+                && slot_cd_not_spiking(2, last_cd, cds, eps)
+                && slot_cd_not_spiking(3, last_cd, cds, eps)
+        }
+        2 => {
+            slot_cd_not_spiking(0, last_cd, cds, eps)
+                && slot_cd_not_spiking(1, last_cd, cds, eps)
+                && slot_cd_not_spiking(3, last_cd, cds, eps)
+        }
         _ => false,
     }
 }

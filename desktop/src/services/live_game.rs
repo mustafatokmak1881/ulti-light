@@ -18,31 +18,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-use crate::services::champions::{
-    champion_led_for_active,
-    champions_needs_led_theme,
-    cooldown::{other_slots_stable_for_qwe},
-    master_yi::{
-        has_alpha_strike_q, has_wuju_style_e, is_master_yi_for_mana_infer,
-        yi_infer_mana_spell_slot_ex, yi_w_cd_spiked, yi_w_on_cooldown,
-        yi_wuju_e_mana_fallback_ex,
-    },
-    miss_fortune::{
-        active_player_is_miss_fortune, mf_pick_best_qwe_candidate, other_slots_stable_for_mf_qwe,
-        MF_MISS_FORTUNE_R_MANA_DROP_MIN, MF_R_CD_DELTA_MIN, MF_R_CD_PREV_READY_MAX,
-    },
-    teemo::{
-        active_player_is_teemo, TEEMO_Q_MANA_HINT_MAX, TEEMO_R_MANA_DROP_MIN,
-        TEEMO_R_MANA_HINT_MIN,
-    },
-    themed_qwe::{
-        active_player_uses_strict_qwe, themed_pick_best_qwe_candidate, themed_qwe_fire_ok,
-        THEMED_QWE_R_CD_DELTA_MIN,
-    },
-    ChampionLedVisual, THEMED_POST_ABILITY_STRIKE_SUPPRESS,
-};
 use crate::services::champions::helpers::{
     active_player_champion_name, live_player_row_matches_active,
+};
+use crate::services::champions::{
+    ChampionLedVisual, THEMED_POST_ABILITY_STRIKE_SUPPRESS, champion_led_for_active,
+    champions_needs_led_theme,
+    cooldown::other_slots_stable_for_qwe,
+    master_yi::{
+        has_alpha_strike_q, has_wuju_style_e, is_master_yi_for_mana_infer,
+        yi_infer_mana_spell_slot_ex, yi_w_cd_spiked, yi_w_on_cooldown, yi_wuju_e_mana_fallback_ex,
+    },
+    miss_fortune::{
+        MF_MISS_FORTUNE_R_MANA_DROP_MIN, MF_R_CD_DELTA_MIN, MF_R_CD_PREV_READY_MAX,
+        active_player_is_miss_fortune, mf_pick_best_qwe_candidate, other_slots_stable_for_mf_qwe,
+    },
+    teemo::{
+        TEEMO_Q_MANA_HINT_MAX, TEEMO_R_MANA_DROP_MIN, TEEMO_R_MANA_HINT_MIN, active_player_is_teemo,
+    },
+    themed_qwe::{
+        THEMED_QWE_R_CD_DELTA_MIN, active_player_uses_strict_qwe, themed_pick_best_qwe_candidate,
+        themed_qwe_fire_ok,
+    },
 };
 
 const ALL_GAME_DATA: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
@@ -68,8 +65,7 @@ const QWE_MANA_DROP_MIN_E_SLOT: f64 = 18.0;
 /// R: typical single-tick mana drop floor seen with ult (generic champions).
 const R_MANA_DROP_MIN: f64 = 90.0;
 
-const AA_DAMAGE_STAT_KEYS: [&str; 2] =
-    ["physicalDamageDealt", "physicalDamageDealtToChampions"];
+const AA_DAMAGE_STAT_KEYS: [&str; 2] = ["physicalDamageDealt", "physicalDamageDealtToChampions"];
 /// Single-poll "physical damage increased" threshold (noise / floating point).
 const AA_DAMAGE_DELTA_MIN: f64 = 2.5;
 /// Do not count as auto attack when huge spikes merge in one tick (ability burst etc.).
@@ -139,7 +135,6 @@ impl AbilitySlot {
             Self::R => 'R',
         }
     }
-
 }
 
 /// Keyboard **D** / **F** slots (usually left/right summoner; API is typically first / second summoner).
@@ -180,10 +175,18 @@ pub enum GameplayEvent {
     /// Total damage to champions increased (not to minions).
     ChampionStrike,
     Died,
-    HpLow { pct: u8 },
-    HpRecovered { pct: u8 },
-    ManaLow { pct: u8 },
-    ManaRecovered { pct: u8 },
+    HpLow {
+        pct: u8,
+    },
+    HpRecovered {
+        pct: u8,
+    },
+    ManaLow {
+        pct: u8,
+    },
+    ManaRecovered {
+        pct: u8,
+    },
     /// Summoner D or F cast (CD rising edge / spike); logged to console, no NeoPixel.
     SummonerCast {
         slot: SummonerSlot,
@@ -228,7 +231,9 @@ impl GameDiffSnapshot {
 }
 
 fn game_diff_log_enabled() -> bool {
-    std::env::var("ULTI_LIGHT_GAME_DIFF_LOG").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+    std::env::var("ULTI_LIGHT_GAME_DIFF_LOG")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 fn uncertain_ability_log_enabled() -> bool {
@@ -365,7 +370,6 @@ fn mp_pct_delta_signed(a: u8, b: u8) -> i32 {
     i32::from(a) - i32::from(b)
 }
 
-
 #[derive(Default)]
 struct GameMachine {
     last_cd: [f64; 4],
@@ -457,7 +461,15 @@ impl GameMachine {
             let r_from_events =
                 process_event_feed_for_r_and_recall(json, self, &levels, &cds, &mut out);
             self.detect_recall_snapshot_edges(json, &mut out);
-            self.detect_ability_casts(json, levels, cds, current_mp, current_hp, r_from_events, &mut out);
+            self.detect_ability_casts(
+                json,
+                levels,
+                cds,
+                current_mp,
+                current_hp,
+                r_from_events,
+                &mut out,
+            );
             let e_led_this_tick = out.iter().any(|e| {
                 matches!(
                     e,
@@ -490,18 +502,14 @@ impl GameMachine {
         self.first_sample = true;
         push_hp_mana_threshold_events(self, hp_pct, mp_pct, &mut out);
         // Themed ability and sword in same sample/tick — suppress double LED / MF+Yi overlap.
-        if out.iter().any(|e| {
-            match e {
-                GameplayEvent::AbilityCast {
-                    champion_led: l,
-                    ..
-                } => champions_needs_led_theme(*l),
-                GameplayEvent::SummonerCast {
-                    champion_led: l,
-                    ..
-                } => champions_needs_led_theme(*l),
-                _ => false,
-            }
+        if out.iter().any(|e| match e {
+            GameplayEvent::AbilityCast {
+                champion_led: l, ..
+            } => champions_needs_led_theme(*l),
+            GameplayEvent::SummonerCast {
+                champion_led: l, ..
+            } => champions_needs_led_theme(*l),
+            _ => false,
         }) {
             out.retain(|e| !matches!(e, GameplayEvent::ChampionStrike));
         }
@@ -535,8 +543,7 @@ impl GameMachine {
                 && resource_type.eq_ignore_ascii_case("energy"));
 
         let mana_lost = (self.last_mp - current_mp).max(0.0);
-        let hp_healing =
-            self.first_sample && self.last_hp > 1.0 && current_hp > self.last_hp + 0.5;
+        let hp_healing = self.first_sample && self.last_hp > 1.0 && current_hp > self.last_hp + 0.5;
         let w_cd_spiked = yi_w_cd_spiked(self.last_cd[1], cds[1]);
         let w_on_cd = yi_w_on_cooldown(cds[1]);
         let is_yi = is_master_yi_for_mana_infer(json);
@@ -706,7 +713,11 @@ impl GameMachine {
                 fire = false;
             }
 
-            if strict_qwe && i == 3 && fire && !edge_ready_to_cd && (now - prev) < THEMED_QWE_R_CD_DELTA_MIN
+            if strict_qwe
+                && i == 3
+                && fire
+                && !edge_ready_to_cd
+                && (now - prev) < THEMED_QWE_R_CD_DELTA_MIN
             {
                 let teemo_r_mana_cast = is_teemo
                     && use_mana_drop_hints
@@ -742,8 +753,7 @@ impl GameMachine {
             }
 
             if is_yi && i == 3 {
-                let r_mana_ok =
-                    yi_mana_pick == Some(3) && yi_mana_for_infer >= (100.0 - 14.0);
+                let r_mana_ok = yi_mana_pick == Some(3) && yi_mana_for_infer >= (100.0 - 14.0);
                 if !r_mana_ok {
                     fire = false;
                 }
@@ -1103,7 +1113,10 @@ fn process_event_feed_for_r_and_recall(
     cds: &[f64; 4],
     out: &mut Vec<GameplayEvent>,
 ) -> bool {
-    let Some(events) = json.get("events").and_then(|e| e.get("Events")).and_then(|v| v.as_array())
+    let Some(events) = json
+        .get("events")
+        .and_then(|e| e.get("Events"))
+        .and_then(|v| v.as_array())
     else {
         return false;
     };
@@ -1258,7 +1271,9 @@ fn serialized_event_maybe_has_active_aliases(ev: &Value, aliases: &[String]) -> 
     let Ok(s) = serde_json::to_string(ev) else {
         return false;
     };
-    aliases.iter().any(|a| !a.is_empty() && s.contains(a.as_str()))
+    aliases
+        .iter()
+        .any(|a| !a.is_empty() && s.contains(a.as_str()))
 }
 
 fn active_aliases_for_match(json: &Value) -> Vec<String> {
@@ -1295,7 +1310,10 @@ fn recall_game_event_maybe_local(ev: &Value, json: &Value) -> bool {
     if !event_feed_object_hints_recall(ev) {
         return false;
     }
-    if let (Some(actor), Some(me)) = (event_actor_champion_name(ev), active_player_champion_name(json)) {
+    if let (Some(actor), Some(me)) = (
+        event_actor_champion_name(ev),
+        active_player_champion_name(json),
+    ) {
         if actor.trim().eq_ignore_ascii_case(me.trim()) {
             return true;
         }
@@ -1389,7 +1407,6 @@ fn recall_signal_truthy(v: &Value) -> bool {
         _ => false,
     }
 }
-
 
 /// Auto-attack hint: Riot sometimes fills only one field; use the largest value if present.
 fn max_physical_damage_stats(stats: &Value) -> Option<f64> {
@@ -1767,12 +1784,8 @@ fn json_as_f64(v: &Value) -> Option<f64> {
 }
 
 fn ability_ref<'a>(json: &'a Value, slot: &str) -> Option<&'a Value> {
-    let m = json
-        .get("activePlayer")?
-        .get("abilities")?
-        .as_object()?;
-    m.get(slot)
-        .or_else(|| m.get(&slot.to_ascii_lowercase()))
+    let m = json.get("activePlayer")?.get("abilities")?.as_object()?;
+    m.get(slot).or_else(|| m.get(&slot.to_ascii_lowercase()))
 }
 
 fn ability_level(ab: &Value) -> u64 {
@@ -1815,10 +1828,7 @@ fn ability_cooldown(ab: &Value) -> f64 {
             if let Some(inner) = v.as_object() {
                 for (k2, v2) in inner {
                     let k2l = k2.to_ascii_lowercase();
-                    if k2l.contains("cool")
-                        || k2l.contains("remain")
-                        || k2l.contains("timer")
-                    {
+                    if k2l.contains("cool") || k2l.contains("remain") || k2l.contains("timer") {
                         if let Some(n) = json_as_f64(v2) {
                             if n.is_finite() && n < 900.0 && n > best {
                                 best = n;
@@ -2015,8 +2025,8 @@ pub fn ability_serial_led_hold(line: &str) -> Option<Duration> {
             //   themed Q ≈ 280 ms, W ≈ 3500 ms, E ≈ 350 ms, R ≈ 4500 ms (+ margin)
             // Annie, Brand, Veigar, Ashe, Caitlyn, Vayne, Diana, Morgana, Sona, Janna, Lulu,
             // Zed, Garen, Darius, Jhin, Warwick, Karma
-            b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z'
-            | b'B' | b'C' | b'D' | b'R' | b'W' => {
+            b'N' | b'O' | b'G' | b'F' | b'K' | b'V' | b'M' | b'P' | b'U' | b'I' | b'Z' | b'B'
+            | b'C' | b'D' | b'R' | b'W' => {
                 return match slot {
                     b'Q' => Some(Duration::from_millis(400)),
                     b'W' => Some(Duration::from_millis(3600)),

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serialport::{available_ports, SerialPortType};
+use serialport::{SerialPortType, available_ports};
+
+use crate::device_input::{DeviceLineDecoder, MpuRawSample};
 
 const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
@@ -27,7 +29,7 @@ pub struct AutoSerialPort {
 }
 
 impl AutoSerialPort {
-    pub fn start() -> Self {
+    pub(crate) fn start(device_input: SyncSender<MpuRawSample>) -> Self {
         let inner = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
@@ -36,21 +38,14 @@ impl AutoSerialPort {
             let tx = prio_tx.clone();
             move || reconnect_loop(inner, tx)
         });
-        spawn_drain_rx(inner.clone());
+        spawn_drain_rx(inner.clone(), device_input);
         spawn_serial_writer(inner.clone(), rx, prio_rx);
-        Self {
-            tx,
-            prio_tx,
-            inner,
-        }
+        Self { tx, prio_tx, inner }
     }
 
     /// `true` when ESP32 handshake succeeded and the port is open.
     pub fn is_connected(&self) -> bool {
-        self.inner
-            .lock()
-            .ok()
-            .is_some_and(|g| g.is_some())
+        self.inner.lock().ok().is_some_and(|g| g.is_some())
     }
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {
@@ -123,10 +118,7 @@ fn should_drop_serial_port(e: &io::Error) -> bool {
     )
 }
 
-fn write_payload(
-    inner: &Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
-    payload: Vec<u8>,
-) {
+fn write_payload(inner: &Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, payload: Vec<u8>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if Instant::now() >= deadline {
@@ -227,10 +219,7 @@ fn pick_auto_port() -> Option<String> {
         if score == 0 {
             continue;
         }
-        let replace = best
-            .as_ref()
-            .map(|(s, _)| score > *s)
-            .unwrap_or(true);
+        let replace = best.as_ref().map(|(s, _)| score > *s).unwrap_or(true);
         if replace {
             best = Some((score, p.port_name));
         }
@@ -250,10 +239,7 @@ fn port_score(port_name: &str, ty: &SerialPortType) -> u8 {
             if m.contains("Espressif") || prod.contains("Espressif") {
                 return 90;
             }
-            if prod.contains("JTAG")
-                || prod.contains("Serial")
-                || prod.contains("CDC")
-            {
+            if prod.contains("JTAG") || prod.contains("Serial") || prod.contains("CDC") {
                 return 50;
             }
             10
@@ -293,10 +279,7 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
             Ok(0) => {}
             Ok(n) => {
                 acc.extend_from_slice(&buf[..n]);
-                if acc
-                    .windows(HANDSHAKE_OK.len())
-                    .any(|w| w == HANDSHAKE_OK)
-                {
+                if acc.windows(HANDSHAKE_OK.len()).any(|w| w == HANDSHAKE_OK) {
                     SERIAL_CONNECTED_LOG.call_once(|| println!("Serial port connected."));
                     return true;
                 }
@@ -322,7 +305,10 @@ fn port_still_present(port: &dyn serialport::SerialPort) -> bool {
         .is_some_and(|ports| ports.iter().any(|p| p.port_name == name))
 }
 
-fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx: SyncSender<Vec<u8>>) {
+fn reconnect_loop(
+    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    tx: SyncSender<Vec<u8>>,
+) {
     let forced = forced_port_from_env_or_argv();
 
     loop {
@@ -373,9 +359,13 @@ fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx
 }
 
 /// Continuously drain RX so the buffer cannot fill and block writes.
-fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
+fn spawn_drain_rx(
+    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    device_input: SyncSender<MpuRawSample>,
+) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];
+        let mut decoder = DeviceLineDecoder::new();
         loop {
             thread::sleep(Duration::from_millis(5));
             let mut guard = match inner.lock() {
@@ -386,7 +376,7 @@ fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 continue;
             };
             match port.read(&mut buf) {
-                Ok(_n) => {}
+                Ok(n) => decoder.push_bytes(&buf[..n], &device_input),
                 Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
                 Err(ref e) if should_drop_serial_port(e) => *guard = None,
                 Err(_) => *guard = None,

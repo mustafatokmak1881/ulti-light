@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use crate::constants::LED_COUNT;
 use crate::led_io::{clear_leds, write_frame};
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 /// Idle frame interval — keep in sync with [`crate::idle_effect::IDLE_TICK_MS`].
 const IDLE_TICK_MS: u32 = 70;
@@ -94,7 +94,8 @@ fn pulse_half_period(elapsed: u32) -> u32 {
     let e = elapsed.min(C4_TICKS);
     let start = 28u32;
     let end = 1u32;
-    start.saturating_sub(e * (start - end) / C4_TICKS.max(1))
+    start
+        .saturating_sub(e * (start - end) / C4_TICKS.max(1))
         .max(end)
 }
 

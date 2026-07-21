@@ -1,6 +1,8 @@
 //! USB-serial and BLE transport multiplexer (USB preferred when both are up —
 //! lower latency / fewer drops for dense CS2 fire traffic).
 
+use std::sync::mpsc;
+
 use serde::Serialize;
 
 use crate::ble_link::{BleLink, BlePhase};
@@ -56,9 +58,11 @@ pub struct LinkHub {
 
 impl LinkHub {
     pub fn start() -> Self {
+        let (device_input_tx, device_input_rx) = mpsc::sync_channel(256);
+        crate::mpu_mouse::start(device_input_rx);
         Self {
-            usb: AutoSerialPort::start(),
-            ble: BleLink::start(),
+            usb: AutoSerialPort::start(device_input_tx.clone()),
+            ble: BleLink::start(device_input_tx),
         }
     }
 

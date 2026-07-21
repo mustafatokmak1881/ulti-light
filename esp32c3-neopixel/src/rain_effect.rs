@@ -1,10 +1,10 @@
 use crate::constants::LED_COUNT;
 use crate::host_protocol::LineAccumulator;
 use crate::led_io::{clear_leds, write_frame};
-use crate::rng_rain::{XorShift, add_px, decay_px, rain_drop_rgb, rain_mist_rgb};
+use crate::rng_rain::{add_px, decay_px, rain_drop_rgb, rain_mist_rgb, XorShift};
 use crate::timing::{blocking_ms_drain_rx, interruptible_ms};
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 /// Make It Rain / Bullet Time: decay + droplets + mist. `allow_preempt`: interrupted when a new line arrives.
 pub fn run_rain<W, F>(

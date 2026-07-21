@@ -4,13 +4,13 @@
 //! that over-corrects and every bit reads as `1` → solid white. This module keeps the
 //! proven v1 math on the esp-hal 1.1 RMT API.
 
-use esp_println::println;
 use esp_hal::{
     clock::Clocks,
     gpio::{interconnect::PeripheralOutput, Level},
     rmt::{Channel, Error as RmtError, PulseCode, Tx, TxChannelConfig, TxChannelCreator},
     Blocking,
 };
+use esp_println::println;
 use rgb::Grb;
 use smart_leds::SmartLedsWrite;
 
@@ -127,9 +127,7 @@ impl<'ch, const BUFFER_SIZE: usize> SmartLedsWrite for Ws2812Strip<'ch, BUFFER_S
             let px: Grb<u8> = item.into();
             convert_to_pulses(&[px.g, px.r, px.b], &mut seq_iter, self.pulses)?;
         }
-        *seq_iter
-            .next()
-            .ok_or(LedError::BufferSizeExceeded)? = PulseCode::end_marker();
+        *seq_iter.next().ok_or(LedError::BufferSizeExceeded)? = PulseCode::end_marker();
 
         let channel = self.channel.take().unwrap();
         match channel.transmit(&self.rmt_buffer) {

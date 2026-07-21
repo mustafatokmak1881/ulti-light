@@ -1,42 +1,42 @@
 use crate::champion_registry::palette_for_wire_prefix;
-use crate::led_brightness::{self, set_fx_level, set_idle_level};
 use crate::constants::{
-    AHRI_E_CHARM_MS, AHRI_R_RUSH_MS, AHRI_W_FOXFIRE_MS, EZREAL_R_TRUESHOT_MS, EZREAL_W_FLUX_MS,
-    JINX_E_CHOMPERS_MS, JINX_R_ROCKET_MS, LUX_E_SINGULARITY_MS, LUX_R_FINAL_SPARK_MS,
-    LUX_W_BARRIER_MS, MF_E_RAIN_MS, MF_R_RAIN_MS, SHACO_E_POISON_MS, SHACO_Q_DECEIVE_MS,
-    SHACO_R_CLONE_MS, THEMED_R_MS, THEMED_W_MS, THRESH_R_BOX_MS, THRESH_W_LANTERN_MS,
-    YASUO_R_LAST_BREATH_MS, YASUO_W_WALL_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS,
-    ZED_R_DEATH_MARK_MS, ZED_W_SHADOW_MS,
-    TEEMO_R_TRAP_MS, TEEMO_W_SPEED_MS,
-    ANIVIA_R_STORM_MS, ANIVIA_W_WALL_MS,
+    AHRI_E_CHARM_MS, AHRI_R_RUSH_MS, AHRI_W_FOXFIRE_MS, ANIVIA_R_STORM_MS, ANIVIA_W_WALL_MS,
+    EZREAL_R_TRUESHOT_MS, EZREAL_W_FLUX_MS, JINX_E_CHOMPERS_MS, JINX_R_ROCKET_MS,
+    LUX_E_SINGULARITY_MS, LUX_R_FINAL_SPARK_MS, LUX_W_BARRIER_MS, MF_E_RAIN_MS, MF_R_RAIN_MS,
+    SHACO_E_POISON_MS, SHACO_Q_DECEIVE_MS, SHACO_R_CLONE_MS, TEEMO_R_TRAP_MS, TEEMO_W_SPEED_MS,
+    THEMED_R_MS, THEMED_W_MS, THRESH_R_BOX_MS, THRESH_W_LANTERN_MS, YASUO_R_LAST_BREATH_MS,
+    YASUO_W_WALL_MS, YI_E_WUJU_MS, YI_R_HIGHLANDER_MS, YI_W_MEDITATE_MS, ZED_R_DEATH_MARK_MS,
+    ZED_W_SHADOW_MS,
 };
 use crate::death_effect::run_death_heartbeat;
-use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
 use crate::effect_log::EffectTrace;
 use crate::host_protocol::{ascii_upper_byte, LineAccumulator};
+use crate::idle_effect::{IdleAnimator, IDLE_THEME_COUNT};
 use crate::lcu_effect::run_lcu_milestone;
+use crate::led_brightness::{self, set_fx_level, set_idle_level};
 use crate::led_io::clear_leds;
 use crate::primitives::{
-    run_ahri_charm, run_ahri_foxfire, run_ahri_orb, run_ahri_spirit_rush, run_blip,
+    run_ahri_charm, run_ahri_foxfire, run_ahri_orb, run_ahri_spirit_rush, run_anivia_crystallize,
+    run_anivia_flash_frost, run_anivia_frostbite, run_anivia_glacial_storm, run_blip,
     run_ezreal_arcane_shift, run_ezreal_essence_flux, run_ezreal_mystic_shot, run_ezreal_trueshot,
     run_jinx_chompers, run_jinx_rocket, run_jinx_switcheroo, run_jinx_zap, run_lux_final_spark,
     run_lux_light_binding, run_lux_prismatic_barrier, run_lux_singularity, run_mf_double_up,
     run_shaco_deceive, run_shaco_hallucinate, run_shaco_jack_in_box, run_shaco_two_shiv,
-    run_yasuo_last_breath, run_yasuo_steel_tempest, run_yasuo_sweeping_blade, run_yasuo_wind_wall,
-    run_zed_death_mark, run_zed_living_shadow, run_zed_shadow_slash, run_zed_shuriken,
     run_teemo_blinding_dart, run_teemo_move_quick, run_teemo_noxious_trap, run_teemo_toxic_shot,
-    run_anivia_crystallize, run_anivia_flash_frost, run_anivia_frostbite, run_anivia_glacial_storm,
     run_themed_e, run_themed_q, run_themed_r, run_themed_w, run_thresh_box, run_thresh_flay,
-    run_thresh_hook, run_thresh_lantern, run_yi_alpha_strike, run_yi_highlander, run_yi_w_meditate,
-    run_yi_wuju_style, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE, PALETTE_BRAND, PALETTE_CAITLYN,
-    PALETTE_DARIUS, PALETTE_DIANA, PALETTE_GAREN, PALETTE_JANNA, PALETTE_JHIN, PALETTE_KARMA, PALETTE_LULU,
-    PALETTE_MORGANA, PALETTE_SONA, PALETTE_VAYNE, PALETTE_VEIGAR, PALETTE_WARWICK,
+    run_thresh_hook, run_thresh_lantern, run_yasuo_last_breath, run_yasuo_steel_tempest,
+    run_yasuo_sweeping_blade, run_yasuo_wind_wall, run_yi_alpha_strike, run_yi_highlander,
+    run_yi_w_meditate, run_yi_wuju_style, run_zed_death_mark, run_zed_living_shadow,
+    run_zed_shadow_slash, run_zed_shuriken, ThemePalette, PALETTE_ANNIE, PALETTE_ASHE,
+    PALETTE_BRAND, PALETTE_CAITLYN, PALETTE_DARIUS, PALETTE_DIANA, PALETTE_GAREN, PALETTE_JANNA,
+    PALETTE_JHIN, PALETTE_KARMA, PALETTE_LULU, PALETTE_MORGANA, PALETTE_SONA, PALETTE_VAYNE,
+    PALETTE_VEIGAR, PALETTE_WARWICK,
 };
 use crate::rain_effect::run_rain;
 use esp_hal::delay::Delay;
 use esp_hal::time::Instant;
 use esp_println::println;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 #[inline]
 fn log_slot_duration_ms(label: &str, started: Instant) {
@@ -45,11 +45,7 @@ fn log_slot_duration_ms(label: &str, started: Instant) {
 }
 
 /// `Bi0`…`Bi100` idle, `Bf0`…`Bf100` game effects.
-fn try_brightness_command<W>(
-    trimmed: &[u8],
-    led: &mut W,
-    idle: &mut IdleAnimator,
-) -> bool
+fn try_brightness_command<W>(trimmed: &[u8], led: &mut W, idle: &mut IdleAnimator) -> bool
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
@@ -312,11 +308,13 @@ pub fn handle_host_event<W, F, Tx>(
                         log_slot_duration_ms("LuxQ", t0);
                     }
                     b'W' => {
-                        let _ = run_lux_prismatic_barrier(led, delay, rx_drain, acc, LUX_W_BARRIER_MS);
+                        let _ =
+                            run_lux_prismatic_barrier(led, delay, rx_drain, acc, LUX_W_BARRIER_MS);
                         log_slot_duration_ms("LuxW", t0);
                     }
                     b'E' => {
-                        let _ = run_lux_singularity(led, delay, rx_drain, acc, LUX_E_SINGULARITY_MS);
+                        let _ =
+                            run_lux_singularity(led, delay, rx_drain, acc, LUX_E_SINGULARITY_MS);
                         log_slot_duration_ms("LuxE", t0);
                     }
                     b'R' => {
@@ -387,7 +385,8 @@ pub fn handle_host_event<W, F, Tx>(
                         log_slot_duration_ms("EzQ", t0);
                     }
                     b'W' => {
-                        let _ = run_ezreal_essence_flux(led, delay, rx_drain, acc, EZREAL_W_FLUX_MS);
+                        let _ =
+                            run_ezreal_essence_flux(led, delay, rx_drain, acc, EZREAL_W_FLUX_MS);
                         log_slot_duration_ms("EzW", t0);
                     }
                     b'E' => {
@@ -444,7 +443,13 @@ pub fn handle_host_event<W, F, Tx>(
                         log_slot_duration_ms("YasuoE", t0);
                     }
                     b'R' => {
-                        let _ = run_yasuo_last_breath(led, delay, rx_drain, acc, YASUO_R_LAST_BREATH_MS);
+                        let _ = run_yasuo_last_breath(
+                            led,
+                            delay,
+                            rx_drain,
+                            acc,
+                            YASUO_R_LAST_BREATH_MS,
+                        );
                         log_slot_duration_ms("YasuoR", t0);
                     }
                     _ => {}

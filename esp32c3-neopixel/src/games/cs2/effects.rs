@@ -7,7 +7,7 @@ use crate::led_io::{clear_leds, write_frame};
 use crate::primitives::run_blip;
 use crate::timing::{blocking_ms, blocking_ms_drain_rx};
 use esp_hal::delay::Delay;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 fn solid_ms<W, F>(
     led: &mut W,
@@ -241,8 +241,12 @@ where
     solid_ms(led, delay, rx_drain, acc, 120, 20, 20, 160, 60);
 }
 
-pub fn run_bomb_defused<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
-where
+pub fn run_bomb_defused<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
@@ -255,8 +259,12 @@ where
     solid_ms(led, delay, rx_drain, acc, 30, 160, 90, 160, 70);
 }
 
-pub fn run_smoke_thrown<W, F>(led: &mut W, delay: &Delay, rx_drain: &mut F, acc: &mut LineAccumulator)
-where
+pub fn run_smoke_thrown<W, F>(
+    led: &mut W,
+    delay: &Delay,
+    rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,
@@ -269,8 +277,12 @@ where
     solid_ms(led, delay, rx_drain, acc, 50, 52, 70, 80, 60);
 }
 
-pub fn run_flash_thrown<W, F>(_led: &mut W, _delay: &Delay, _rx_drain: &mut F, acc: &mut LineAccumulator)
-where
+pub fn run_flash_thrown<W, F>(
+    _led: &mut W,
+    _delay: &Delay,
+    _rx_drain: &mut F,
+    acc: &mut LineAccumulator,
+) where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
     F: FnMut(&mut [u8]) -> usize,

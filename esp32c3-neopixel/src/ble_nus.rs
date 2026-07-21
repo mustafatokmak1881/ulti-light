@@ -177,7 +177,10 @@ async fn advertise<'values, 'server, C: Controller>(
     server: &'server Server<'values>,
     round: u32,
 ) -> Result<AdvOutcome<'values, 'server>, BleHostError<C::Error>> {
-    println!("[ble][stage] adv #{}: preparing advertisement packet", round);
+    println!(
+        "[ble][stage] adv #{}: preparing advertisement packet",
+        round
+    );
 
     let mut advertiser_data = [0u8; 31];
     let len = match AdStructure::encode_slice(
@@ -202,7 +205,10 @@ async fn advertise<'values, 'server, C: Controller>(
     ) {
         Ok(n) => n,
         Err(e) => {
-            println!("[ble][fail] adv #{}: scan_data encode error: {:?}", round, e);
+            println!(
+                "[ble][fail] adv #{}: scan_data encode error: {:?}",
+                round, e
+            );
             return Err(e.into());
         }
     };
@@ -246,12 +252,7 @@ async fn advertise<'values, 'server, C: Controller>(
     );
 
     // Dropping `accept` on timer cancels the Advertiser and stops this round cleanly.
-    let conn = match select(
-        advertiser.accept(),
-        Timer::after_secs(ADV_REFRESH_SECS),
-    )
-    .await
-    {
+    let conn = match select(advertiser.accept(), Timer::after_secs(ADV_REFRESH_SECS)).await {
         Either::First(Ok(c)) => c,
         Either::First(Err(e)) => {
             println!("[ble][fail] adv #{}: accept() error: {:?}", round, e);
@@ -310,10 +311,7 @@ async fn gatt_events_task<P: PacketPool>(
     Ok(())
 }
 
-async fn tx_notify_task<P: PacketPool>(
-    server: &Server<'_>,
-    conn: &GattConnection<'_, '_, P>,
-) {
+async fn tx_notify_task<P: PacketPool>(server: &Server<'_>, conn: &GattConnection<'_, '_, P>) {
     ble_trace::stage("tx_notify_task started");
     let tx = server.nus.tx;
     loop {

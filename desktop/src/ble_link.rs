@@ -6,10 +6,14 @@ use std::sync::{Arc, Once};
 use std::thread;
 use std::time::Duration;
 
-use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::api::{
+    Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
+};
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures::StreamExt;
-use uuid::{uuid, Uuid};
+use uuid::{Uuid, uuid};
+
+use crate::device_input::{DeviceLineDecoder, MpuRawSample};
 
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
@@ -62,7 +66,7 @@ pub struct BleLink {
 }
 
 impl BleLink {
-    pub fn start() -> Self {
+    pub(crate) fn start(device_input: SyncSender<MpuRawSample>) -> Self {
         let connected = Arc::new(AtomicBool::new(false));
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
@@ -70,7 +74,7 @@ impl BleLink {
         thread::spawn({
             let connected = connected.clone();
             let phase = phase.clone();
-            move || ble_runtime(connected, phase, rx, prio_rx)
+            move || ble_runtime(connected, phase, rx, prio_rx, device_input)
         });
         Self {
             tx,
@@ -151,6 +155,7 @@ fn ble_runtime(
     phase: Arc<AtomicU8>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
+    device_input: SyncSender<MpuRawSample>,
 ) {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -185,7 +190,10 @@ fn ble_runtime(
                         payload.extend_from_slice(idle.as_bytes());
                         payload.extend_from_slice(b"\r\n");
                         let _ = write_nus(&peripheral, &payload).await;
-                        if session_loop(&peripheral, &rx, &prio_rx).await.is_err() {
+                        if session_loop(&peripheral, &rx, &prio_rx, &device_input)
+                            .await
+                            .is_err()
+                        {
                             let _ = peripheral.disconnect().await;
                         }
                     } else {
@@ -362,7 +370,10 @@ async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bo
         return false;
     }
 
-    if write_nus_char(peripheral, &rx_char, HANDSHAKE_PROBE).await.is_err() {
+    if write_nus_char(peripheral, &rx_char, HANDSHAKE_PROBE)
+        .await
+        .is_err()
+    {
         return false;
     }
 
@@ -393,16 +404,21 @@ async fn session_loop(
     peripheral: &Peripheral,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
+    device_input: &SyncSender<MpuRawSample>,
 ) -> Result<(), ()> {
     let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
         return Err(());
     };
 
     let mut notify = peripheral.notifications().await.map_err(|_| ())?;
+    let mut decoder = DeviceLineDecoder::new();
     loop {
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {
-            if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+            if write_nus_char(peripheral, &rx_char, &payload)
+                .await
+                .is_err()
+            {
                 return Err(());
             }
             wrote = true;
@@ -411,7 +427,10 @@ async fn session_loop(
         loop {
             match rx.try_recv() {
                 Ok(payload) => {
-                    if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+                    if write_nus_char(peripheral, &rx_char, &payload)
+                        .await
+                        .is_err()
+                    {
                         return Err(());
                     }
                     wrote = true;
@@ -429,7 +448,7 @@ async fn session_loop(
         match tokio::time::timeout(wait, notify.next()).await {
             Ok(Some(n)) if n.uuid == tx_char.uuid => {
                 // Drain device TX notifications so the stack does not stall.
-                let _ = n.value;
+                decoder.push_bytes(&n.value, device_input);
             }
             Ok(Some(_)) => {}
             Ok(None) => return Err(()),

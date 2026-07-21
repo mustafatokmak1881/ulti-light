@@ -731,6 +731,7 @@ dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
+ "libm",
  "log",
  "mpu6050-driver",
 ]

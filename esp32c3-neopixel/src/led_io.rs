@@ -1,10 +1,10 @@
 use core::cell::Cell;
 
-use critical_section::Mutex;
 use crate::constants::{LED_COUNT, USB_SAFE_MAX_BRIGHTNESS};
-use crate::led_brightness::{fx_brightness_cap, idle_min_max, idle_level};
+use crate::led_brightness::{fx_brightness_cap, idle_level, idle_min_max};
+use critical_section::Mutex;
 use esp_println::println;
-use smart_leds::{brightness, RGB8, SmartLedsWrite};
+use smart_leds::{brightness, SmartLedsWrite, RGB8};
 
 static LED_WRITE_ERRS: Mutex<Cell<u32>> = Mutex::new(Cell::new(0));
 
@@ -32,7 +32,10 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    if led.write(brightness(frame.iter().cloned(), usb_safe(level))).is_err() {
+    if led
+        .write(brightness(frame.iter().cloned(), usb_safe(level)))
+        .is_err()
+    {
         log_write_err("write_frame");
     }
 }

@@ -1,10 +1,10 @@
 //! In-smoke ambient — cool rolling fog (`CU000`…`CU255`).
 
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_frame;
-use smart_leds::{RGB8, SmartLedsWrite};
+use smart_leds::{SmartLedsWrite, RGB8};
 
 static SMOKED_LEVEL: AtomicU8 = AtomicU8::new(0);
 static DRIFT: AtomicU32 = AtomicU32::new(0);
