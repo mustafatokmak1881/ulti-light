@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Ulti Light",
+  "productName": "GunLight",
   "version": "0.1.0",
-  "identifier": "com.ultilight.app",
+  "identifier": "com.gunlight.app",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Ulti Light",
+        "title": "Gun Light",
         "width": 380,
         "height": 640,
         "resizable": false,

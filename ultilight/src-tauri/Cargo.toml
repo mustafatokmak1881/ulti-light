@@ -1,8 +1,8 @@
 [package]
-name = "ultilight"
+name = "gunlight"
 version = "0.1.0"
-description = "Ulti Light — LoL LED bridge"
-authors = ["Ulti Light"]
+description = "Gun Light — CS2 LED bridge"
+authors = ["Gun Light"]
 edition = "2021"
 
 [lib]
@@ -10,7 +10,7 @@ name = "ultilight_lib"
 crate-type = ["lib", "cdylib"]
 
 [[bin]]
-name = "ultilight"
+name = "gunlight"
 path = "src/main.rs"
 
 [build-dependencies]
