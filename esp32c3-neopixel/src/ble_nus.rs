@@ -316,7 +316,8 @@ async fn tx_notify_task<P: PacketPool>(server: &Server<'_>, conn: &GattConnectio
     let tx = server.nus.tx;
     loop {
         let payload = BLE_TX.receive().await;
-        println!("[ble][stage] NUS TX: sending {} bytes", payload.len());
+        // The NUS TX characteristic is a fixed [u8; NUS_PAYLOAD], so each notify
+        // is zero-padded. The host must ignore trailing NUL bytes between lines.
         for chunk in payload.as_slice().chunks(NUS_PAYLOAD) {
             let mut frame = [0u8; NUS_PAYLOAD];
             frame[..chunk.len()].copy_from_slice(chunk);

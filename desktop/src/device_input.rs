@@ -35,7 +35,9 @@ impl DeviceLineDecoder {
     pub(crate) fn push_bytes(&mut self, bytes: &[u8], tx: &SyncSender<MpuRawSample>) {
         for &byte in bytes {
             match byte {
-                b'\r' => {}
+                // `\0`: BLE NUS notifications are fixed-size and zero-padded, so
+                // ignore NUL padding that follows each line over Bluetooth.
+                b'\r' | b'\0' => {}
                 b'\n' => {
                     self.finish_line(tx);
                     self.line.clear();
@@ -124,5 +126,20 @@ mod tests {
         assert_eq!(sample.sequence, 7);
         assert_eq!(sample.accel, [1, 2, 3]);
         assert_eq!(sample.gyro, [-4, 5, -6]);
+    }
+
+    #[test]
+    fn ignores_ble_zero_padding_between_lines() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let mut decoder = DeviceLineDecoder::new("ble");
+        // Mimic fixed-size, zero-padded NUS notifications.
+        decoder.push_bytes(b"UMPU:1,1,2,3,4,5,6\r\n\0\0\0\0", &tx);
+        decoder.push_bytes(b"UMPU:2,7,8,9,10,11,12\r\n\0\0\0", &tx);
+
+        let first = rx.try_recv().expect("first sample");
+        assert_eq!(first.sequence, 1);
+        let second = rx.try_recv().expect("second sample");
+        assert_eq!(second.sequence, 2);
+        assert_eq!(second.accel, [7, 8, 9]);
     }
 }
