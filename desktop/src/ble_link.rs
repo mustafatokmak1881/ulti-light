@@ -458,7 +458,7 @@ async fn session_loop(
         while let Some(item) = notify.next().now_or_never() {
             match item {
                 Some(n) if n.uuid == tx_char.uuid => {
-                    decoder.push_bytes(&n.value, device_input);
+                    decoder.push_ble_notification(&n.value, device_input);
                     got_any = true;
                 }
                 Some(_) => {}
@@ -470,7 +470,7 @@ async fn session_loop(
         if !wrote && !got_any {
             match tokio::time::timeout(Duration::from_millis(25), notify.next()).await {
                 Ok(Some(n)) if n.uuid == tx_char.uuid => {
-                    decoder.push_bytes(&n.value, device_input);
+                    decoder.push_ble_notification(&n.value, device_input);
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => return Err(()),

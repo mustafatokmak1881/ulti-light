@@ -78,8 +78,14 @@ fn run(rx: Receiver<MpuRawSample>) {
         // Firmware broadcasts over USB and BLE. Sequence filtering prevents
         // moving twice when both transports deliver the same sample.
         if let Some(previous) = last_sequence {
-            let forward = sample.sequence.wrapping_sub(previous);
-            if (forward == 0 || forward >= (u32::MAX / 2))
+            let (forward, half_range) = match sample.source {
+                Source::Usb => (sample.sequence.wrapping_sub(previous), u32::MAX / 2),
+                Source::Ble => (
+                    (sample.sequence as u16).wrapping_sub(previous as u16) as u32,
+                    u16::MAX as u32 / 2,
+                ),
+            };
+            if (forward == 0 || forward >= half_range)
                 && last_accepted.elapsed() < Duration::from_secs(2)
             {
                 continue;

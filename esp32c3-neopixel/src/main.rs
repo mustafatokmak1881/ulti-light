@@ -270,8 +270,11 @@ fn publish_imu<I2C>(imu: &mut Imu<I2C>, usb_tx: &mut UsbSerialJtagTx<'_, Blockin
 where
     I2C: I2cBus,
 {
-    if let Some(line) = imu.sample_line() {
-        MuxTx::new(usb_tx).send(line.as_bytes());
+    if let Some(telemetry) = imu.sample() {
+        // USB stays human-readable for serial monitoring. BLE uses a compact
+        // binary packet so every sample fits in one 20-byte ATT notification.
+        let _ = usb_tx::write_nb(usb_tx, telemetry.usb_line.as_bytes());
+        ble_nus::queue_tx(&telemetry.ble_packet);
     }
 }
 

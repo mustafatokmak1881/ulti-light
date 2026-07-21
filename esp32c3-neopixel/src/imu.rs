@@ -14,6 +14,13 @@ pub const SAMPLE_MS: u64 = 20;
 /// so the serial monitor stays readable while still proving data flows.
 const LOG_EVERY: u32 = 100;
 
+pub struct ImuTelemetry {
+    /// Human-readable USB serial packet, retained for diagnostics.
+    pub usb_line: String<80>,
+    /// BLE packet: "UM" magic + u16 sequence + six little-endian i16 values.
+    pub ble_packet: [u8; 16],
+}
+
 pub struct Imu<I2C> {
     sensor: Mpu6050<I2C>,
     active: bool,
@@ -70,12 +77,12 @@ where
         }
     }
 
-    /// Wire format:
-    /// `UMPU:seq,ax,ay,az,gx,gy,gz\r\n`
+    /// USB wire format: `UMPU:seq,ax,ay,az,gx,gy,gz\r\n`
+    /// BLE wire format: 16-byte binary packet (one ATT notification).
     ///
     /// Values are raw signed MPU6050 readings. With the configured ranges:
     /// accel g = raw / 16384, gyro degrees/sec = raw / 131.
-    pub fn sample_line(&mut self) -> Option<String<80>> {
+    pub fn sample(&mut self) -> Option<ImuTelemetry> {
         if !self.active {
             return None;
         }
@@ -115,7 +122,26 @@ where
             esp_println::println!("[imu] tx -> {}", line.trim_end());
         }
 
-        Some(line)
+        let mut ble_packet = [0u8; 16];
+        ble_packet[0..2].copy_from_slice(b"UM");
+        ble_packet[2..4].copy_from_slice(&(self.sequence as u16).to_le_bytes());
+        let values = [
+            raw.accel[0],
+            raw.accel[1],
+            raw.accel[2],
+            raw.gyro[0],
+            raw.gyro[1],
+            raw.gyro[2],
+        ];
+        for (index, value) in values.iter().enumerate() {
+            let offset = 4 + index * 2;
+            ble_packet[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+
+        Some(ImuTelemetry {
+            usb_line: line,
+            ble_packet,
+        })
     }
 }
 

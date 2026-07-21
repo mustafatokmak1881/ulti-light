@@ -63,6 +63,19 @@ impl DeviceLineDecoder {
         }
     }
 
+    pub(crate) fn push_ble_notification(
+        &mut self,
+        bytes: &[u8],
+        tx: &SyncSender<MpuRawSample>,
+    ) {
+        if let Some(sample) = parse_ble_mpu_packet(bytes) {
+            self.deliver_sample(sample, tx);
+        } else {
+            // Handshake and older firmware still use line-oriented ASCII.
+            self.push_bytes(bytes, tx);
+        }
+    }
+
     fn finish_line(&mut self, tx: &SyncSender<MpuRawSample>) {
         if self.line.is_empty() {
             return;
@@ -79,6 +92,10 @@ impl DeviceLineDecoder {
             return;
         };
 
+        self.deliver_sample(sample, tx);
+    }
+
+    fn deliver_sample(&mut self, sample: MpuRawSample, tx: &SyncSender<MpuRawSample>) {
         self.parsed += 1;
         if self.parsed == 1 {
             eprintln!(
@@ -110,6 +127,26 @@ impl DeviceLineDecoder {
             }
         }
     }
+}
+
+fn parse_ble_mpu_packet(bytes: &[u8]) -> Option<MpuRawSample> {
+    if bytes.len() < 16 || &bytes[..2] != b"UM" {
+        return None;
+    }
+
+    let sequence = u16::from_le_bytes([bytes[2], bytes[3]]) as u32;
+    let mut values = [0i16; 6];
+    for (index, value) in values.iter_mut().enumerate() {
+        let offset = 4 + index * 2;
+        *value = i16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
+    }
+
+    Some(MpuRawSample {
+        source: Source::Ble,
+        sequence,
+        accel: [values[0], values[1], values[2]],
+        gyro: [values[3], values[4], values[5]],
+    })
 }
 
 fn parse_mpu_line(source: Source, line: &[u8]) -> Option<MpuRawSample> {
@@ -166,5 +203,27 @@ mod tests {
         let second = rx.try_recv().expect("second sample");
         assert_eq!(second.sequence, 2);
         assert_eq!(second.accel, [7, 8, 9]);
+    }
+
+    #[test]
+    fn parses_compact_ble_packet() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let mut decoder = DeviceLineDecoder::new(Source::Ble);
+        let mut packet = [0u8; 20];
+        packet[..4].copy_from_slice(&[b'U', b'M', 42, 0]);
+        for (index, value) in [-100i16, 200, -300, 400, -500, 600]
+            .iter()
+            .enumerate()
+        {
+            let offset = 4 + index * 2;
+            packet[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+
+        decoder.push_ble_notification(&packet, &tx);
+        let sample = rx.try_recv().expect("binary sample");
+        assert_eq!(sample.source, Source::Ble);
+        assert_eq!(sample.sequence, 42);
+        assert_eq!(sample.accel, [-100, 200, -300]);
+        assert_eq!(sample.gyro, [400, -500, 600]);
     }
 }
