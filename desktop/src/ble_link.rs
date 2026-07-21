@@ -6,12 +6,22 @@ use std::sync::{Arc, Once};
 use std::thread;
 use std::time::Duration;
 
+use std::pin::Pin;
+
 use btleplug::api::{
-    Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
+    Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, ValueNotification,
+    WriteType,
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use uuid::{Uuid, uuid};
+
+/// A single notification stream reused for a connection's whole lifetime.
+///
+/// Creating a second `notifications()` stream (one for handshake, another for
+/// the session) caused telemetry notifications to be lost on Windows, so the
+/// same stream now spans handshake and session.
+type NotifyStream = Pin<Box<dyn Stream<Item = ValueNotification> + Send>>;
 
 use crate::device_input::{DeviceLineDecoder, MpuRawSample};
 
@@ -181,7 +191,7 @@ fn ble_runtime(
             match find_device().await {
                 FindOutcome::Found(adapter, peripheral) => {
                     BlePhase::Connecting.store(&phase);
-                    if connect_and_handshake(&adapter, &peripheral).await {
+                    if let Some(notify) = connect_and_handshake(&adapter, &peripheral).await {
                         BLE_CONNECTED_LOG.call_once(|| println!("BLE device connected."));
                         connected.store(true, Ordering::Relaxed);
                         BlePhase::Connected.store(&phase);
@@ -190,7 +200,7 @@ fn ble_runtime(
                         payload.extend_from_slice(idle.as_bytes());
                         payload.extend_from_slice(b"\r\n");
                         let _ = write_nus(&peripheral, &payload).await;
-                        if session_loop(&peripheral, &rx, &prio_rx, &device_input)
+                        if session_loop(&peripheral, notify, &rx, &prio_rx, &device_input)
                             .await
                             .is_err()
                         {
@@ -349,32 +359,32 @@ async fn find_device() -> FindOutcome {
     }
 }
 
-async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bool {
+async fn connect_and_handshake(
+    adapter: &Adapter,
+    peripheral: &Peripheral,
+) -> Option<NotifyStream> {
     if peripheral.connect().await.is_err() {
-        return false;
+        return None;
     }
     if peripheral.discover_services().await.is_err() {
-        return false;
+        return None;
     }
 
     let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
         eprintln!("[ble] NUS characteristics not found");
-        return false;
+        return None;
     };
 
-    let mut notify = match peripheral.notifications().await {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
+    let mut notify = peripheral.notifications().await.ok()?;
     if peripheral.subscribe(&tx_char).await.is_err() {
-        return false;
+        return None;
     }
 
     if write_nus_char(peripheral, &rx_char, HANDSHAKE_PROBE)
         .await
         .is_err()
     {
-        return false;
+        return None;
     }
 
     let deadline = tokio::time::Instant::now() + Duration::from_millis(2_500);
@@ -386,22 +396,24 @@ async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bo
                 acc.extend_from_slice(&n.value);
                 if acc.windows(HANDSHAKE_OK.len()).any(|w| w == HANDSHAKE_OK) {
                     let _ = adapter;
-                    return true;
+                    // Reuse this very stream for the session so no notifications are lost.
+                    return Some(notify);
                 }
                 if acc.len() > 1024 {
                     acc.drain(..acc.len().saturating_sub(512));
                 }
             }
             Ok(Some(_)) => {}
-            Ok(None) => return false,
+            Ok(None) => return None,
             Err(_) => break,
         }
     }
-    false
+    None
 }
 
 async fn session_loop(
     peripheral: &Peripheral,
+    mut notify: NotifyStream,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
     device_input: &SyncSender<MpuRawSample>,
@@ -410,7 +422,6 @@ async fn session_loop(
         return Err(());
     };
 
-    let mut notify = peripheral.notifications().await.map_err(|_| ())?;
     let mut decoder = DeviceLineDecoder::new("ble");
     loop {
         let mut wrote = false;
