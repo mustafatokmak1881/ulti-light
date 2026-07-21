@@ -23,7 +23,7 @@ use uuid::{Uuid, uuid};
 /// same stream now spans handshake and session.
 type NotifyStream = Pin<Box<dyn Stream<Item = ValueNotification> + Send>>;
 
-use crate::device_input::{DeviceLineDecoder, MpuRawSample};
+use crate::device_input::{DeviceLineDecoder, MpuRawSample, Source};
 
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
@@ -422,7 +422,7 @@ async fn session_loop(
         return Err(());
     };
 
-    let mut decoder = DeviceLineDecoder::new("ble");
+    let mut decoder = DeviceLineDecoder::new(Source::Ble);
     loop {
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {

@@ -4,8 +4,24 @@ use std::sync::mpsc::SyncSender;
 
 const LINE_CAP: usize = 128;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Usb,
+    Ble,
+}
+
+impl Source {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Source::Usb => "usb",
+            Source::Ble => "ble",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MpuRawSample {
+    pub source: Source,
     pub sequence: u32,
     pub accel: [i16; 3],
     pub gyro: [i16; 3],
@@ -16,14 +32,13 @@ const LOG_EVERY: u64 = 100;
 
 pub(crate) struct DeviceLineDecoder {
     line: Vec<u8>,
-    /// Transport label for logs, e.g. "usb" or "ble".
-    source: &'static str,
+    source: Source,
     parsed: u64,
     dropped: u64,
 }
 
 impl DeviceLineDecoder {
-    pub(crate) fn new(source: &'static str) -> Self {
+    pub(crate) fn new(source: Source) -> Self {
         Self {
             line: Vec::with_capacity(LINE_CAP),
             source,
@@ -52,12 +67,12 @@ impl DeviceLineDecoder {
         if self.line.is_empty() {
             return;
         }
-        let Some(sample) = parse_mpu_line(&self.line) else {
+        let Some(sample) = parse_mpu_line(self.source, &self.line) else {
             // Loudly report only lines that claim to be telemetry but do not parse.
             if self.line.starts_with(b"UMPU:") {
                 eprintln!(
                     "[imu][{}] malformed telemetry line: {:?}",
-                    self.source,
+                    self.source.label(),
                     String::from_utf8_lossy(&self.line)
                 );
             }
@@ -66,12 +81,20 @@ impl DeviceLineDecoder {
 
         self.parsed += 1;
         if self.parsed == 1 {
-            eprintln!("[imu][{}] first telemetry sample received", self.source);
+            eprintln!(
+                "[imu][{}] first telemetry sample received",
+                self.source.label()
+            );
         }
         if self.parsed % LOG_EVERY == 0 {
             eprintln!(
                 "[imu][{}] rx #{} seq={} accel={:?} gyro={:?} (dropped={})",
-                self.source, self.parsed, sample.sequence, sample.accel, sample.gyro, self.dropped
+                self.source.label(),
+                self.parsed,
+                sample.sequence,
+                sample.accel,
+                sample.gyro,
+                self.dropped
             );
         }
 
@@ -81,14 +104,15 @@ impl DeviceLineDecoder {
             if self.dropped % LOG_EVERY == 1 {
                 eprintln!(
                     "[imu][{}] mouse channel full, dropping samples (count={})",
-                    self.source, self.dropped
+                    self.source.label(),
+                    self.dropped
                 );
             }
         }
     }
 }
 
-fn parse_mpu_line(line: &[u8]) -> Option<MpuRawSample> {
+fn parse_mpu_line(source: Source, line: &[u8]) -> Option<MpuRawSample> {
     let payload = std::str::from_utf8(line).ok()?.strip_prefix("UMPU:")?;
     let mut values = payload.split(',');
 
@@ -104,6 +128,7 @@ fn parse_mpu_line(line: &[u8]) -> Option<MpuRawSample> {
     }
 
     Some(MpuRawSample {
+        source,
         sequence,
         accel: [ax, ay, az],
         gyro: [gx, gy, gz],
@@ -118,7 +143,7 @@ mod tests {
     #[test]
     fn parses_fragmented_mpu_line() {
         let (tx, rx) = mpsc::sync_channel(2);
-        let mut decoder = DeviceLineDecoder::new("test");
+        let mut decoder = DeviceLineDecoder::new(Source::Usb);
         decoder.push_bytes(b"noise\r\nUMPU:7,1,2", &tx);
         decoder.push_bytes(b",3,-4,5,-6\r\n", &tx);
 
@@ -131,7 +156,7 @@ mod tests {
     #[test]
     fn ignores_ble_zero_padding_between_lines() {
         let (tx, rx) = mpsc::sync_channel(4);
-        let mut decoder = DeviceLineDecoder::new("ble");
+        let mut decoder = DeviceLineDecoder::new(Source::Ble);
         // Mimic fixed-size, zero-padded NUS notifications.
         decoder.push_bytes(b"UMPU:1,1,2,3,4,5,6\r\n\0\0\0\0", &tx);
         decoder.push_bytes(b"UMPU:2,7,8,9,10,11,12\r\n\0\0\0", &tx);

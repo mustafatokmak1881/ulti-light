@@ -4,7 +4,7 @@ use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::device_input::MpuRawSample;
+use crate::device_input::{MpuRawSample, Source};
 
 const CALIBRATION_SAMPLES: usize = 100;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
@@ -12,6 +12,9 @@ const DEAD_ZONE_DPS: f64 = 1.5;
 const FILTER_ALPHA: f64 = 0.35;
 const DEFAULT_PIXELS_PER_DEGREE: f64 = 10.0;
 const MAX_PIXELS_PER_SAMPLE: f64 = 100.0;
+/// While USB delivers samples, ignore BLE so the two transports do not fight.
+/// If USB goes silent this long, BLE takes over automatically.
+const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
 
 pub(crate) fn start(rx: Receiver<MpuRawSample>) {
     thread::Builder::new()
@@ -38,12 +41,35 @@ fn run(rx: Receiver<MpuRawSample>) {
     let mut last_motion = Instant::now();
     let mut received = 0u64;
     let mut moved = 0u64;
+    let mut last_usb: Option<Instant> = None;
+    let mut active_source: Option<Source> = None;
 
     eprintln!(
         "[imu] mouse thread started (sensitivity {sensitivity:.1}); waiting for telemetry, keep sensor still"
     );
 
     while let Ok(sample) = rx.recv() {
+        // Prefer USB. Ignore BLE while USB is actively delivering so the two
+        // transports do not interleave stale samples and fight each other.
+        match sample.source {
+            Source::Usb => last_usb = Some(Instant::now()),
+            Source::Ble => {
+                if last_usb.is_some_and(|t| t.elapsed() < USB_PREFERENCE_WINDOW) {
+                    continue;
+                }
+            }
+        }
+
+        // Reset filters/dedup when the driving transport changes (e.g. USB unplugged).
+        if active_source != Some(sample.source) {
+            eprintln!("[imu] mouse now driven by {}", sample.source.label());
+            active_source = Some(sample.source);
+            last_sequence = None;
+            filtered = [0.0; 3];
+            fraction_x = 0.0;
+            fraction_y = 0.0;
+        }
+
         received += 1;
         if received == 1 {
             eprintln!("[imu] mouse thread got first sample from transport");

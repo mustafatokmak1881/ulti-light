@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serialport::{SerialPortType, available_ports};
 
-use crate::device_input::{DeviceLineDecoder, MpuRawSample};
+use crate::device_input::{DeviceLineDecoder, MpuRawSample, Source};
 
 const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
@@ -365,7 +365,7 @@ fn spawn_drain_rx(
 ) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];
-        let mut decoder = DeviceLineDecoder::new("usb");
+        let mut decoder = DeviceLineDecoder::new(Source::Usb);
         loop {
             thread::sleep(Duration::from_millis(5));
             let mut guard = match inner.lock() {
