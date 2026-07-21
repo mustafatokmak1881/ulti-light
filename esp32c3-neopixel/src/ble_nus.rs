@@ -47,6 +47,8 @@ pub fn queue_tx(data: &[u8]) {
     if v.extend_from_slice(data).is_err() {
         return;
     }
+    // Drop silently when full: the notify task is slower than the 50 Hz telemetry
+    // rate, and the host tolerates gaps via sequence numbers.
     let _ = BLE_TX.try_send(v);
 }
 
@@ -314,6 +316,7 @@ async fn gatt_events_task<P: PacketPool>(
 async fn tx_notify_task<P: PacketPool>(server: &Server<'_>, conn: &GattConnection<'_, '_, P>) {
     ble_trace::stage("tx_notify_task started");
     let tx = server.nus.tx;
+    let mut sent: u32 = 0;
     loop {
         let payload = BLE_TX.receive().await;
         // The NUS TX characteristic is a fixed [u8; NUS_PAYLOAD], so each notify
@@ -324,6 +327,10 @@ async fn tx_notify_task<P: PacketPool>(server: &Server<'_>, conn: &GattConnectio
             if tx.notify(conn, &frame).await.is_err() {
                 ble_trace::fail("NUS TX notify failed");
                 return;
+            }
+            sent = sent.wrapping_add(1);
+            if sent % 100 == 1 {
+                println!("[ble][tx] notified #{} over the air", sent);
             }
         }
     }
