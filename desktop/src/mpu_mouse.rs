@@ -36,8 +36,19 @@ fn run(rx: Receiver<MpuRawSample>) {
     let mut fraction_x = 0.0_f64;
     let mut fraction_y = 0.0_f64;
     let mut last_motion = Instant::now();
+    let mut received = 0u64;
+    let mut moved = 0u64;
+
+    eprintln!(
+        "[imu] mouse thread started (sensitivity {sensitivity:.1}); waiting for telemetry, keep sensor still"
+    );
 
     while let Ok(sample) = rx.recv() {
+        received += 1;
+        if received == 1 {
+            eprintln!("[imu] mouse thread got first sample from transport");
+        }
+
         // Firmware broadcasts over USB and BLE. Sequence filtering prevents
         // moving twice when both transports deliver the same sample.
         if let Some(previous) = last_sequence {
@@ -111,8 +122,16 @@ fn run(rx: Receiver<MpuRawSample>) {
 
         if dx != 0 || dy != 0 {
             move_mouse(dx, dy);
+            moved += 1;
+            if moved % 50 == 1 {
+                eprintln!(
+                    "[imu] mouse move dx={dx} dy={dy} (moves={moved}, samples={received})"
+                );
+            }
         }
     }
+
+    eprintln!("[imu] mouse thread stopped (transport channel closed)");
 }
 
 #[cfg(windows)]

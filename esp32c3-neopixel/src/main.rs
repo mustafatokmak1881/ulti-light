@@ -72,14 +72,16 @@ async fn main(_spawner: Spawner) {
 
     println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
 
+    // 100 kHz is more tolerant of breadboard wiring / weak pull-ups than 400 kHz.
     let i2c = I2c::new(
         peripherals.I2C0,
-        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+        I2cConfig::default().with_frequency(Rate::from_khz(100)),
     )
     .expect("i2c config")
     .with_sda(peripherals.GPIO8)
     .with_scl(peripherals.GPIO9);
-    let mut imu = Imu::new(i2c);
+    let boot_delay = Delay::new();
+    let mut imu = Imu::new(i2c, &boot_delay);
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)

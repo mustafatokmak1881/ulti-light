@@ -11,14 +11,24 @@ pub(crate) struct MpuRawSample {
     pub gyro: [i16; 3],
 }
 
+/// Log one parsed sample per this many, per transport (~2 s at 50 Hz).
+const LOG_EVERY: u64 = 100;
+
 pub(crate) struct DeviceLineDecoder {
     line: Vec<u8>,
+    /// Transport label for logs, e.g. "usb" or "ble".
+    source: &'static str,
+    parsed: u64,
+    dropped: u64,
 }
 
 impl DeviceLineDecoder {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(source: &'static str) -> Self {
         Self {
             line: Vec::with_capacity(LINE_CAP),
+            source,
+            parsed: 0,
+            dropped: 0,
         }
     }
 
@@ -27,14 +37,50 @@ impl DeviceLineDecoder {
             match byte {
                 b'\r' => {}
                 b'\n' => {
-                    if let Some(sample) = parse_mpu_line(&self.line) {
-                        // Motion must never block USB/BLE transport threads.
-                        let _ = tx.try_send(sample);
-                    }
+                    self.finish_line(tx);
                     self.line.clear();
                 }
                 _ if self.line.len() < LINE_CAP => self.line.push(byte),
                 _ => self.line.clear(),
+            }
+        }
+    }
+
+    fn finish_line(&mut self, tx: &SyncSender<MpuRawSample>) {
+        if self.line.is_empty() {
+            return;
+        }
+        let Some(sample) = parse_mpu_line(&self.line) else {
+            // Loudly report only lines that claim to be telemetry but do not parse.
+            if self.line.starts_with(b"UMPU:") {
+                eprintln!(
+                    "[imu][{}] malformed telemetry line: {:?}",
+                    self.source,
+                    String::from_utf8_lossy(&self.line)
+                );
+            }
+            return;
+        };
+
+        self.parsed += 1;
+        if self.parsed == 1 {
+            eprintln!("[imu][{}] first telemetry sample received", self.source);
+        }
+        if self.parsed % LOG_EVERY == 0 {
+            eprintln!(
+                "[imu][{}] rx #{} seq={} accel={:?} gyro={:?} (dropped={})",
+                self.source, self.parsed, sample.sequence, sample.accel, sample.gyro, self.dropped
+            );
+        }
+
+        // Motion must never block USB/BLE transport threads.
+        if tx.try_send(sample).is_err() {
+            self.dropped += 1;
+            if self.dropped % LOG_EVERY == 1 {
+                eprintln!(
+                    "[imu][{}] mouse channel full, dropping samples (count={})",
+                    self.source, self.dropped
+                );
             }
         }
     }
@@ -70,7 +116,7 @@ mod tests {
     #[test]
     fn parses_fragmented_mpu_line() {
         let (tx, rx) = mpsc::sync_channel(2);
-        let mut decoder = DeviceLineDecoder::new();
+        let mut decoder = DeviceLineDecoder::new("test");
         decoder.push_bytes(b"noise\r\nUMPU:7,1,2", &tx);
         decoder.push_bytes(b",3,-4,5,-6\r\n", &tx);
 

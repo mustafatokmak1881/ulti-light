@@ -365,7 +365,7 @@ fn spawn_drain_rx(
 ) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];
-        let mut decoder = DeviceLineDecoder::new();
+        let mut decoder = DeviceLineDecoder::new("usb");
         loop {
             thread::sleep(Duration::from_millis(5));
             let mut guard = match inner.lock() {

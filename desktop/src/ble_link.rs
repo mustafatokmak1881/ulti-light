@@ -411,7 +411,7 @@ async fn session_loop(
     };
 
     let mut notify = peripheral.notifications().await.map_err(|_| ())?;
-    let mut decoder = DeviceLineDecoder::new();
+    let mut decoder = DeviceLineDecoder::new("ble");
     loop {
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {
