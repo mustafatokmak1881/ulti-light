@@ -20,7 +20,10 @@ const CONNECTIONS_MAX: usize = 1;
 const L2CAP_CHANNELS_MAX: usize = 2;
 const BLE_RX_CAP: usize = 512;
 const BLE_TX_CAP: usize = 4;
-const NUS_PAYLOAD: usize = 180;
+/// Host commands can arrive in larger batches, but device notifications are
+/// deliberately one ATT-sized packet for minimum IMU latency.
+const NUS_RX_PAYLOAD: usize = 180;
+const NUS_TX_PAYLOAD: usize = 20;
 
 /// Faster than default 160 ms — Windows / phone scans catch ULTI-LIGHT more reliably.
 const ADV_INTERVAL_MIN_MS: u64 = 50;
@@ -31,7 +34,8 @@ const ADV_REFRESH_SECS: u64 = 25;
 /// Host → device bytes (NUS RX writes).
 pub static BLE_RX: Channel<CriticalSectionRawMutex, u8, BLE_RX_CAP> = Channel::new();
 /// Device → host payloads (NUS TX notifications).
-static BLE_TX: Channel<CriticalSectionRawMutex, Vec<u8, NUS_PAYLOAD>, BLE_TX_CAP> = Channel::new();
+static BLE_TX: Channel<CriticalSectionRawMutex, Vec<u8, NUS_TX_PAYLOAD>, BLE_TX_CAP> =
+    Channel::new();
 
 static BLE_LINK_UP: AtomicBool = AtomicBool::new(false);
 
@@ -63,11 +67,11 @@ struct NusService {
         uuid = "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
         write,
         write_without_response,
-        value = [0; NUS_PAYLOAD]
+        value = [0; NUS_RX_PAYLOAD]
     )]
-    rx: [u8; NUS_PAYLOAD],
-    #[characteristic(uuid = "6e400003-b5a3-f393-e0a9-e50e24dcca9e", read, notify, value = [0; NUS_PAYLOAD])]
-    tx: [u8; NUS_PAYLOAD],
+    rx: [u8; NUS_RX_PAYLOAD],
+    #[characteristic(uuid = "6e400003-b5a3-f393-e0a9-e50e24dcca9e", read, notify, value = [0; NUS_TX_PAYLOAD])]
+    tx: [u8; NUS_TX_PAYLOAD],
 }
 
 type EspController<'d> = ExternalController<BleConnector<'d>, 20>;
@@ -319,10 +323,10 @@ async fn tx_notify_task<P: PacketPool>(server: &Server<'_>, conn: &GattConnectio
     let mut sent: u32 = 0;
     loop {
         let payload = BLE_TX.receive().await;
-        // The NUS TX characteristic is a fixed [u8; NUS_PAYLOAD], so each notify
+        // The NUS TX characteristic is a fixed [u8; NUS_TX_PAYLOAD], so each notify
         // is zero-padded. The host must ignore trailing NUL bytes between lines.
-        for chunk in payload.as_slice().chunks(NUS_PAYLOAD) {
-            let mut frame = [0u8; NUS_PAYLOAD];
+        for chunk in payload.as_slice().chunks(NUS_TX_PAYLOAD) {
+            let mut frame = [0u8; NUS_TX_PAYLOAD];
             frame[..chunk.len()].copy_from_slice(chunk);
             if tx.notify(conn, &frame).await.is_err() {
                 ble_trace::fail("NUS TX notify failed");
