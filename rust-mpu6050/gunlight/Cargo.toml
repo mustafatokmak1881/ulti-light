@@ -11,22 +11,9 @@ path = "./src/bin/main.rs"
 [dependencies]
 esp-hal = { version = "~1.1.0", features = ["esp32c3", "log-04", "unstable"] }
 
-esp-rtos = { version = "0.3.0", features = [
-  "esp-alloc",
-  "esp-radio",
-  "esp32c3",
-  "log-04",
-] }
-
 esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3", "log-04"] }
 log                    = "0.4.27"
 
-bleps = { git = "https://github.com/bjoernQ/bleps", package = "bleps", rev = "a5148d8ae679e021b78f53fd33afb8bb35d0b62e", features = [
-  "async",
-  "macros",
-] }
-critical-section = "1.2.0"
-embedded-io = "0.7.1"
 esp-alloc = "0.10.0"
 esp-backtrace = { version = "0.19.0", features = [
   "esp32c3",
@@ -34,13 +21,7 @@ esp-backtrace = { version = "0.19.0", features = [
   "println",
 ] }
 esp-println = { version = "0.17.0", features = ["esp32c3", "log-04"] }
-esp-radio = { version = "0.18.0", features = [
-  "ble",
-  "esp-alloc",
-  "esp32c3",
-  "log-04",
-  "unstable",
-] }
+mpu6050-driver = "0.1.1"
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
