@@ -8,10 +8,11 @@ use crate::device_input::{MpuRawSample, Source};
 
 const CALIBRATION_SAMPLES: usize = 100;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
-const DEAD_ZONE_DPS: f64 = 1.5;
-const FILTER_ALPHA: f64 = 0.35;
-const DEFAULT_PIXELS_PER_DEGREE: f64 = 10.0;
-const MAX_PIXELS_PER_SAMPLE: f64 = 100.0;
+const DEAD_ZONE_DPS: f64 = 1.0;
+const FILTER_ALPHA: f64 = 0.55;
+/// Pixels per degree of rotation. Flat mount with labels readable (VCC/GND upright).
+const DEFAULT_PIXELS_PER_DEGREE: f64 = 36.0;
+const MAX_PIXELS_PER_SAMPLE: f64 = 280.0;
 /// While USB delivers samples, ignore BLE so the two transports do not fight.
 /// If USB goes silent this long, BLE takes over automatically.
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
@@ -138,9 +139,10 @@ fn run(rx: Receiver<MpuRawSample>) {
             filtered[axis] += FILTER_ALPHA * (dps - filtered[axis]);
         }
 
-        // MPU board mounted flat on the gun:
-        // Z rotation = left/right (yaw), Y rotation = up/down (pitch).
-        fraction_x += filtered[2] * dt * sensitivity;
+        // Flat mount, labels readable (VCC/GND upright):
+        // yaw (Z) → mouse X, pitch (Y) → mouse Y.
+        // Negate yaw so turning the gun right moves the cursor right.
+        fraction_x += -filtered[2] * dt * sensitivity;
         fraction_y += filtered[1] * dt * sensitivity;
 
         let dx = fraction_x
