@@ -27,7 +27,14 @@ pub(crate) struct MpuRawSample {
     pub gyro: [i16; 3],
 }
 
-/// Log one parsed sample per this many, per transport (~2 s at 50 Hz).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DeviceEvent {
+    Mpu(MpuRawSample),
+    /// Trigger button on ESP GPIO0 (`UFIR:1` / `UFIR:0`).
+    Fire { source: Source, pressed: bool },
+}
+
+/// Log one parsed MPU sample per this many, per transport (~2 s at 50 Hz).
 const LOG_EVERY: u64 = 100;
 
 pub(crate) struct DeviceLineDecoder {
@@ -47,11 +54,10 @@ impl DeviceLineDecoder {
         }
     }
 
-    pub(crate) fn push_bytes(&mut self, bytes: &[u8], tx: &SyncSender<MpuRawSample>) {
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8], tx: &SyncSender<DeviceEvent>) {
         for &byte in bytes {
             match byte {
-                // `\0`: BLE NUS notifications are fixed-size and zero-padded, so
-                // ignore NUL padding that follows each line over Bluetooth.
+                // `\0`: BLE NUS notifications are fixed-size and zero-padded.
                 b'\r' | b'\0' => {}
                 b'\n' => {
                     self.finish_line(tx);
@@ -63,26 +69,31 @@ impl DeviceLineDecoder {
         }
     }
 
-    pub(crate) fn push_ble_notification(
-        &mut self,
-        bytes: &[u8],
-        tx: &SyncSender<MpuRawSample>,
-    ) {
+    pub(crate) fn push_ble_notification(&mut self, bytes: &[u8], tx: &SyncSender<DeviceEvent>) {
         if let Some(sample) = parse_ble_mpu_packet(bytes) {
-            self.deliver_sample(sample, tx);
+            self.deliver_event(DeviceEvent::Mpu(sample), tx);
         } else {
-            // Handshake and older firmware still use line-oriented ASCII.
+            // Handshake, UFIR, and older ASCII telemetry.
             self.push_bytes(bytes, tx);
         }
     }
 
-    fn finish_line(&mut self, tx: &SyncSender<MpuRawSample>) {
+    fn finish_line(&mut self, tx: &SyncSender<DeviceEvent>) {
         if self.line.is_empty() {
             return;
         }
+        if let Some(pressed) = parse_fire_line(&self.line) {
+            self.deliver_event(
+                DeviceEvent::Fire {
+                    source: self.source,
+                    pressed,
+                },
+                tx,
+            );
+            return;
+        }
         let Some(sample) = parse_mpu_line(self.source, &self.line) else {
-            // Loudly report only lines that claim to be telemetry but do not parse.
-            if self.line.starts_with(b"UMPU:") {
+            if self.line.starts_with(b"UMPU:") || self.line.starts_with(b"UFIR:") {
                 eprintln!(
                     "[imu][{}] malformed telemetry line: {:?}",
                     self.source.label(),
@@ -92,40 +103,56 @@ impl DeviceLineDecoder {
             return;
         };
 
-        self.deliver_sample(sample, tx);
+        self.deliver_event(DeviceEvent::Mpu(sample), tx);
     }
 
-    fn deliver_sample(&mut self, sample: MpuRawSample, tx: &SyncSender<MpuRawSample>) {
-        self.parsed += 1;
-        if self.parsed == 1 {
+    fn deliver_event(&mut self, event: DeviceEvent, tx: &SyncSender<DeviceEvent>) {
+        if let DeviceEvent::Mpu(sample) = event {
+            self.parsed += 1;
+            if self.parsed == 1 {
+                eprintln!(
+                    "[imu][{}] first telemetry sample received",
+                    self.source.label()
+                );
+            }
+            if self.parsed % LOG_EVERY == 0 {
+                eprintln!(
+                    "[imu][{}] rx #{} seq={} accel={:?} gyro={:?} (dropped={})",
+                    self.source.label(),
+                    self.parsed,
+                    sample.sequence,
+                    sample.accel,
+                    sample.gyro,
+                    self.dropped
+                );
+            }
+        } else if let DeviceEvent::Fire { source, pressed } = event {
             eprintln!(
-                "[imu][{}] first telemetry sample received",
-                self.source.label()
-            );
-        }
-        if self.parsed % LOG_EVERY == 0 {
-            eprintln!(
-                "[imu][{}] rx #{} seq={} accel={:?} gyro={:?} (dropped={})",
-                self.source.label(),
-                self.parsed,
-                sample.sequence,
-                sample.accel,
-                sample.gyro,
-                self.dropped
+                "[imu][{}] fire {}",
+                source.label(),
+                if pressed { "PRESS" } else { "RELEASE" }
             );
         }
 
-        // Motion must never block USB/BLE transport threads.
-        if tx.try_send(sample).is_err() {
+        if tx.try_send(event).is_err() {
             self.dropped += 1;
             if self.dropped % LOG_EVERY == 1 {
                 eprintln!(
-                    "[imu][{}] mouse channel full, dropping samples (count={})",
+                    "[imu][{}] mouse channel full, dropping (count={})",
                     self.source.label(),
                     self.dropped
                 );
             }
         }
+    }
+}
+
+fn parse_fire_line(line: &[u8]) -> Option<bool> {
+    let payload = std::str::from_utf8(line).ok()?.strip_prefix("UFIR:")?;
+    match payload {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
     }
 }
 
@@ -184,25 +211,49 @@ mod tests {
         decoder.push_bytes(b"noise\r\nUMPU:7,1,2", &tx);
         decoder.push_bytes(b",3,-4,5,-6\r\n", &tx);
 
-        let sample = rx.try_recv().expect("sample");
-        assert_eq!(sample.sequence, 7);
-        assert_eq!(sample.accel, [1, 2, 3]);
-        assert_eq!(sample.gyro, [-4, 5, -6]);
+        match rx.try_recv().expect("sample") {
+            DeviceEvent::Mpu(sample) => {
+                assert_eq!(sample.sequence, 7);
+                assert_eq!(sample.accel, [1, 2, 3]);
+                assert_eq!(sample.gyro, [-4, 5, -6]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_fire_press_and_release() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let mut decoder = DeviceLineDecoder::new(Source::Usb);
+        decoder.push_bytes(b"UFIR:1\r\nUFIR:0\r\n", &tx);
+        match rx.try_recv().unwrap() {
+            DeviceEvent::Fire { pressed: true, .. } => {}
+            other => panic!("expected press, got {other:?}"),
+        }
+        match rx.try_recv().unwrap() {
+            DeviceEvent::Fire { pressed: false, .. } => {}
+            other => panic!("expected release, got {other:?}"),
+        }
     }
 
     #[test]
     fn ignores_ble_zero_padding_between_lines() {
         let (tx, rx) = mpsc::sync_channel(4);
         let mut decoder = DeviceLineDecoder::new(Source::Ble);
-        // Mimic fixed-size, zero-padded NUS notifications.
         decoder.push_bytes(b"UMPU:1,1,2,3,4,5,6\r\n\0\0\0\0", &tx);
         decoder.push_bytes(b"UMPU:2,7,8,9,10,11,12\r\n\0\0\0", &tx);
 
-        let first = rx.try_recv().expect("first sample");
-        assert_eq!(first.sequence, 1);
-        let second = rx.try_recv().expect("second sample");
-        assert_eq!(second.sequence, 2);
-        assert_eq!(second.accel, [7, 8, 9]);
+        match rx.try_recv().expect("first") {
+            DeviceEvent::Mpu(sample) => assert_eq!(sample.sequence, 1),
+            other => panic!("{other:?}"),
+        }
+        match rx.try_recv().expect("second") {
+            DeviceEvent::Mpu(sample) => {
+                assert_eq!(sample.sequence, 2);
+                assert_eq!(sample.accel, [7, 8, 9]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -220,10 +271,14 @@ mod tests {
         }
 
         decoder.push_ble_notification(&packet, &tx);
-        let sample = rx.try_recv().expect("binary sample");
-        assert_eq!(sample.source, Source::Ble);
-        assert_eq!(sample.sequence, 42);
-        assert_eq!(sample.accel, [-100, 200, -300]);
-        assert_eq!(sample.gyro, [400, -500, 600]);
+        match rx.try_recv().expect("binary sample") {
+            DeviceEvent::Mpu(sample) => {
+                assert_eq!(sample.source, Source::Ble);
+                assert_eq!(sample.sequence, 42);
+                assert_eq!(sample.accel, [-100, 200, -300]);
+                assert_eq!(sample.gyro, [400, -500, 600]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serialport::{SerialPortType, available_ports};
 
-use crate::device_input::{DeviceLineDecoder, MpuRawSample, Source};
+use crate::device_input::{DeviceEvent, DeviceLineDecoder, Source};
 
 const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
@@ -29,7 +29,7 @@ pub struct AutoSerialPort {
 }
 
 impl AutoSerialPort {
-    pub(crate) fn start(device_input: SyncSender<MpuRawSample>) -> Self {
+    pub(crate) fn start(device_input: SyncSender<DeviceEvent>) -> Self {
         let inner = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
@@ -361,7 +361,7 @@ fn reconnect_loop(
 /// Continuously drain RX so the buffer cannot fill and block writes.
 fn spawn_drain_rx(
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
-    device_input: SyncSender<MpuRawSample>,
+    device_input: SyncSender<DeviceEvent>,
 ) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];

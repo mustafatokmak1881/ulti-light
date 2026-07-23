@@ -23,7 +23,7 @@ use uuid::{Uuid, uuid};
 /// same stream now spans handshake and session.
 type NotifyStream = Pin<Box<dyn Stream<Item = ValueNotification> + Send>>;
 
-use crate::device_input::{DeviceLineDecoder, MpuRawSample, Source};
+use crate::device_input::{DeviceEvent, DeviceLineDecoder, Source};
 
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
@@ -76,7 +76,7 @@ pub struct BleLink {
 }
 
 impl BleLink {
-    pub(crate) fn start(device_input: SyncSender<MpuRawSample>) -> Self {
+    pub(crate) fn start(device_input: SyncSender<DeviceEvent>) -> Self {
         let connected = Arc::new(AtomicBool::new(false));
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
@@ -165,7 +165,7 @@ fn ble_runtime(
     phase: Arc<AtomicU8>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
-    device_input: SyncSender<MpuRawSample>,
+    device_input: SyncSender<DeviceEvent>,
 ) {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -416,7 +416,7 @@ async fn session_loop(
     mut notify: NotifyStream,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
-    device_input: &SyncSender<MpuRawSample>,
+    device_input: &SyncSender<DeviceEvent>,
 ) -> Result<(), ()> {
     let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
         return Err(());
