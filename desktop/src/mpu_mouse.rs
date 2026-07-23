@@ -8,11 +8,15 @@ use crate::device_input::{MpuRawSample, Source};
 
 const CALIBRATION_SAMPLES: usize = 100;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
-const DEAD_ZONE_DPS: f64 = 1.0;
-const FILTER_ALPHA: f64 = 0.55;
-/// Pixels per degree of rotation. Flat mount with labels readable (VCC/GND upright).
-const DEFAULT_PIXELS_PER_DEGREE: f64 = 36.0;
-const MAX_PIXELS_PER_SAMPLE: f64 = 280.0;
+/// Soft dead-zone in °/s — kills hand tremor / gyro bias residual.
+const DEAD_ZONE_DPS: f64 = 3.0;
+/// Low-pass blend (lower = smoother, slightly less snappy).
+const FILTER_ALPHA: f64 = 0.22;
+/// Horizontal (yaw) pixels per degree.
+const DEFAULT_YAW_SENSITIVITY: f64 = 36.0;
+/// Vertical (pitch) is slower on this mount — boost relative to yaw.
+const DEFAULT_PITCH_MULTIPLIER: f64 = 2.4;
+const MAX_PIXELS_PER_SAMPLE: f64 = 320.0;
 /// While USB delivers samples, ignore BLE so the two transports do not fight.
 /// If USB goes silent this long, BLE takes over automatically.
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
@@ -24,12 +28,27 @@ pub(crate) fn start(rx: Receiver<MpuRawSample>) {
         .expect("MPU mouse thread");
 }
 
+fn soft_deadzone(value: f64, dead_zone: f64) -> f64 {
+    let magnitude = value.abs();
+    if magnitude <= dead_zone {
+        0.0
+    } else {
+        value.signum() * (magnitude - dead_zone)
+    }
+}
+
 fn run(rx: Receiver<MpuRawSample>) {
-    let sensitivity = std::env::var("ULTI_LIGHT_MPU_SENSITIVITY")
+    let yaw_sensitivity = std::env::var("ULTI_LIGHT_MPU_SENSITIVITY")
         .ok()
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(DEFAULT_PIXELS_PER_DEGREE);
+        .unwrap_or(DEFAULT_YAW_SENSITIVITY);
+    let pitch_multiplier = std::env::var("ULTI_LIGHT_MPU_PITCH_MULT")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(DEFAULT_PITCH_MULTIPLIER);
+    let pitch_sensitivity = yaw_sensitivity * pitch_multiplier;
 
     let mut last_sequence = None;
     let mut last_accepted = Instant::now();
@@ -46,7 +65,7 @@ fn run(rx: Receiver<MpuRawSample>) {
     let mut active_source: Option<Source> = None;
 
     eprintln!(
-        "[imu] mouse thread started (sensitivity {sensitivity:.1}); waiting for telemetry, keep sensor still"
+        "[imu] mouse thread started (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1}); keep sensor still"
     );
 
     while let Ok(sample) = rx.recv() {
@@ -120,7 +139,7 @@ fn run(rx: Receiver<MpuRawSample>) {
                 }
                 last_motion = Instant::now();
                 eprintln!(
-                    "[imu] calibrated; mouse active (sensitivity {sensitivity:.1}, keep sensor still at startup)"
+                    "[imu] calibrated; mouse active (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1})"
                 );
             }
             continue;
@@ -134,16 +153,21 @@ fn run(rx: Receiver<MpuRawSample>) {
         last_motion = now;
 
         for axis in 0..3 {
-            let dps = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
-            let dps = if dps.abs() < DEAD_ZONE_DPS { 0.0 } else { dps };
+            let raw_dps = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
+            // Soft dead-zone before the filter so tremor never enters the LPF.
+            let dps = soft_deadzone(raw_dps, DEAD_ZONE_DPS);
             filtered[axis] += FILTER_ALPHA * (dps - filtered[axis]);
+            // Second pass after smoothing kills residual crawl/jitter.
+            if filtered[axis].abs() < DEAD_ZONE_DPS * 0.35 {
+                filtered[axis] = 0.0;
+            }
         }
 
         // Flat mount, labels readable (VCC/GND upright):
         // yaw (Z) → mouse X, pitch (Y) → mouse Y.
         // Negate yaw so turning the gun right moves the cursor right.
-        fraction_x += -filtered[2] * dt * sensitivity;
-        fraction_y += filtered[1] * dt * sensitivity;
+        fraction_x += -filtered[2] * dt * yaw_sensitivity;
+        fraction_y += filtered[1] * dt * pitch_sensitivity;
 
         let dx = fraction_x
             .trunc()
@@ -158,9 +182,7 @@ fn run(rx: Receiver<MpuRawSample>) {
             move_mouse(dx, dy);
             moved += 1;
             if moved % 50 == 1 {
-                eprintln!(
-                    "[imu] mouse move dx={dx} dy={dy} (moves={moved}, samples={received})"
-                );
+                eprintln!("[imu] mouse move dx={dx} dy={dy} (moves={moved}, samples={received})");
             }
         }
     }
