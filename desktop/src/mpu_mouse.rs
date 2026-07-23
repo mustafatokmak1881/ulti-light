@@ -8,18 +8,19 @@ use crate::device_input::{MpuRawSample, Source};
 
 const CALIBRATION_SAMPLES: usize = 150;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
-/// Soft dead-zone in °/s — kills hand tremor and residual bias.
-const DEAD_ZONE_DPS: f64 = 5.0;
-/// Low-pass blend (lower = smoother).
-const FILTER_ALPHA: f64 = 0.18;
-/// While nearly still, slowly pull bias toward the current resting reading.
-const BIAS_ADAPT: f64 = 0.015;
-/// Horizontal (yaw / Z) pixels per degree.
-const DEFAULT_YAW_SENSITIVITY: f64 = 36.0;
-/// Vertical (pitch / X) — this mount needs much more gain than yaw.
-const DEFAULT_PITCH_MULTIPLIER: f64 = 5.0;
-const MAX_PIXELS_PER_SAMPLE: f64 = 400.0;
-/// While USB delivers samples, ignore BLE so the two transports do not fight.
+/// Soft dead-zone in °/s — kills tremor; kept moderate so tiny aim turns still register.
+const DEAD_ZONE_DPS: f64 = 3.5;
+const FILTER_ALPHA: f64 = 0.20;
+/// Continuous bias leak while still (slow, always on).
+const BIAS_ADAPT: f64 = 0.04;
+/// After this long motionless, snap bias to a fresh resting average (fixes warm drift).
+const STILL_RECALIB_AFTER: Duration = Duration::from_millis(450);
+const STILL_RECALIB_SAMPLES: usize = 40;
+/// Horizontal (yaw / Z) — high gain for gun-like micro turns.
+const DEFAULT_YAW_SENSITIVITY: f64 = 110.0;
+/// Pitch relative to yaw (absolute pitch ≈ yaw * this).
+const DEFAULT_PITCH_MULTIPLIER: f64 = 1.8;
+const MAX_PIXELS_PER_SAMPLE: f64 = 500.0;
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
 
 pub(crate) fn start(rx: Receiver<MpuRawSample>) {
@@ -65,8 +66,16 @@ fn run(rx: Receiver<MpuRawSample>) {
     let mut last_usb: Option<Instant> = None;
     let mut active_source: Option<Source> = None;
 
+    // Online recalibration while the gun is held still.
+    let mut still_since: Option<Instant> = None;
+    let mut still_sum = [0.0_f64; 3];
+    let mut still_count = 0usize;
+    let mut last_recalib_log = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .unwrap_or_else(Instant::now);
+
     eprintln!(
-        "[imu] mouse thread started (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1}, pitch=gyro X); keep still"
+        "[imu] mouse ready (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0}); hold still ~3s, then auto-recalib while idle"
     );
 
     while let Ok(sample) = rx.recv() {
@@ -86,12 +95,12 @@ fn run(rx: Receiver<MpuRawSample>) {
             filtered = [0.0; 3];
             fraction_x = 0.0;
             fraction_y = 0.0;
+            still_since = None;
+            still_count = 0;
+            still_sum = [0.0; 3];
         }
 
         received += 1;
-        if received == 1 {
-            eprintln!("[imu] mouse thread got first sample from transport");
-        }
 
         if let Some(previous) = last_sequence {
             let (forward, half_range) = match sample.source {
@@ -134,7 +143,7 @@ fn run(rx: Receiver<MpuRawSample>) {
                 }
                 last_motion = Instant::now();
                 eprintln!(
-                    "[imu] calibrated; mouse active (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1})"
+                    "[imu] calibrated; mouse active (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0})"
                 );
             }
             continue;
@@ -147,39 +156,58 @@ fn run(rx: Receiver<MpuRawSample>) {
             .clamp(0.005, 0.050);
         last_motion = now;
 
-        let mut raw_dps = [0.0_f64; 3];
         let mut gated = [0.0_f64; 3];
         let mut all_still = true;
         for axis in 0..3 {
-            raw_dps[axis] = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
-            gated[axis] = soft_deadzone(raw_dps[axis], DEAD_ZONE_DPS);
+            let raw_dps = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
+            gated[axis] = soft_deadzone(raw_dps, DEAD_ZONE_DPS);
             if gated[axis] != 0.0 {
                 all_still = false;
             }
         }
 
-        // Stationary: freeze motion and slowly retune bias so the cursor stops creeping.
         if all_still {
+            let since = still_since.get_or_insert(now);
             for axis in 0..3 {
+                // Continuous slow adapt (temperature / bias drift).
                 bias[axis] += BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
                 filtered[axis] = 0.0;
+                still_sum[axis] += f64::from(sample.gyro[axis]);
             }
+            still_count += 1;
             fraction_x = 0.0;
             fraction_y = 0.0;
+
+            // After holding still briefly, snap to a fresh resting average.
+            // This is the practical fix for "after a while it drifts".
+            if since.elapsed() >= STILL_RECALIB_AFTER && still_count >= STILL_RECALIB_SAMPLES {
+                for axis in 0..3 {
+                    bias[axis] = still_sum[axis] / still_count as f64;
+                }
+                still_sum = [0.0; 3];
+                still_count = 0;
+                *since = Instant::now();
+                if last_recalib_log.elapsed() > Duration::from_secs(3) {
+                    eprintln!("[imu] bias auto-refreshed (hold still anytime to recalibrate)");
+                    last_recalib_log = Instant::now();
+                }
+            }
             continue;
         }
 
+        still_since = None;
+        still_count = 0;
+        still_sum = [0.0; 3];
+
         for axis in 0..3 {
             filtered[axis] += FILTER_ALPHA * (gated[axis] - filtered[axis]);
-            if filtered[axis].abs() < DEAD_ZONE_DPS * 0.4 {
+            if filtered[axis].abs() < DEAD_ZONE_DPS * 0.35 {
                 filtered[axis] = 0.0;
             }
         }
 
-        // Flat mount, labels readable (VCC/GND upright):
-        // yaw = gyro Z → mouse X (negated so right turn = cursor right)
-        // pitch = gyro X → mouse Y (gun tip up = cursor up = negative dy)
-        // Previously used gyro Y (roll), which felt weak/wrong for aim up/down.
+        // Flat mount, labels readable:
+        // yaw Z → mouse X, pitch X → mouse Y.
         fraction_x += -filtered[2] * dt * yaw_sensitivity;
         fraction_y += -filtered[0] * dt * pitch_sensitivity;
 
@@ -195,7 +223,7 @@ fn run(rx: Receiver<MpuRawSample>) {
         if dx != 0 || dy != 0 {
             move_mouse(dx, dy);
             moved += 1;
-            if moved % 50 == 1 {
+            if moved % 80 == 1 {
                 eprintln!("[imu] mouse move dx={dx} dy={dy} (moves={moved}, samples={received})");
             }
         }
