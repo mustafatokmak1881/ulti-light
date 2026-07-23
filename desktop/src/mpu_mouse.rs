@@ -6,19 +6,20 @@ use std::time::{Duration, Instant};
 
 use crate::device_input::{MpuRawSample, Source};
 
-const CALIBRATION_SAMPLES: usize = 100;
+const CALIBRATION_SAMPLES: usize = 150;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
-/// Soft dead-zone in °/s — kills hand tremor / gyro bias residual.
-const DEAD_ZONE_DPS: f64 = 3.0;
-/// Low-pass blend (lower = smoother, slightly less snappy).
-const FILTER_ALPHA: f64 = 0.22;
-/// Horizontal (yaw) pixels per degree.
+/// Soft dead-zone in °/s — kills hand tremor and residual bias.
+const DEAD_ZONE_DPS: f64 = 5.0;
+/// Low-pass blend (lower = smoother).
+const FILTER_ALPHA: f64 = 0.18;
+/// While nearly still, slowly pull bias toward the current resting reading.
+const BIAS_ADAPT: f64 = 0.015;
+/// Horizontal (yaw / Z) pixels per degree.
 const DEFAULT_YAW_SENSITIVITY: f64 = 36.0;
-/// Vertical (pitch) is slower on this mount — boost relative to yaw.
-const DEFAULT_PITCH_MULTIPLIER: f64 = 2.4;
-const MAX_PIXELS_PER_SAMPLE: f64 = 320.0;
+/// Vertical (pitch / X) — this mount needs much more gain than yaw.
+const DEFAULT_PITCH_MULTIPLIER: f64 = 5.0;
+const MAX_PIXELS_PER_SAMPLE: f64 = 400.0;
 /// While USB delivers samples, ignore BLE so the two transports do not fight.
-/// If USB goes silent this long, BLE takes over automatically.
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
 
 pub(crate) fn start(rx: Receiver<MpuRawSample>) {
@@ -65,12 +66,10 @@ fn run(rx: Receiver<MpuRawSample>) {
     let mut active_source: Option<Source> = None;
 
     eprintln!(
-        "[imu] mouse thread started (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1}); keep sensor still"
+        "[imu] mouse thread started (yaw {yaw_sensitivity:.1}, pitch {pitch_sensitivity:.1}, pitch=gyro X); keep still"
     );
 
     while let Ok(sample) = rx.recv() {
-        // Prefer USB. Ignore BLE while USB is actively delivering so the two
-        // transports do not interleave stale samples and fight each other.
         match sample.source {
             Source::Usb => last_usb = Some(Instant::now()),
             Source::Ble => {
@@ -80,7 +79,6 @@ fn run(rx: Receiver<MpuRawSample>) {
             }
         }
 
-        // Reset filters/dedup when the driving transport changes (e.g. USB unplugged).
         if active_source != Some(sample.source) {
             eprintln!("[imu] mouse now driven by {}", sample.source.label());
             active_source = Some(sample.source);
@@ -95,8 +93,6 @@ fn run(rx: Receiver<MpuRawSample>) {
             eprintln!("[imu] mouse thread got first sample from transport");
         }
 
-        // Firmware broadcasts over USB and BLE. Sequence filtering prevents
-        // moving twice when both transports deliver the same sample.
         if let Some(previous) = last_sequence {
             let (forward, half_range) = match sample.source {
                 Source::Usb => (sample.sequence.wrapping_sub(previous), u32::MAX / 2),
@@ -123,8 +119,7 @@ fn run(rx: Receiver<MpuRawSample>) {
             let gravity_plausible =
                 (12_000_i64 * 12_000_i64..=20_000_i64 * 20_000_i64).contains(&accel_squared);
 
-            // Restart calibration if the device is clearly being moved.
-            if !gravity_plausible || sample.gyro.iter().any(|value| value.unsigned_abs() > 2_000) {
+            if !gravity_plausible || sample.gyro.iter().any(|value| value.unsigned_abs() > 1_500) {
                 calibration_sum = [0; 3];
                 calibration_count = 0;
                 continue;
@@ -152,22 +147,41 @@ fn run(rx: Receiver<MpuRawSample>) {
             .clamp(0.005, 0.050);
         last_motion = now;
 
+        let mut raw_dps = [0.0_f64; 3];
+        let mut gated = [0.0_f64; 3];
+        let mut all_still = true;
         for axis in 0..3 {
-            let raw_dps = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
-            // Soft dead-zone before the filter so tremor never enters the LPF.
-            let dps = soft_deadzone(raw_dps, DEAD_ZONE_DPS);
-            filtered[axis] += FILTER_ALPHA * (dps - filtered[axis]);
-            // Second pass after smoothing kills residual crawl/jitter.
-            if filtered[axis].abs() < DEAD_ZONE_DPS * 0.35 {
+            raw_dps[axis] = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
+            gated[axis] = soft_deadzone(raw_dps[axis], DEAD_ZONE_DPS);
+            if gated[axis] != 0.0 {
+                all_still = false;
+            }
+        }
+
+        // Stationary: freeze motion and slowly retune bias so the cursor stops creeping.
+        if all_still {
+            for axis in 0..3 {
+                bias[axis] += BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
+                filtered[axis] = 0.0;
+            }
+            fraction_x = 0.0;
+            fraction_y = 0.0;
+            continue;
+        }
+
+        for axis in 0..3 {
+            filtered[axis] += FILTER_ALPHA * (gated[axis] - filtered[axis]);
+            if filtered[axis].abs() < DEAD_ZONE_DPS * 0.4 {
                 filtered[axis] = 0.0;
             }
         }
 
         // Flat mount, labels readable (VCC/GND upright):
-        // yaw (Z) → mouse X, pitch (Y) → mouse Y.
-        // Negate yaw so turning the gun right moves the cursor right.
+        // yaw = gyro Z → mouse X (negated so right turn = cursor right)
+        // pitch = gyro X → mouse Y (gun tip up = cursor up = negative dy)
+        // Previously used gyro Y (roll), which felt weak/wrong for aim up/down.
         fraction_x += -filtered[2] * dt * yaw_sensitivity;
-        fraction_y += filtered[1] * dt * pitch_sensitivity;
+        fraction_y += -filtered[0] * dt * pitch_sensitivity;
 
         let dx = fraction_x
             .trunc()
