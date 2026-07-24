@@ -1,8 +1,13 @@
 //! Convert MPU6050 motion into relative Windows mouse aim for CS2-style FPS.
 //!
-//! Yaw stays gyro-relative (unlimited horizontally in-game).
-//! Pitch uses accel+gyro fusion with a soft physical clamp so looking past the
-//! game's vertical limit cannot "wind up" phantom mouse debt.
+//! Tremor comes from both the MPU6050 noise floor and human hand shake, then
+//! gets amplified by high sensitivity. We kill it with:
+//! 1) soft dead-zone + hysteresis (ignore micro noise)
+//! 2) One Euro filter (stable when slow, responsive when flicking)
+//! 3) speed curve (precision near center, full gain on flicks)
+//!
+//! Pitch still uses accel+gyro fusion with a soft physical clamp so looking
+//! past the game's vertical limit cannot wind up phantom mouse debt.
 
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -10,28 +15,32 @@ use std::time::{Duration, Instant};
 
 use crate::device_input::{DeviceEvent, MpuRawSample, Source};
 
-const CALIBRATION_SAMPLES: usize = 150;
+const CALIBRATION_SAMPLES: usize = 180;
 const ACCEL_LSB_PER_G: f64 = 16_384.0;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
 
-/// Soft dead-zone in °/s for yaw (and for "still" detection).
-const DEAD_ZONE_DPS: f64 = 2.5;
-const YAW_FILTER_ALPHA: f64 = 0.28;
-/// Gyro trust in complementary pitch filter (higher = snappier, more gyro).
-const PITCH_GYRO_WEIGHT: f64 = 0.97;
+/// Ignore rates below this (°/s) — MPU6050 rest noise + light hand tremor.
+const DEAD_ZONE_ENTER_DPS: f64 = 4.5;
+/// Must exceed this to leave "still" — stops edge chatter.
+const DEAD_ZONE_EXIT_DPS: f64 = 6.5;
 
-const BIAS_ADAPT: f64 = 0.05;
-const STILL_RECALIB_AFTER: Duration = Duration::from_millis(400);
-const STILL_RECALIB_SAMPLES: usize = 35;
+/// One Euro: lower min-cutoff = smoother idle aim (more lag on tiny moves).
+const DEFAULT_ONE_EURO_MINCUTOFF: f64 = 0.8;
+/// One Euro: higher beta = faster catch-up on flicks.
+const DEFAULT_ONE_EURO_BETA: f64 = 0.007;
+const ONE_EURO_DCUTOFF: f64 = 1.0;
 
-/// Horizontal pixels per degree — gun-like micro turns.
-const DEFAULT_YAW_SENSITIVITY: f64 = 160.0;
-/// Vertical pixels per degree of *effective* (clamped) pitch.
-const DEFAULT_PITCH_SENSITIVITY: f64 = 220.0;
-/// Physical pitch outside ±this (deg) no longer adds vertical mouse debt.
-const DEFAULT_PITCH_SOFT_LIMIT_DEG: f64 = 42.0;
+const PITCH_GYRO_WEIGHT: f64 = 0.96;
+const BIAS_ADAPT: f64 = 0.06;
+const STILL_RECALIB_AFTER: Duration = Duration::from_millis(350);
+const STILL_RECALIB_SAMPLES: usize = 30;
 
-const MAX_PIXELS_PER_SAMPLE: f64 = 650.0;
+/// Tuned for tracking heads, not maximum flick speed. Raise via env if needed.
+const DEFAULT_YAW_SENSITIVITY: f64 = 95.0;
+const DEFAULT_PITCH_SENSITIVITY: f64 = 120.0;
+const DEFAULT_PITCH_SOFT_LIMIT_DEG: f64 = 40.0;
+
+const MAX_PIXELS_PER_SAMPLE: f64 = 500.0;
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
 
 pub(crate) fn start(rx: Receiver<DeviceEvent>) {
@@ -50,6 +59,13 @@ fn soft_deadzone(value: f64, dead_zone: f64) -> f64 {
     }
 }
 
+/// Precision near rest, full gain on intentional flicks.
+fn speed_curve(rate_dps: f64) -> f64 {
+    let t = (rate_dps.abs() / 55.0).clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    0.25 + 0.75 * s
+}
+
 fn env_f64(name: &str, default: f64) -> f64 {
     std::env::var(name)
         .ok()
@@ -58,14 +74,66 @@ fn env_f64(name: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
-/// Absolute pitch from gravity for flat mount (labels readable / VCC·GND upright).
-/// Nose-up is positive, matching the previous gyro-X mapping.
 fn accel_pitch_deg(accel: [i16; 3]) -> f64 {
     let ax = f64::from(accel[0]) / ACCEL_LSB_PER_G;
     let ay = f64::from(accel[1]) / ACCEL_LSB_PER_G;
     let az = f64::from(accel[2]) / ACCEL_LSB_PER_G;
-    // Pitch around X: tip up/down. Use horizontal gravity components for stability.
     ax.atan2((ay * ay + az * az).sqrt()).to_degrees()
+}
+
+/// Casiez et al. One Euro Filter — industry default for pointer jitter.
+struct OneEuro {
+    min_cutoff: f64,
+    beta: f64,
+    d_cutoff: f64,
+    x_prev: Option<f64>,
+    dx_prev: Option<f64>,
+}
+
+impl OneEuro {
+    fn new(min_cutoff: f64, beta: f64) -> Self {
+        Self {
+            min_cutoff,
+            beta,
+            d_cutoff: ONE_EURO_DCUTOFF,
+            x_prev: None,
+            dx_prev: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.x_prev = None;
+        self.dx_prev = None;
+    }
+
+    fn alpha(cutoff: f64, dt: f64) -> f64 {
+        let tau = 1.0 / (2.0 * std::f64::consts::PI * cutoff.max(1e-6));
+        1.0 / (1.0 + tau / dt.max(1e-4))
+    }
+
+    fn lowpass(prev: f64, x: f64, alpha: f64) -> f64 {
+        alpha * x + (1.0 - alpha) * prev
+    }
+
+    fn filter(&mut self, x: f64, dt: f64) -> f64 {
+        let dx = match self.x_prev {
+            Some(prev) => (x - prev) / dt.max(1e-4),
+            None => 0.0,
+        };
+        let edx = match self.dx_prev {
+            Some(prev) => Self::lowpass(prev, dx, Self::alpha(self.d_cutoff, dt)),
+            None => dx,
+        };
+        self.dx_prev = Some(edx);
+
+        let cutoff = self.min_cutoff + self.beta * edx.abs();
+        let filtered = match self.x_prev {
+            Some(prev) => Self::lowpass(prev, x, Self::alpha(cutoff, dt)),
+            None => x,
+        };
+        self.x_prev = Some(filtered);
+        filtered
+    }
 }
 
 struct PitchAim {
@@ -90,7 +158,6 @@ impl PitchAim {
         self.ready = true;
     }
 
-    /// Returns degrees of *effective* pitch change to apply as mouse (before sensitivity).
     fn update(
         &mut self,
         accel: [i16; 3],
@@ -104,7 +171,6 @@ impl PitchAim {
             return 0.0;
         }
 
-        // Complementary filter: gyro for short-term, accel for absolute horizon.
         let integrated = self.fused_deg + gyro_x_dps * dt;
         self.fused_deg =
             PITCH_GYRO_WEIGHT * integrated + (1.0 - PITCH_GYRO_WEIGHT) * accel_pitch;
@@ -118,7 +184,6 @@ impl PitchAim {
 
 fn run(rx: Receiver<DeviceEvent>) {
     let yaw_sensitivity = env_f64("ULTI_LIGHT_MPU_SENSITIVITY", DEFAULT_YAW_SENSITIVITY);
-    // Prefer dedicated pitch sens; fall back to legacy multiplier if set alone.
     let pitch_sensitivity = std::env::var("ULTI_LIGHT_MPU_PITCH_SENS")
         .ok()
         .and_then(|value| value.parse::<f64>().ok())
@@ -132,13 +197,14 @@ fn run(rx: Receiver<DeviceEvent>) {
         })
         .unwrap_or(DEFAULT_PITCH_SENSITIVITY);
     let pitch_soft_limit = env_f64("ULTI_LIGHT_MPU_PITCH_LIMIT", DEFAULT_PITCH_SOFT_LIMIT_DEG);
+    let one_euro_min = env_f64("ULTI_LIGHT_MPU_SMOOTH", DEFAULT_ONE_EURO_MINCUTOFF);
+    let one_euro_beta = env_f64("ULTI_LIGHT_MPU_FLICK", DEFAULT_ONE_EURO_BETA);
 
     let mut last_sequence = None;
     let mut last_accepted = Instant::now();
     let mut calibration_sum = [0_i64; 3];
     let mut calibration_count = 0usize;
     let mut bias = [0.0_f64; 3];
-    let mut yaw_filtered = 0.0_f64;
     let mut fraction_x = 0.0_f64;
     let mut fraction_y = 0.0_f64;
     let mut last_motion = Instant::now();
@@ -148,6 +214,9 @@ fn run(rx: Receiver<DeviceEvent>) {
     let mut active_source: Option<Source> = None;
     let mut fire_down = false;
     let mut pitch = PitchAim::new();
+    let mut yaw_euro = OneEuro::new(one_euro_min, one_euro_beta);
+    let mut pitch_euro = OneEuro::new(one_euro_min, one_euro_beta);
+    let mut moving = false;
 
     let mut still_since: Option<Instant> = None;
     let mut still_sum = [0.0_f64; 3];
@@ -157,10 +226,10 @@ fn run(rx: Receiver<DeviceEvent>) {
         .unwrap_or_else(Instant::now);
 
     eprintln!(
-        "[imu] aim ready (yaw {yaw_sensitivity:.0} px/deg, pitch {pitch_sensitivity:.0} px/deg, soft-limit ±{pitch_soft_limit:.0}°)"
+        "[imu] precision aim (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0}, smooth {one_euro_min:.2})"
     );
     eprintln!(
-        "[imu] tip: hold still ~0.4s anytime to refresh gyro bias + resync pitch (fixes clamp drift)"
+        "[imu] MPU6050 has real noise — software filters it; hold still 0.35s to resync. Raise ULTI_LIGHT_MPU_SMOOTH if still shaky."
     );
 
     while let Ok(event) = rx.recv() {
@@ -184,8 +253,10 @@ fn run(rx: Receiver<DeviceEvent>) {
                     &mut calibration_sum,
                     &mut calibration_count,
                     &mut bias,
-                    &mut yaw_filtered,
                     &mut pitch,
+                    &mut yaw_euro,
+                    &mut pitch_euro,
+                    &mut moving,
                     &mut fraction_x,
                     &mut fraction_y,
                     &mut last_motion,
@@ -218,8 +289,10 @@ fn handle_mpu_sample(
     calibration_sum: &mut [i64; 3],
     calibration_count: &mut usize,
     bias: &mut [f64; 3],
-    yaw_filtered: &mut f64,
     pitch: &mut PitchAim,
+    yaw_euro: &mut OneEuro,
+    pitch_euro: &mut OneEuro,
+    moving: &mut bool,
     fraction_x: &mut f64,
     fraction_y: &mut f64,
     last_motion: &mut Instant,
@@ -246,13 +319,15 @@ fn handle_mpu_sample(
         eprintln!("[imu] mouse now driven by {}", sample.source.label());
         *active_source = Some(sample.source);
         *last_sequence = None;
-        *yaw_filtered = 0.0;
         *fraction_x = 0.0;
         *fraction_y = 0.0;
         *still_since = None;
         *still_count = 0;
         *still_sum = [0.0; 3];
+        *moving = false;
         pitch.ready = false;
+        yaw_euro.reset();
+        pitch_euro.reset();
     }
 
     *received += 1;
@@ -283,7 +358,7 @@ fn handle_mpu_sample(
         let gravity_plausible =
             (12_000_i64 * 12_000_i64..=20_000_i64 * 20_000_i64).contains(&accel_squared);
 
-        if !gravity_plausible || sample.gyro.iter().any(|value| value.unsigned_abs() > 1_500) {
+        if !gravity_plausible || sample.gyro.iter().any(|value| value.unsigned_abs() > 1_200) {
             *calibration_sum = [0; 3];
             *calibration_count = 0;
             return;
@@ -297,10 +372,10 @@ fn handle_mpu_sample(
                 bias[axis] = calibration_sum[axis] as f64 / CALIBRATION_SAMPLES as f64;
             }
             pitch.reset_to_accel(sample.accel, pitch_soft_limit);
+            yaw_euro.reset();
+            pitch_euro.reset();
             *last_motion = Instant::now();
-            eprintln!(
-                "[imu] calibrated; soft pitch clamp ±{pitch_soft_limit:.0}° (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0})"
-            );
+            eprintln!("[imu] calibrated — precision filters armed");
         }
         return;
     }
@@ -313,27 +388,35 @@ fn handle_mpu_sample(
     *last_motion = now;
 
     let mut raw_dps = [0.0_f64; 3];
-    let mut gated = [0.0_f64; 3];
-    let mut all_still = true;
     for axis in 0..3 {
         raw_dps[axis] = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
-        gated[axis] = soft_deadzone(raw_dps[axis], DEAD_ZONE_DPS);
-        if gated[axis] != 0.0 {
-            all_still = false;
-        }
     }
 
-    if all_still {
+    let rate_mag = (raw_dps[0] * raw_dps[0]
+        + raw_dps[1] * raw_dps[1]
+        + raw_dps[2] * raw_dps[2])
+        .sqrt();
+
+    // Hysteresis: different thresholds to enter/leave motion.
+    if *moving {
+        if rate_mag < DEAD_ZONE_ENTER_DPS {
+            *moving = false;
+        }
+    } else if rate_mag > DEAD_ZONE_EXIT_DPS {
+        *moving = true;
+    }
+
+    if !*moving {
         let since = still_since.get_or_insert(now);
         for axis in 0..3 {
             bias[axis] += BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
             still_sum[axis] += f64::from(sample.gyro[axis]);
         }
-        *yaw_filtered = 0.0;
         *still_count += 1;
         *fraction_x = 0.0;
         *fraction_y = 0.0;
-        // Gravity wins while idle — keeps pitch tracker aligned without sending mouse.
+        yaw_euro.reset();
+        pitch_euro.reset();
         pitch.reset_to_accel(sample.accel, pitch_soft_limit);
 
         if since.elapsed() >= STILL_RECALIB_AFTER && *still_count >= STILL_RECALIB_SAMPLES {
@@ -344,8 +427,8 @@ fn handle_mpu_sample(
             *still_count = 0;
             *since = Instant::now();
             pitch.reset_to_accel(sample.accel, pitch_soft_limit);
-            if last_recalib_log.elapsed() > Duration::from_secs(3) {
-                eprintln!("[imu] bias+pitch resynced (hold still anytime)");
+            if last_recalib_log.elapsed() > Duration::from_secs(4) {
+                eprintln!("[imu] bias+pitch resynced");
                 *last_recalib_log = Instant::now();
             }
         }
@@ -356,16 +439,19 @@ fn handle_mpu_sample(
     *still_count = 0;
     *still_sum = [0.0; 3];
 
-    *yaw_filtered += YAW_FILTER_ALPHA * (gated[2] - *yaw_filtered);
-    if yaw_filtered.abs() < DEAD_ZONE_DPS * 0.3 {
-        *yaw_filtered = 0.0;
-    }
+    let yaw_raw = soft_deadzone(-raw_dps[2], DEAD_ZONE_ENTER_DPS * 0.55);
+    let yaw = yaw_euro.filter(yaw_raw, dt);
+    let yaw_gain = speed_curve(yaw);
 
-    // Yaw: relative gyro. Pitch: fused absolute with soft clamp (no wind-up past game limit).
-    *fraction_x += -*yaw_filtered * dt * yaw_sensitivity;
-    let pitch_delta_deg = pitch.update(sample.accel, raw_dps[0], dt, pitch_soft_limit);
-    // Same sign as before: nose up → cursor up (negative Windows dy).
-    *fraction_y += -pitch_delta_deg * pitch_sensitivity;
+    let pitch_delta_raw = pitch.update(sample.accel, raw_dps[0], dt, pitch_soft_limit);
+    // Convert pitch delta (°/sample) to a rate-like signal for the same curve/filter.
+    let pitch_rate = pitch_delta_raw / dt.max(1e-4);
+    let pitch_rate_gated = soft_deadzone(-pitch_rate, DEAD_ZONE_ENTER_DPS * 0.45);
+    let pitch_rate_f = pitch_euro.filter(pitch_rate_gated, dt);
+    let pitch_gain = speed_curve(pitch_rate_f);
+
+    *fraction_x += yaw * dt * yaw_sensitivity * yaw_gain;
+    *fraction_y += pitch_rate_f * dt * pitch_sensitivity * pitch_gain;
 
     let dx = fraction_x
         .trunc()
@@ -379,12 +465,6 @@ fn handle_mpu_sample(
     if dx != 0 || dy != 0 {
         move_mouse(dx, dy);
         *moved += 1;
-        if *moved % 100 == 1 {
-            eprintln!(
-                "[imu] move dx={dx} dy={dy} pitch={:.1}° eff={:.1}°",
-                pitch.fused_deg, pitch.last_effective_deg
-            );
-        }
     }
 }
 
