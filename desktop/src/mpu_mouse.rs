@@ -25,6 +25,13 @@ const DEAD_ZONE_ENTER_DPS: f64 = 5.5;
 const DEAD_ZONE_EXIT_DPS: f64 = 8.0;
 /// After soft-deadzone, kill anything under this so residual bias cannot crawl.
 const RESIDUAL_GATE_DPS: f64 = 1.2;
+/// Yaw gets a fatter gate — constant slow spin is almost always Z bias, not aim.
+const YAW_SOFT_DEADZONE_DPS: f64 = 6.0;
+const YAW_RESIDUAL_GATE_DPS: f64 = 2.5;
+/// If only yaw is "turning" slowly while pitch/roll are quiet, fold it into bias
+/// instead of spinning the crosshair. Intentional yaw is faster / has hand noise.
+const YAW_CRAWL_ABSORB_DPS: f64 = 10.0;
+const BIAS_ADAPT_YAW_CRAWL: f64 = 0.06;
 
 /// One Euro: lower min-cutoff = smoother idle aim (more lag on tiny moves).
 const DEFAULT_ONE_EURO_MINCUTOFF: f64 = 0.8;
@@ -86,6 +93,17 @@ fn track_quiet_axis_bias(bias: &mut [f64; 3], gyro: [i16; 3]) {
         if dps.abs() < QUIET_AXIS_DPS {
             bias[axis] += BIAS_ADAPT_QUIET * (f64::from(gyro[axis]) - bias[axis]);
         }
+    }
+}
+
+/// Kill the classic "slowly spins right forever" failure: Z bias that is large
+/// enough to look like motion, but pitch/roll are quiet so it isn't a real turn.
+fn absorb_yaw_crawl(bias: &mut [f64; 3], gyro: [i16; 3], raw_dps: &mut [f64; 3]) {
+    let pitch_roll_quiet =
+        raw_dps[0].abs() < DEAD_ZONE_ENTER_DPS && raw_dps[1].abs() < DEAD_ZONE_ENTER_DPS;
+    if pitch_roll_quiet && raw_dps[2].abs() < YAW_CRAWL_ABSORB_DPS {
+        bias[2] += BIAS_ADAPT_YAW_CRAWL * (f64::from(gyro[2]) - bias[2]);
+        raw_dps[2] = (f64::from(gyro[2]) - bias[2]) / GYRO_LSB_PER_DPS;
     }
 }
 
@@ -607,6 +625,8 @@ fn handle_mpu_sample(
     for axis in 0..3 {
         raw_dps[axis] = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
     }
+    // Fold slow yaw-only spin into Z bias before still/motion decisions.
+    absorb_yaw_crawl(bias, sample.gyro, &mut raw_dps);
 
     let rate_mag = (raw_dps[0] * raw_dps[0]
         + raw_dps[1] * raw_dps[1]
@@ -614,11 +634,15 @@ fn handle_mpu_sample(
         .sqrt();
 
     // Hysteresis: different thresholds to enter/leave motion.
+    // Yaw-only crawl must not keep us "moving" forever (that was the right-spin bug).
+    let pitch_roll_mag = (raw_dps[0] * raw_dps[0] + raw_dps[1] * raw_dps[1]).sqrt();
     if *moving {
-        if rate_mag < DEAD_ZONE_ENTER_DPS {
+        if pitch_roll_mag < DEAD_ZONE_ENTER_DPS && raw_dps[2].abs() < YAW_CRAWL_ABSORB_DPS {
+            *moving = false;
+        } else if rate_mag < DEAD_ZONE_ENTER_DPS {
             *moving = false;
         }
-    } else if rate_mag > DEAD_ZONE_EXIT_DPS {
+    } else if pitch_roll_mag > DEAD_ZONE_EXIT_DPS || raw_dps[2].abs() > YAW_CRAWL_ABSORB_DPS {
         *moving = true;
     }
 
@@ -658,8 +682,8 @@ fn handle_mpu_sample(
     *still_sum = [0.0; 3];
 
     let yaw_raw = residual_gate(
-        soft_deadzone(-raw_dps[2], DEAD_ZONE_ENTER_DPS * 0.65),
-        RESIDUAL_GATE_DPS,
+        soft_deadzone(-raw_dps[2], YAW_SOFT_DEADZONE_DPS),
+        YAW_RESIDUAL_GATE_DPS,
     );
     let yaw = yaw_euro.filter(yaw_raw, dt);
 
@@ -675,7 +699,7 @@ fn handle_mpu_sample(
     let pitch_rate_f = pitch_euro.filter(pitch_rate_gated, dt);
 
     let (yaw_out, pitch_out) = decouple_axes(yaw, pitch_rate_f);
-    let yaw_out = residual_gate(yaw_out, RESIDUAL_GATE_DPS * 0.5);
+    let yaw_out = residual_gate(yaw_out, YAW_RESIDUAL_GATE_DPS);
     let pitch_out = residual_gate(pitch_out, RESIDUAL_GATE_DPS * 0.5);
     let yaw_gain = speed_curve(yaw_out);
     let pitch_gain = speed_curve(pitch_out);
