@@ -42,6 +42,9 @@ const DEFAULT_PITCH_SOFT_LIMIT_DEG: f64 = 40.0;
 
 const MAX_PIXELS_PER_SAMPLE: f64 = 500.0;
 const USB_PREFERENCE_WINDOW: Duration = Duration::from_millis(500);
+/// Hold to freeze aim and realign gun with the in-game view; release to resync.
+/// Default VK_V (0x56) — not a default CS2 combat bind. Override with ULTI_LIGHT_MPU_RESYNC_VK.
+const DEFAULT_RESYNC_VK: i32 = 0x56; // 'V'
 
 pub(crate) fn start(rx: Receiver<DeviceEvent>) {
     thread::Builder::new()
@@ -248,17 +251,83 @@ fn run(rx: Receiver<DeviceEvent>) {
     let mut last_recalib_log = Instant::now()
         .checked_sub(Duration::from_secs(10))
         .unwrap_or_else(Instant::now);
+    let mut resync_held = false;
+    let mut pending_resync = false;
+    let mut last_sample: Option<MpuRawSample> = None;
+    let resync_vk = std::env::var("ULTI_LIGHT_MPU_RESYNC_VK")
+        .ok()
+        .and_then(|value| {
+            let value = value.trim();
+            if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+                i32::from_str_radix(hex, 16).ok()
+            } else if value.len() == 1 {
+                Some(value.as_bytes()[0].to_ascii_uppercase() as i32)
+            } else {
+                value.parse().ok()
+            }
+        })
+        .unwrap_or(DEFAULT_RESYNC_VK);
 
     eprintln!(
         "[imu] precision aim (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0}, smooth {one_euro_min:.2})"
     );
     eprintln!(
-        "[imu] MPU6050 has real noise — software filters it; hold still 0.35s to resync. Raise ULTI_LIGHT_MPU_SMOOTH if still shaky."
+        "[imu] hold V (vk=0x{resync_vk:02X}) to freeze aim, align gun to crosshair, release to resync"
     );
 
-    while let Ok(event) = rx.recv() {
+    loop {
+        let key_down = is_resync_key_down(resync_vk);
+        if key_down && !resync_held {
+            resync_held = true;
+            pending_resync = false;
+            fraction_x = 0.0;
+            fraction_y = 0.0;
+            moving = false;
+            yaw_euro.reset();
+            pitch_euro.reset();
+            if fire_down {
+                fire_down = false;
+                set_left_button(false);
+            }
+            eprintln!("[imu] RESYNC HOLD — aim frozen; match gun to screen, then release V");
+        } else if !key_down && resync_held {
+            resync_held = false;
+            pending_resync = true;
+        }
+
+        let event = match rx.recv_timeout(Duration::from_millis(8)) {
+            Ok(event) => event,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if pending_resync {
+                    if let Some(sample) = last_sample {
+                        apply_manual_resync(
+                            sample,
+                            &mut bias,
+                            &mut pitch,
+                            &mut yaw_euro,
+                            &mut pitch_euro,
+                            &mut fraction_x,
+                            &mut fraction_y,
+                            &mut moving,
+                            &mut still_since,
+                            &mut still_sum,
+                            &mut still_count,
+                            pitch_soft_limit,
+                        );
+                        pending_resync = false;
+                    }
+                }
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+
         match event {
             DeviceEvent::Fire { pressed, .. } => {
+                if resync_held {
+                    // Don't inject clicks while the player is realigning.
+                    continue;
+                }
                 if pressed && !fire_down {
                     fire_down = true;
                     set_left_button(true);
@@ -268,6 +337,33 @@ fn run(rx: Receiver<DeviceEvent>) {
                 }
             }
             DeviceEvent::Mpu(sample) => {
+                last_sample = Some(sample);
+                if resync_held {
+                    // Keep bias warm while frozen so release lands on a clean zero.
+                    for axis in 0..3 {
+                        bias[axis] +=
+                            BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
+                    }
+                    pitch.reset_to_accel(sample.accel, pitch_soft_limit);
+                    continue;
+                }
+                if pending_resync {
+                    apply_manual_resync(
+                        sample,
+                        &mut bias,
+                        &mut pitch,
+                        &mut yaw_euro,
+                        &mut pitch_euro,
+                        &mut fraction_x,
+                        &mut fraction_y,
+                        &mut moving,
+                        &mut still_since,
+                        &mut still_sum,
+                        &mut still_count,
+                        pitch_soft_limit,
+                    );
+                    pending_resync = false;
+                }
                 handle_mpu_sample(
                     sample,
                     &mut last_usb,
@@ -302,6 +398,54 @@ fn run(rx: Receiver<DeviceEvent>) {
         set_left_button(false);
     }
     eprintln!("[imu] mouse thread stopped (transport channel closed)");
+}
+
+fn apply_manual_resync(
+    sample: MpuRawSample,
+    bias: &mut [f64; 3],
+    pitch: &mut PitchAim,
+    yaw_euro: &mut OneEuro,
+    pitch_euro: &mut OneEuro,
+    fraction_x: &mut f64,
+    fraction_y: &mut f64,
+    moving: &mut bool,
+    still_since: &mut Option<Instant>,
+    still_sum: &mut [f64; 3],
+    still_count: &mut usize,
+    pitch_soft_limit: f64,
+) {
+    // Current pose becomes the new "matched to crosshair" zero for pitch/soft-clamp.
+    pitch.reset_to_accel(sample.accel, pitch_soft_limit);
+    let quiet = sample
+        .gyro
+        .iter()
+        .all(|value| value.unsigned_abs() < 1_200);
+    if quiet {
+        for axis in 0..3 {
+            bias[axis] = f64::from(sample.gyro[axis]);
+        }
+    }
+    yaw_euro.reset();
+    pitch_euro.reset();
+    *fraction_x = 0.0;
+    *fraction_y = 0.0;
+    *moving = false;
+    *still_since = None;
+    *still_count = 0;
+    *still_sum = [0.0; 3];
+    eprintln!("[imu] RESYNC RELEASE — aim live from current gun pose");
+}
+
+#[cfg(windows)]
+fn is_resync_key_down(vk: i32) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // High bit set => key is currently down.
+    unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_resync_key_down(_vk: i32) -> bool {
+    false
 }
 
 fn handle_mpu_sample(
