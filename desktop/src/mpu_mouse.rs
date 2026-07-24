@@ -66,6 +66,29 @@ fn speed_curve(rate_dps: f64) -> f64 {
     0.25 + 0.75 * s
 }
 
+/// Kill cross-axis bleed: yaw turns must not wiggle pitch (and vice versa).
+/// This is the main reason horizontal aim felt "shaky" vertically.
+fn decouple_axes(yaw: f64, pitch: f64) -> (f64, f64) {
+    let ya = yaw.abs();
+    let pa = pitch.abs();
+    const DOMINANCE: f64 = 1.55;
+    const FLOOR: f64 = 4.0; // °/s — below this, treat as noise on the weak axis
+
+    if ya >= pa * DOMINANCE && ya > FLOOR {
+        (yaw, 0.0)
+    } else if pa >= ya * DOMINANCE && pa > FLOOR {
+        (0.0, pitch)
+    } else if ya >= pa && ya > 1e-6 {
+        let w = (pa / ya).clamp(0.0, 1.0);
+        (yaw, pitch * w * w)
+    } else if pa > 1e-6 {
+        let w = (ya / pa).clamp(0.0, 1.0);
+        (yaw * w * w, pitch)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
 fn env_f64(name: &str, default: f64) -> f64 {
     std::env::var(name)
         .ok()
@@ -215,7 +238,8 @@ fn run(rx: Receiver<DeviceEvent>) {
     let mut fire_down = false;
     let mut pitch = PitchAim::new();
     let mut yaw_euro = OneEuro::new(one_euro_min, one_euro_beta);
-    let mut pitch_euro = OneEuro::new(one_euro_min, one_euro_beta);
+    // Pitch gets a lower cutoff (stronger smoothing) — vertical bleed is the common complaint.
+    let mut pitch_euro = OneEuro::new((one_euro_min * 1.6).max(1.1), one_euro_beta * 0.7);
     let mut moving = false;
 
     let mut still_since: Option<Instant> = None;
@@ -441,17 +465,21 @@ fn handle_mpu_sample(
 
     let yaw_raw = soft_deadzone(-raw_dps[2], DEAD_ZONE_ENTER_DPS * 0.55);
     let yaw = yaw_euro.filter(yaw_raw, dt);
-    let yaw_gain = speed_curve(yaw);
 
+    // Always advance the pitch tracker so soft-clamp state stays honest, but we may
+    // discard the mouse delta when yaw dominates (prevents catch-up spikes later).
     let pitch_delta_raw = pitch.update(sample.accel, raw_dps[0], dt, pitch_soft_limit);
-    // Convert pitch delta (°/sample) to a rate-like signal for the same curve/filter.
     let pitch_rate = pitch_delta_raw / dt.max(1e-4);
-    let pitch_rate_gated = soft_deadzone(-pitch_rate, DEAD_ZONE_ENTER_DPS * 0.45);
+    // Pitch needs a fatter dead-zone — hand roll during yaw shows up here.
+    let pitch_rate_gated = soft_deadzone(-pitch_rate, DEAD_ZONE_ENTER_DPS * 0.85);
     let pitch_rate_f = pitch_euro.filter(pitch_rate_gated, dt);
-    let pitch_gain = speed_curve(pitch_rate_f);
 
-    *fraction_x += yaw * dt * yaw_sensitivity * yaw_gain;
-    *fraction_y += pitch_rate_f * dt * pitch_sensitivity * pitch_gain;
+    let (yaw_out, pitch_out) = decouple_axes(yaw, pitch_rate_f);
+    let yaw_gain = speed_curve(yaw_out);
+    let pitch_gain = speed_curve(pitch_out);
+
+    *fraction_x += yaw_out * dt * yaw_sensitivity * yaw_gain;
+    *fraction_y += pitch_out * dt * pitch_sensitivity * pitch_gain;
 
     let dx = fraction_x
         .trunc()
