@@ -20,9 +20,11 @@ const ACCEL_LSB_PER_G: f64 = 16_384.0;
 const GYRO_LSB_PER_DPS: f64 = 131.0;
 
 /// Ignore rates below this (°/s) — MPU6050 rest noise + light hand tremor.
-const DEAD_ZONE_ENTER_DPS: f64 = 4.5;
+const DEAD_ZONE_ENTER_DPS: f64 = 5.5;
 /// Must exceed this to leave "still" — stops edge chatter.
-const DEAD_ZONE_EXIT_DPS: f64 = 6.5;
+const DEAD_ZONE_EXIT_DPS: f64 = 8.0;
+/// After soft-deadzone, kill anything under this so residual bias cannot crawl.
+const RESIDUAL_GATE_DPS: f64 = 1.2;
 
 /// One Euro: lower min-cutoff = smoother idle aim (more lag on tiny moves).
 const DEFAULT_ONE_EURO_MINCUTOFF: f64 = 0.8;
@@ -31,9 +33,16 @@ const DEFAULT_ONE_EURO_BETA: f64 = 0.007;
 const ONE_EURO_DCUTOFF: f64 = 1.0;
 
 const PITCH_GYRO_WEIGHT: f64 = 0.96;
-const BIAS_ADAPT: f64 = 0.06;
-const STILL_RECALIB_AFTER: Duration = Duration::from_millis(350);
-const STILL_RECALIB_SAMPLES: usize = 30;
+/// Full-still bias snap (only when the whole IMU is quiet).
+const BIAS_ADAPT_STILL: f64 = 0.10;
+/// Per-axis slow track while that axis alone is quiet — fights thermal drift
+/// without waiting for a full pause (and without poisoning during flicks).
+const BIAS_ADAPT_QUIET: f64 = 0.015;
+const QUIET_AXIS_DPS: f64 = 2.5;
+/// Gyro LSB must stay under this to treat a sample as "held still" for bias snap.
+const QUIET_GYRO_LSB: u16 = 400;
+const STILL_RECALIB_AFTER: Duration = Duration::from_millis(450);
+const STILL_RECALIB_SAMPLES: usize = 40;
 
 /// Tuned for tracking heads, not maximum flick speed. Raise via env if needed.
 const DEFAULT_YAW_SENSITIVITY: f64 = 95.0;
@@ -60,6 +69,38 @@ fn soft_deadzone(value: f64, dead_zone: f64) -> f64 {
     } else {
         value.signum() * (magnitude - dead_zone)
     }
+}
+
+fn residual_gate(value: f64, gate: f64) -> f64 {
+    if value.abs() < gate {
+        0.0
+    } else {
+        value
+    }
+}
+
+/// Slowly pull bias toward raw gyro on axes that are currently quiet.
+fn track_quiet_axis_bias(bias: &mut [f64; 3], gyro: [i16; 3]) {
+    for axis in 0..3 {
+        let dps = (f64::from(gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
+        if dps.abs() < QUIET_AXIS_DPS {
+            bias[axis] += BIAS_ADAPT_QUIET * (f64::from(gyro[axis]) - bias[axis]);
+        }
+    }
+}
+
+fn gyro_is_quiet(gyro: [i16; 3]) -> bool {
+    gyro.iter().all(|value| value.unsigned_abs() < QUIET_GYRO_LSB)
+}
+
+fn snap_bias_if_quiet(bias: &mut [f64; 3], gyro: [i16; 3]) -> bool {
+    if !gyro_is_quiet(gyro) {
+        return false;
+    }
+    for axis in 0..3 {
+        bias[axis] = f64::from(gyro[axis]);
+    }
+    true
 }
 
 /// Precision near rest, full gain on intentional flicks.
@@ -197,11 +238,21 @@ impl PitchAim {
             return 0.0;
         }
 
+        // Keep an absolute pitch estimate honest with accel…
         let integrated = self.fused_deg + gyro_x_dps * dt;
         self.fused_deg =
             PITCH_GYRO_WEIGHT * integrated + (1.0 - PITCH_GYRO_WEIGHT) * accel_pitch;
 
-        let effective = self.fused_deg.clamp(-soft_limit, soft_limit);
+        // …but never move the mouse from that accel pull. Accel correction was the
+        // "slow sink after looking down": fused drifts toward gravity and each tiny
+        // correction became dy. Cursor follows gyro only; soft-clamp still applies.
+        if gyro_x_dps.abs() < QUIET_AXIS_DPS {
+            self.last_effective_deg = self.fused_deg.clamp(-soft_limit, soft_limit);
+            return 0.0;
+        }
+
+        let proposed = self.last_effective_deg + gyro_x_dps * dt;
+        let effective = proposed.clamp(-soft_limit, soft_limit);
         let delta = effective - self.last_effective_deg;
         self.last_effective_deg = effective;
         delta
@@ -339,11 +390,9 @@ fn run(rx: Receiver<DeviceEvent>) {
             DeviceEvent::Mpu(sample) => {
                 last_sample = Some(sample);
                 if resync_held {
-                    // Keep bias warm while frozen so release lands on a clean zero.
-                    for axis in 0..3 {
-                        bias[axis] +=
-                            BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
-                    }
+                    // Do NOT adapt bias while aligning — moving the gun would poison
+                    // the zero and cause continuous yaw/pitch crawl after release.
+                    // Pitch tracker follows accel only so release lands on the pose.
                     pitch.reset_to_accel(sample.accel, pitch_soft_limit);
                     continue;
                 }
@@ -416,14 +465,11 @@ fn apply_manual_resync(
 ) {
     // Current pose becomes the new "matched to crosshair" zero for pitch/soft-clamp.
     pitch.reset_to_accel(sample.accel, pitch_soft_limit);
-    let quiet = sample
-        .gyro
-        .iter()
-        .all(|value| value.unsigned_abs() < 1_200);
-    if quiet {
-        for axis in 0..3 {
-            bias[axis] = f64::from(sample.gyro[axis]);
-        }
+    if snap_bias_if_quiet(bias, sample.gyro) {
+        eprintln!("[imu] RESYNC RELEASE — aim live (bias snapped, gun quiet)");
+    } else {
+        // Keep previous good bias; quiet-axis tracker will finish the job.
+        eprintln!("[imu] RESYNC RELEASE — aim live (pose synced; hold still a moment for bias)");
     }
     yaw_euro.reset();
     pitch_euro.reset();
@@ -433,7 +479,6 @@ fn apply_manual_resync(
     *still_since = None;
     *still_count = 0;
     *still_sum = [0.0; 3];
-    eprintln!("[imu] RESYNC RELEASE — aim live from current gun pose");
 }
 
 #[cfg(windows)]
@@ -555,6 +600,9 @@ fn handle_mpu_sample(
         .clamp(0.005, 0.050);
     *last_motion = now;
 
+    // Thermal drift fix: quietly re-zero each axis that isn't currently rotating.
+    track_quiet_axis_bias(bias, sample.gyro);
+
     let mut raw_dps = [0.0_f64; 3];
     for axis in 0..3 {
         raw_dps[axis] = (f64::from(sample.gyro[axis]) - bias[axis]) / GYRO_LSB_PER_DPS;
@@ -577,7 +625,7 @@ fn handle_mpu_sample(
     if !*moving {
         let since = still_since.get_or_insert(now);
         for axis in 0..3 {
-            bias[axis] += BIAS_ADAPT * (f64::from(sample.gyro[axis]) - bias[axis]);
+            bias[axis] += BIAS_ADAPT_STILL * (f64::from(sample.gyro[axis]) - bias[axis]);
             still_sum[axis] += f64::from(sample.gyro[axis]);
         }
         *still_count += 1;
@@ -585,6 +633,8 @@ fn handle_mpu_sample(
         *fraction_y = 0.0;
         yaw_euro.reset();
         pitch_euro.reset();
+        // Hold pitch tracker at accel while still so soft-clamp has no phantom debt,
+        // but do not inject mouse — that was the "slow sink" after looking down.
         pitch.reset_to_accel(sample.accel, pitch_soft_limit);
 
         if since.elapsed() >= STILL_RECALIB_AFTER && *still_count >= STILL_RECALIB_SAMPLES {
@@ -607,7 +657,10 @@ fn handle_mpu_sample(
     *still_count = 0;
     *still_sum = [0.0; 3];
 
-    let yaw_raw = soft_deadzone(-raw_dps[2], DEAD_ZONE_ENTER_DPS * 0.55);
+    let yaw_raw = residual_gate(
+        soft_deadzone(-raw_dps[2], DEAD_ZONE_ENTER_DPS * 0.65),
+        RESIDUAL_GATE_DPS,
+    );
     let yaw = yaw_euro.filter(yaw_raw, dt);
 
     // Always advance the pitch tracker so soft-clamp state stays honest, but we may
@@ -615,10 +668,15 @@ fn handle_mpu_sample(
     let pitch_delta_raw = pitch.update(sample.accel, raw_dps[0], dt, pitch_soft_limit);
     let pitch_rate = pitch_delta_raw / dt.max(1e-4);
     // Pitch needs a fatter dead-zone — hand roll during yaw shows up here.
-    let pitch_rate_gated = soft_deadzone(-pitch_rate, DEAD_ZONE_ENTER_DPS * 0.85);
+    let pitch_rate_gated = residual_gate(
+        soft_deadzone(-pitch_rate, DEAD_ZONE_ENTER_DPS * 0.95),
+        RESIDUAL_GATE_DPS,
+    );
     let pitch_rate_f = pitch_euro.filter(pitch_rate_gated, dt);
 
     let (yaw_out, pitch_out) = decouple_axes(yaw, pitch_rate_f);
+    let yaw_out = residual_gate(yaw_out, RESIDUAL_GATE_DPS * 0.5);
+    let pitch_out = residual_gate(pitch_out, RESIDUAL_GATE_DPS * 0.5);
     let yaw_gain = speed_curve(yaw_out);
     let pitch_gain = speed_curve(pitch_out);
 
