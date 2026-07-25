@@ -30,6 +30,9 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
+    "resources": [
+      "resources/firmware/**/*"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

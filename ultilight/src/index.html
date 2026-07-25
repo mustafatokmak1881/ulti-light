@@ -95,5 +95,17 @@
 
       <p class="error hidden" id="error"></p>
     </main>
+
+    <div id="firmware-overlay" class="firmware-overlay hidden" role="dialog" aria-live="polite" aria-label="Firmware update">
+      <div class="firmware-card">
+        <p class="firmware-title" id="firmware-title">Updating Ulti Light firmware…</p>
+        <p class="firmware-message" id="firmware-message">Preparing…</p>
+        <div class="firmware-bar" aria-hidden="true">
+          <div class="firmware-bar-fill" id="firmware-bar-fill"></div>
+        </div>
+        <p class="firmware-hint" id="firmware-hint">Keep the USB cable connected. Do not unplug the device.</p>
+        <button type="button" class="primary hidden" id="firmware-retry-btn">Retry update</button>
+      </div>
+    </div>
   </body>
 </html>
