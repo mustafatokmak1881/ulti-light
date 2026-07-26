@@ -33,6 +33,13 @@ const YAW_RESIDUAL_GATE_DPS: f64 = 2.5;
 const YAW_CRAWL_ABSORB_DPS: f64 = 10.0;
 const BIAS_ADAPT_YAW_CRAWL: f64 = 0.06;
 
+/// Gyro Z → A/D strafe: enter hold above this (°/s after filters).
+const STRAFE_ENTER_DPS: f64 = 14.0;
+/// Release A/D below this (°/s) — hysteresis vs enter.
+const STRAFE_EXIT_DPS: f64 = 8.0;
+const VK_A: u16 = 0x41;
+const VK_D: u16 = 0x44;
+
 /// One Euro: lower min-cutoff = smoother idle aim (more lag on tiny moves).
 const DEFAULT_ONE_EURO_MINCUTOFF: f64 = 0.8;
 /// One Euro: higher beta = faster catch-up on flicks.
@@ -83,6 +90,88 @@ fn residual_gate(value: f64, gate: f64) -> f64 {
         0.0
     } else {
         value
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum YawMode {
+    /// Experimental: yaw holds A/D like keyboard strafe.
+    Ad,
+    /// Classic: yaw moves the mouse horizontally.
+    Mouse,
+}
+
+fn yaw_mode_from_env() -> YawMode {
+    match std::env::var("ULTI_LIGHT_MPU_YAW_MODE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "mouse" | "aim" | "x" => YawMode::Mouse,
+        _ => YawMode::Ad,
+    }
+}
+
+#[derive(Default)]
+struct StrafeKeys {
+    a_down: bool,
+    d_down: bool,
+}
+
+impl StrafeKeys {
+    fn release_all(&mut self) {
+        if self.a_down {
+            set_key(VK_A, false);
+            self.a_down = false;
+        }
+        if self.d_down {
+            set_key(VK_D, false);
+            self.d_down = false;
+        }
+    }
+
+    /// Positive yaw_out = turn right → D; negative → A.
+    fn update_from_yaw(&mut self, yaw_out: f64) {
+        let want = if self.a_down || self.d_down {
+            if yaw_out > STRAFE_EXIT_DPS {
+                Some(false) // D
+            } else if yaw_out < -STRAFE_EXIT_DPS {
+                Some(true) // A
+            } else {
+                None
+            }
+        } else if yaw_out > STRAFE_ENTER_DPS {
+            Some(false)
+        } else if yaw_out < -STRAFE_ENTER_DPS {
+            Some(true)
+        } else {
+            None
+        };
+
+        match want {
+            Some(true) => {
+                if self.d_down {
+                    set_key(VK_D, false);
+                    self.d_down = false;
+                }
+                if !self.a_down {
+                    set_key(VK_A, true);
+                    self.a_down = true;
+                }
+            }
+            Some(false) => {
+                if self.a_down {
+                    set_key(VK_A, false);
+                    self.a_down = false;
+                }
+                if !self.d_down {
+                    set_key(VK_D, true);
+                    self.d_down = true;
+                }
+            }
+            None => self.release_all(),
+        }
     }
 }
 
@@ -294,6 +383,7 @@ fn run(rx: Receiver<DeviceEvent>) {
     let pitch_soft_limit = env_f64("ULTI_LIGHT_MPU_PITCH_LIMIT", DEFAULT_PITCH_SOFT_LIMIT_DEG);
     let one_euro_min = env_f64("ULTI_LIGHT_MPU_SMOOTH", DEFAULT_ONE_EURO_MINCUTOFF);
     let one_euro_beta = env_f64("ULTI_LIGHT_MPU_FLICK", DEFAULT_ONE_EURO_BETA);
+    let yaw_mode = yaw_mode_from_env();
 
     let mut last_sequence = None;
     let mut last_accepted = Instant::now();
@@ -308,6 +398,7 @@ fn run(rx: Receiver<DeviceEvent>) {
     let mut last_usb: Option<Instant> = None;
     let mut active_source: Option<Source> = None;
     let mut fire_down = false;
+    let mut strafe = StrafeKeys::default();
     let mut pitch = PitchAim::new();
     let mut yaw_euro = OneEuro::new(one_euro_min, one_euro_beta);
     // Pitch gets a lower cutoff (stronger smoothing) — vertical bleed is the common complaint.
@@ -340,6 +431,12 @@ fn run(rx: Receiver<DeviceEvent>) {
     eprintln!(
         "[imu] precision aim (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0}, smooth {one_euro_min:.2})"
     );
+    match yaw_mode {
+        YawMode::Ad => eprintln!(
+            "[imu] yaw mode=AD — turn gun left/right to hold A/D (set ULTI_LIGHT_MPU_YAW_MODE=mouse to revert)"
+        ),
+        YawMode::Mouse => eprintln!("[imu] yaw mode=mouse — horizontal look"),
+    }
     eprintln!(
         "[imu] hold V (vk=0x{resync_vk:02X}) to freeze aim, align gun to crosshair, release to resync"
     );
@@ -354,6 +451,7 @@ fn run(rx: Receiver<DeviceEvent>) {
             moving = false;
             yaw_euro.reset();
             pitch_euro.reset();
+            strafe.release_all();
             if fire_down {
                 fire_down = false;
                 set_left_button(false);
@@ -453,6 +551,8 @@ fn run(rx: Receiver<DeviceEvent>) {
                     &mut still_sum,
                     &mut still_count,
                     &mut last_recalib_log,
+                    &mut strafe,
+                    yaw_mode,
                     yaw_sensitivity,
                     pitch_sensitivity,
                     pitch_soft_limit,
@@ -461,6 +561,7 @@ fn run(rx: Receiver<DeviceEvent>) {
         }
     }
 
+    strafe.release_all();
     if fire_down {
         set_left_button(false);
     }
@@ -533,6 +634,8 @@ fn handle_mpu_sample(
     still_sum: &mut [f64; 3],
     still_count: &mut usize,
     last_recalib_log: &mut Instant,
+    strafe: &mut StrafeKeys,
+    yaw_mode: YawMode,
     yaw_sensitivity: f64,
     pitch_sensitivity: f64,
     pitch_soft_limit: f64,
@@ -657,6 +760,7 @@ fn handle_mpu_sample(
         *fraction_y = 0.0;
         yaw_euro.reset();
         pitch_euro.reset();
+        strafe.release_all();
         // Hold pitch tracker at accel while still so soft-clamp has no phantom debt,
         // but do not inject mouse — that was the "slow sink" after looking down.
         pitch.reset_to_accel(sample.accel, pitch_soft_limit);
@@ -701,19 +805,34 @@ fn handle_mpu_sample(
     let (yaw_out, pitch_out) = decouple_axes(yaw, pitch_rate_f);
     let yaw_out = residual_gate(yaw_out, YAW_RESIDUAL_GATE_DPS);
     let pitch_out = residual_gate(pitch_out, RESIDUAL_GATE_DPS * 0.5);
-    let yaw_gain = speed_curve(yaw_out);
     let pitch_gain = speed_curve(pitch_out);
 
-    *fraction_x += yaw_out * dt * yaw_sensitivity * yaw_gain;
+    match yaw_mode {
+        YawMode::Ad => {
+            strafe.update_from_yaw(yaw_out);
+            *fraction_x = 0.0;
+        }
+        YawMode::Mouse => {
+            strafe.release_all();
+            let yaw_gain = speed_curve(yaw_out);
+            *fraction_x += yaw_out * dt * yaw_sensitivity * yaw_gain;
+        }
+    }
     *fraction_y += pitch_out * dt * pitch_sensitivity * pitch_gain;
 
-    let dx = fraction_x
-        .trunc()
-        .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32;
+    let dx = if yaw_mode == YawMode::Mouse {
+        fraction_x
+            .trunc()
+            .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32
+    } else {
+        0
+    };
     let dy = fraction_y
         .trunc()
         .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32;
-    *fraction_x -= f64::from(dx);
+    if yaw_mode == YawMode::Mouse {
+        *fraction_x -= f64::from(dx);
+    }
     *fraction_y -= f64::from(dy);
 
     if dx != 0 || dy != 0 {
@@ -721,6 +840,36 @@ fn handle_mpu_sample(
         *moved += 1;
     }
 }
+
+#[cfg(windows)]
+fn set_key(vk: u16, down: bool) {
+    use std::mem::size_of;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, SendInput,
+    };
+
+    let flags = if down {
+        Default::default()
+    } else {
+        KEYEVENTF_KEYUP
+    };
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    unsafe {
+        let _ = SendInput(&[input], size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+fn set_key(_vk: u16, _down: bool) {}
 
 #[cfg(windows)]
 fn set_left_button(down: bool) {
