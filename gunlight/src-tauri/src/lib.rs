@@ -110,7 +110,7 @@ fn device_send_err(transport: TransportKind) -> String {
         TransportKind::Usb => "Could not send to the ESP32. Check the USB connection.".into(),
         TransportKind::Ble => "Could not send to the ESP32. Check the Bluetooth connection.".into(),
         TransportKind::None => {
-            "Device not connected. Plug in USB or pair Ulti Light over Bluetooth.".into()
+            "Device not connected. Plug in USB or pair Gun Light over Bluetooth.".into()
         }
     }
 }

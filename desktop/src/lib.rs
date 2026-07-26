@@ -1,4 +1,4 @@
-//! Ulti Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (USB-serial).
+//! Gun Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (USB-serial).
 pub mod ble_link;
 mod bridge;
 mod device_input;

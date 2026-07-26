@@ -34,13 +34,13 @@ let serialEverConnected = false;
 let lastTransport = "none";
 
 const DEVICE_MSG_WAITING =
-  "Looking for Ulti Light — Bluetooth first, USB used as fallback.";
+  "Looking for Gun Light — Bluetooth first, USB used as fallback.";
 const DEVICE_MSG_DISCONNECTED =
   "Device disconnected — reconnecting Bluetooth or check the USB fallback.";
 const BLE_MSG = {
-  scanning: "Scanning Bluetooth — looking for the Ulti Light device…",
-  connecting: "Ulti Light found — establishing Bluetooth connection…",
-  not_found: "Bluetooth scan finished — Ulti Light not found. USB can be used as fallback.",
+  scanning: "Scanning Bluetooth — looking for the Gun Light device…",
+  connecting: "Gun Light found — establishing Bluetooth connection…",
+  not_found: "Bluetooth scan finished — Gun Light not found. USB can be used as fallback.",
   failed: "Bluetooth scan or connection failed — retrying…",
   unavailable: "Bluetooth is off or no adapter is available — turn on Bluetooth in Windows Settings.",
   idle: "Preparing Bluetooth scan…",

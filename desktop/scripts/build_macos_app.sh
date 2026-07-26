@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="${ROOT}/dist/macos"
-APP="${DIST}/Ulti Light.app"
+APP="${DIST}/Gun Light.app"
 ICON_SRC="${ROOT}/assets/icon.png"
 ICONSET="${DIST}/AppIcon.iconset"
 
