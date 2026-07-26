@@ -8,7 +8,7 @@ pub fn default_gsi_port() -> u16 {
         .unwrap_or(31337)
 }
 
-/// Contents for `gamestate_integration_ultilight.cfg` in CS2's `csgo/cfg` folder.
+/// Contents for `gamestate_integration_gunlight.cfg` in CS2's `csgo/cfg` folder.
 ///
 /// Covers: fire (`player_weapons`), hurt/kill/smoked/flashed (`player_state`, `player_match_stats`),
 /// grenades (`player_weapons`), bomb plant/defuse (`bomb`, `round`).

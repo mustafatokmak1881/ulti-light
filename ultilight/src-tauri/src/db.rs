@@ -1,4 +1,4 @@
-//! Local settings — SQLite (`app_data/ultilight.db`).
+//! Local settings — SQLite (`app_data/gunlight.db`).
 
 use std::fs;
 use std::path::Path;
@@ -10,7 +10,7 @@ use tauri::Manager;
 
 pub struct AppDb(Mutex<Connection>);
 
-const DB_FILE: &str = "ultilight.db";
+const DB_FILE: &str = "gunlight.db";
 
 impl AppDb {
     pub fn open(app: &AppHandle) -> Result<Self, String> {

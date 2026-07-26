@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FW_CRATE="$ROOT/rust-mpu6050/gunlight"
-OUT="$ROOT/ultilight/src-tauri/resources/firmware/gunlight"
+OUT="$ROOT/gunlight/src-tauri/resources/firmware/gunlight"
 ELF="$FW_CRATE/target/riscv32imc-unknown-none-elf/release/gunlight"
 
 mkdir -p "$(dirname "$OUT")"

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $FwCrate = Join-Path $Root "rust-mpu6050\gunlight"
-$Out = Join-Path $Root "ultilight\src-tauri\resources\firmware\gunlight"
+$Out = Join-Path $Root "gunlight\src-tauri\resources\firmware\gunlight"
 $Elf = Join-Path $FwCrate "target\riscv32imc-unknown-none-elf\release\gunlight"
 
 New-Item -ItemType Directory -Force -Path (Split-Path $Out) | Out-Null

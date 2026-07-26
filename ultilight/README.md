@@ -11,7 +11,7 @@ Installable desktop build of the CS2 LED + gun aim bridge: one-click setup, syst
 ## Development
 
 ```bash
-cd ultilight
+cd gunlight
 npm install
 npm run tauri dev
 ```
@@ -19,7 +19,7 @@ npm run tauri dev
 ## Installer (.exe / .msi)
 
 ```bash
-cd ultilight
+cd gunlight
 # Embed latest gunlight ESP firmware (required for customer auto-flash)
 bash ./scripts/copy-firmware.sh
 # or: pwsh ./scripts/copy-firmware.ps1
@@ -30,12 +30,12 @@ On startup the app compares the bundled firmware SHA-256 to the last successful 
 If they differ and an Espressif USB device is present, it updates the ESP32-C3 automatically
 before opening the serial bridge.
 
-Output: NSIS installer under `ultilight/src-tauri/target/release/bundle/`.
+Output: NSIS installer under `gunlight/src-tauri/target/release/bundle/`.
 
 ### Bundled firmware
 
 Source crate: `rust-mpu6050/gunlight`  
-Bundled path: `ultilight/src-tauri/resources/firmware/gunlight`
+Bundled path: `gunlight/src-tauri/resources/firmware/gunlight`
 
 Without this file the app skips the flash step (useful for UI-only development).
 
@@ -50,4 +50,4 @@ cargo run --release
 
 - `desktop/` — `ulti_light` library (CS2 + serial/BLE + MPU mouse)
 - `rust-mpu6050/gunlight/` — ESP32-C3 firmware
-- `ultilight/` — Tauri shell (setup UI, tray, autostart, espflash)
+- `gunlight/` — Tauri shell (setup UI, tray, autostart, espflash)

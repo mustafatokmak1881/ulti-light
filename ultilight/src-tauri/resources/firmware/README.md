@@ -3,6 +3,6 @@
 Built from `rust-mpu6050/gunlight` and copied here before Tauri release builds.
 
 ```bash
-cd ultilight
+cd gunlight
 bash ./scripts/copy-firmware.sh
 ```

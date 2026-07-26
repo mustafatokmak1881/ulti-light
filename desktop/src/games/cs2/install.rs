@@ -1,10 +1,10 @@
-//! Install `gamestate_integration_ultilight.cfg` into CS2's cfg folder(s).
+//! Install `gamestate_integration_gunlight.cfg` into CS2's cfg folder(s).
 
 use std::path::PathBuf;
 
 use super::config::{default_gsi_port, gsi_cfg_template};
 
-pub const GSI_CFG_FILENAME: &str = "gamestate_integration_ultilight.cfg";
+pub const GSI_CFG_FILENAME: &str = "gamestate_integration_gunlight.cfg";
 
 #[derive(Debug, Clone)]
 pub struct GsiInstallReport {

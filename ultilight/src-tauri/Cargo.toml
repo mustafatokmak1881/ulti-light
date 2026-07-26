@@ -6,7 +6,7 @@ authors = ["Gun Light"]
 edition = "2021"
 
 [lib]
-name = "ultilight_lib"
+name = "gunlight_lib"
 crate-type = ["lib", "cdylib"]
 
 [[bin]]

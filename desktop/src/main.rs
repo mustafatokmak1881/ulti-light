@@ -1,4 +1,4 @@
-//! CLI entry — for development and `cargo run`. End users: `ultilight` (Tauri).
+//! CLI entry — for development and `cargo run`. End users: `gunlight` (Tauri).
 use std::error::Error;
 
 use ulti_light::link_hub::LinkHub;
