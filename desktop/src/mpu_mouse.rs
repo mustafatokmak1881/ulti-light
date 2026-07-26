@@ -39,6 +39,8 @@ const STRAFE_ENTER_DPS: f64 = 14.0;
 const STRAFE_EXIT_DPS: f64 = 8.0;
 const VK_A: u16 = 0x41;
 const VK_D: u16 = 0x44;
+const VK_W: u16 = 0x57;
+const VK_S: u16 = 0x53;
 
 /// One Euro: lower min-cutoff = smoother idle aim (more lag on tiny moves).
 const DEFAULT_ONE_EURO_MINCUTOFF: f64 = 0.8;
@@ -95,9 +97,11 @@ fn residual_gate(value: f64, gate: f64) -> f64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum YawMode {
-    /// Experimental: yaw holds A/D like keyboard strafe.
+    /// Look (mouse) + WASD while rotating the gun.
+    Hybrid,
+    /// WASD only (no mouse look from IMU).
     Ad,
-    /// Classic: yaw moves the mouse horizontally.
+    /// Mouse look only (no WASD).
     Mouse,
 }
 
@@ -108,42 +112,70 @@ fn yaw_mode_from_env() -> YawMode {
         .to_ascii_lowercase()
         .as_str()
     {
+        "ad" | "strafe" | "wasd" | "keys" => YawMode::Ad,
         "mouse" | "aim" | "x" => YawMode::Mouse,
-        _ => YawMode::Ad,
+        // default + "hybrid" / "both" / empty
+        _ => YawMode::Hybrid,
     }
 }
 
-#[derive(Default)]
-struct StrafeKeys {
-    a_down: bool,
-    d_down: bool,
+/// Digital hold for one axis: negative value → `vk_neg`, positive → `vk_pos`.
+struct AxisKeys {
+    vk_neg: u16,
+    vk_pos: u16,
+    neg_down: bool,
+    pos_down: bool,
+    enter_dps: f64,
+    exit_dps: f64,
 }
 
-impl StrafeKeys {
+impl AxisKeys {
+    fn ad() -> Self {
+        Self {
+            vk_neg: VK_A,
+            vk_pos: VK_D,
+            neg_down: false,
+            pos_down: false,
+            enter_dps: STRAFE_ENTER_DPS,
+            exit_dps: STRAFE_EXIT_DPS,
+        }
+    }
+
+    fn ws() -> Self {
+        Self {
+            vk_neg: VK_W,
+            vk_pos: VK_S,
+            neg_down: false,
+            pos_down: false,
+            enter_dps: STRAFE_ENTER_DPS,
+            exit_dps: STRAFE_EXIT_DPS,
+        }
+    }
+
     fn release_all(&mut self) {
-        if self.a_down {
-            set_key(VK_A, false);
-            self.a_down = false;
+        if self.neg_down {
+            set_key(self.vk_neg, false);
+            self.neg_down = false;
         }
-        if self.d_down {
-            set_key(VK_D, false);
-            self.d_down = false;
+        if self.pos_down {
+            set_key(self.vk_pos, false);
+            self.pos_down = false;
         }
     }
 
-    /// Positive yaw_out = turn right → D; negative → A.
-    fn update_from_yaw(&mut self, yaw_out: f64) {
-        let want = if self.a_down || self.d_down {
-            if yaw_out > STRAFE_EXIT_DPS {
-                Some(false) // D
-            } else if yaw_out < -STRAFE_EXIT_DPS {
-                Some(true) // A
+    fn update(&mut self, rate: f64) {
+        let held = self.neg_down || self.pos_down;
+        let want = if held {
+            if rate > self.exit_dps {
+                Some(false) // pos
+            } else if rate < -self.exit_dps {
+                Some(true) // neg
             } else {
                 None
             }
-        } else if yaw_out > STRAFE_ENTER_DPS {
+        } else if rate > self.enter_dps {
             Some(false)
-        } else if yaw_out < -STRAFE_ENTER_DPS {
+        } else if rate < -self.enter_dps {
             Some(true)
         } else {
             None
@@ -151,27 +183,46 @@ impl StrafeKeys {
 
         match want {
             Some(true) => {
-                if self.d_down {
-                    set_key(VK_D, false);
-                    self.d_down = false;
+                if self.pos_down {
+                    set_key(self.vk_pos, false);
+                    self.pos_down = false;
                 }
-                if !self.a_down {
-                    set_key(VK_A, true);
-                    self.a_down = true;
+                if !self.neg_down {
+                    set_key(self.vk_neg, true);
+                    self.neg_down = true;
                 }
             }
             Some(false) => {
-                if self.a_down {
-                    set_key(VK_A, false);
-                    self.a_down = false;
+                if self.neg_down {
+                    set_key(self.vk_neg, false);
+                    self.neg_down = false;
                 }
-                if !self.d_down {
-                    set_key(VK_D, true);
-                    self.d_down = true;
+                if !self.pos_down {
+                    set_key(self.vk_pos, true);
+                    self.pos_down = true;
                 }
             }
             None => self.release_all(),
         }
+    }
+}
+
+struct WasdKeys {
+    ad: AxisKeys,
+    ws: AxisKeys,
+}
+
+impl WasdKeys {
+    fn new() -> Self {
+        Self {
+            ad: AxisKeys::ad(),
+            ws: AxisKeys::ws(),
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.ad.release_all();
+        self.ws.release_all();
     }
 }
 
@@ -398,7 +449,7 @@ fn run(rx: Receiver<DeviceEvent>) {
     let mut last_usb: Option<Instant> = None;
     let mut active_source: Option<Source> = None;
     let mut fire_down = false;
-    let mut strafe = StrafeKeys::default();
+    let mut wasd = WasdKeys::new();
     let mut pitch = PitchAim::new();
     let mut yaw_euro = OneEuro::new(one_euro_min, one_euro_beta);
     // Pitch gets a lower cutoff (stronger smoothing) — vertical bleed is the common complaint.
@@ -432,10 +483,11 @@ fn run(rx: Receiver<DeviceEvent>) {
         "[imu] precision aim (yaw {yaw_sensitivity:.0}, pitch {pitch_sensitivity:.0}, smooth {one_euro_min:.2})"
     );
     match yaw_mode {
-        YawMode::Ad => eprintln!(
-            "[imu] yaw mode=AD — turn gun left/right to hold A/D (set ULTI_LIGHT_MPU_YAW_MODE=mouse to revert)"
+        YawMode::Hybrid => eprintln!(
+            "[imu] move mode=hybrid — mouse look + WASD while aiming (ULTI_LIGHT_MPU_YAW_MODE=mouse|wasd)"
         ),
-        YawMode::Mouse => eprintln!("[imu] yaw mode=mouse — horizontal look"),
+        YawMode::Ad => eprintln!("[imu] move mode=WASD — keys only, no mouse look from IMU"),
+        YawMode::Mouse => eprintln!("[imu] move mode=mouse — look only, no WASD"),
     }
     eprintln!(
         "[imu] hold V (vk=0x{resync_vk:02X}) to freeze aim, align gun to crosshair, release to resync"
@@ -451,7 +503,7 @@ fn run(rx: Receiver<DeviceEvent>) {
             moving = false;
             yaw_euro.reset();
             pitch_euro.reset();
-            strafe.release_all();
+            wasd.release_all();
             if fire_down {
                 fire_down = false;
                 set_left_button(false);
@@ -551,7 +603,7 @@ fn run(rx: Receiver<DeviceEvent>) {
                     &mut still_sum,
                     &mut still_count,
                     &mut last_recalib_log,
-                    &mut strafe,
+                    &mut wasd,
                     yaw_mode,
                     yaw_sensitivity,
                     pitch_sensitivity,
@@ -561,7 +613,7 @@ fn run(rx: Receiver<DeviceEvent>) {
         }
     }
 
-    strafe.release_all();
+    wasd.release_all();
     if fire_down {
         set_left_button(false);
     }
@@ -634,7 +686,7 @@ fn handle_mpu_sample(
     still_sum: &mut [f64; 3],
     still_count: &mut usize,
     last_recalib_log: &mut Instant,
-    strafe: &mut StrafeKeys,
+    strafe: &mut WasdKeys,
     yaw_mode: YawMode,
     yaw_sensitivity: f64,
     pitch_sensitivity: f64,
@@ -805,35 +857,50 @@ fn handle_mpu_sample(
     let (yaw_out, pitch_out) = decouple_axes(yaw, pitch_rate_f);
     let yaw_out = residual_gate(yaw_out, YAW_RESIDUAL_GATE_DPS);
     let pitch_out = residual_gate(pitch_out, RESIDUAL_GATE_DPS * 0.5);
+    let yaw_gain = speed_curve(yaw_out);
     let pitch_gain = speed_curve(pitch_out);
 
     match yaw_mode {
         YawMode::Ad => {
-            strafe.update_from_yaw(yaw_out);
+            // Keys only: yaw→A/D, pitch→W/S (neg pitch_out = look up → W).
+            strafe.ad.update(yaw_out);
+            strafe.ws.update(pitch_out);
             *fraction_x = 0.0;
+            *fraction_y = 0.0;
         }
         YawMode::Mouse => {
             strafe.release_all();
-            let yaw_gain = speed_curve(yaw_out);
             *fraction_x += yaw_out * dt * yaw_sensitivity * yaw_gain;
+            *fraction_y += pitch_out * dt * pitch_sensitivity * pitch_gain;
+        }
+        YawMode::Hybrid => {
+            // Same motion: mouse look + WASD hold.
+            strafe.ad.update(yaw_out);
+            strafe.ws.update(pitch_out);
+            *fraction_x += yaw_out * dt * yaw_sensitivity * yaw_gain;
+            *fraction_y += pitch_out * dt * pitch_sensitivity * pitch_gain;
         }
     }
-    *fraction_y += pitch_out * dt * pitch_sensitivity * pitch_gain;
 
-    let dx = if yaw_mode == YawMode::Mouse {
+    let mouse_look = matches!(yaw_mode, YawMode::Mouse | YawMode::Hybrid);
+    let dx = if mouse_look {
         fraction_x
             .trunc()
             .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32
     } else {
         0
     };
-    let dy = fraction_y
-        .trunc()
-        .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32;
-    if yaw_mode == YawMode::Mouse {
+    let dy = if mouse_look {
+        fraction_y
+            .trunc()
+            .clamp(-MAX_PIXELS_PER_SAMPLE, MAX_PIXELS_PER_SAMPLE) as i32
+    } else {
+        0
+    };
+    if mouse_look {
         *fraction_x -= f64::from(dx);
+        *fraction_y -= f64::from(dy);
     }
-    *fraction_y -= f64::from(dy);
 
     if dx != 0 || dy != 0 {
         move_mouse(dx, dy);
