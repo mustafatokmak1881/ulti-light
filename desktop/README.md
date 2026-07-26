@@ -1,4 +1,4 @@
-# ulti-light (desktop)
+# GUN-LIGHT (desktop)
 
 Sends LoL Live Client data to the ESP over USB-serial; **only when R (ultimate) is cast** a single byte is sent.
 
@@ -16,7 +16,7 @@ Lines end with `\n`.
 
 ## Other lines
 
-- **Handshake:** `ULTI-LIGHT:PROBE\r\n` → `ULTI-LIGHT:OK`
+- **Handshake:** `GUN-LIGHT:PROBE\r\n` → `GUN-LIGHT:OK`
 - **Compatibility:** text `ULTI` → same as R; ack `0x81` + `\n`
 - **Summary:** `STAT:…` → firmware `[LOL] …`
 

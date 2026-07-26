@@ -25,10 +25,10 @@ type NotifyStream = Pin<Box<dyn Stream<Item = ValueNotification> + Send>>;
 
 use crate::device_input::{DeviceEvent, DeviceLineDecoder, Source};
 
-const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
-const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
+const HANDSHAKE_PROBE: &[u8] = b"GUN-LIGHT:PROBE\r\n";
+const HANDSHAKE_OK: &[u8] = b"GUN-LIGHT:OK";
 const BLE_TX_QUEUE_CAP: usize = 512;
-const DEVICE_NAME: &str = "ULTI-LIGHT";
+const DEVICE_NAME: &str = "GUN-LIGHT";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -180,7 +180,7 @@ fn ble_runtime(
 
     rt.block_on(async move {
         BLE_RUNTIME_LOG.call_once(|| {
-            eprintln!("[ble] Bluetooth background task started — looking for ULTI-LIGHT.");
+            eprintln!("[ble] Bluetooth background task started — looking for GUN-LIGHT.");
         });
         loop {
             connected.store(false, Ordering::Relaxed);
@@ -224,7 +224,7 @@ fn ble_runtime(
                 }
                 FindOutcome::NotFound { devices_seen } => {
                     eprintln!(
-                        "[ble] Scan complete — {devices_seen} BLE devices seen, no ULTI-LIGHT."
+                        "[ble] Scan complete — {devices_seen} BLE devices seen, no GUN-LIGHT."
                     );
                     BlePhase::NotFound.store(&phase);
                     tokio::time::sleep(Duration::from_millis(2_000)).await;
@@ -323,7 +323,7 @@ async fn find_device() -> FindOutcome {
             let service_match = props.services.iter().any(|u| *u == NUS_SERVICE_UUID);
             if name_match || service_match {
                 eprintln!(
-                    "[ble] ULTI-LIGHT candidate found: {:?}",
+                    "[ble] GUN-LIGHT candidate found: {:?}",
                     props.local_name.as_deref().unwrap_or("(unnamed)")
                 );
                 found = Some(p);

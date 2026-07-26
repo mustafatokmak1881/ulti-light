@@ -17,8 +17,8 @@ use serialport::{SerialPortType, available_ports};
 use crate::device_input::{DeviceEvent, DeviceLineDecoder, Source};
 
 const VID_ESPRESSIF: u16 = 0x303A;
-const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
-const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
+const HANDSHAKE_PROBE: &[u8] = b"GUN-LIGHT:PROBE\r\n";
+const HANDSHAKE_OK: &[u8] = b"GUN-LIGHT:OK";
 const SERIAL_TX_QUEUE_CAP: usize = 512;
 
 #[derive(Clone)]

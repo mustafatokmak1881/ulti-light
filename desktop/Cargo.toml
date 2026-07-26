@@ -1,5 +1,5 @@
 [package]
-name = "ulti-light"
+name = "GUN-LIGHT"
 version = "0.1.0"
 edition = "2024"
 
@@ -8,7 +8,7 @@ name = "ulti_light"
 path = "src/lib.rs"
 
 [[bin]]
-name = "ulti-light"
+name = "GUN-LIGHT"
 path = "src/main.rs"
 
 [dependencies]

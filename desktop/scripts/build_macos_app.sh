@@ -40,8 +40,8 @@ sips -z 1024 1024 "${BASE}" --out "${ICONSET}/icon_512x512@2x.png"  >/dev/null
 iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/AppIcon.icns"
 rm -rf "${ICONSET}" "${BASE}"
 
-cp "${ROOT}/target/release/ulti-light" "${APP}/Contents/MacOS/ulti-light"
-chmod +x "${APP}/Contents/MacOS/ulti-light"
+cp "${ROOT}/target/release/GUN-LIGHT" "${APP}/Contents/MacOS/GUN-LIGHT"
+chmod +x "${APP}/Contents/MacOS/GUN-LIGHT"
 cp "${ROOT}/packaging/macos/Info.plist" "${APP}/Contents/Info.plist"
 
 echo "==> Done: ${APP}"

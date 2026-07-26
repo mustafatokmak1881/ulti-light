@@ -14,7 +14,7 @@ pub fn default_gsi_port() -> u16 {
 /// grenades (`player_weapons`), bomb plant/defuse (`bomb`, `round`).
 pub fn gsi_cfg_template(port: u16) -> String {
     format!(
-        r#""ulti-light CS2 GSI"
+        r#""GUN-LIGHT CS2 GSI"
 {{
     "uri" "http://127.0.0.1:{port}"
     "timeout" "5.0"

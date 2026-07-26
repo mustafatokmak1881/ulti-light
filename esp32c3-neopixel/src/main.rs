@@ -72,7 +72,7 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
+    println!("[neopixel] GUN-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
 
     // 100 kHz is more tolerant of breadboard wiring / weak pull-ups than 400 kHz.
     let i2c = I2c::new(

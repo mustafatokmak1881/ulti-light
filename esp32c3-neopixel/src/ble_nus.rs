@@ -1,4 +1,4 @@
-//! Nordic UART Service (NUS) peripheral — advertises as ULTI-LIGHT.
+//! Nordic UART Service (NUS) peripheral — advertises as GUN-LIGHT.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,7 +14,7 @@ use trouble_host::prelude::*;
 
 use crate::ble_trace;
 
-pub const DEVICE_NAME: &str = "ULTI-LIGHT";
+pub const DEVICE_NAME: &str = "GUN-LIGHT";
 
 const CONNECTIONS_MAX: usize = 1;
 const L2CAP_CHANNELS_MAX: usize = 2;
@@ -25,7 +25,7 @@ const BLE_TX_CAP: usize = 4;
 const NUS_RX_PAYLOAD: usize = 180;
 const NUS_TX_PAYLOAD: usize = 20;
 
-/// Faster than default 160 ms — Windows / phone scans catch ULTI-LIGHT more reliably.
+/// Faster than default 160 ms — Windows / phone scans catch GUN-LIGHT more reliably.
 const ADV_INTERVAL_MIN_MS: u64 = 50;
 const ADV_INTERVAL_MAX_MS: u64 = 100;
 /// Restart advertising periodically so a stuck accept/controller state recovers.

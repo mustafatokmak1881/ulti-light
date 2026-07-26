@@ -58,8 +58,8 @@ pub fn dispatch_line<W, F, Tx>(
     F: FnMut(&mut [u8]) -> usize,
     Tx: embedded_io::Write,
 {
-    if trimmed.eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
-        let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
+    if trimmed.eq_ignore_ascii_case(b"GUN-LIGHT:PROBE") {
+        let _ = embedded_io::Write::write_all(tx, b"GUN-LIGHT:OK\r\n");
         let _ = embedded_io::Write::flush(tx);
         return;
     }
@@ -86,8 +86,8 @@ pub fn dispatch_line<W, F, Tx>(
         if guard > 32 {
             break;
         }
-        if tmp[..n].eq_ignore_ascii_case(b"ULTI-LIGHT:PROBE") {
-            let _ = embedded_io::Write::write_all(tx, b"ULTI-LIGHT:OK\r\n");
+        if tmp[..n].eq_ignore_ascii_case(b"GUN-LIGHT:PROBE") {
+            let _ = embedded_io::Write::write_all(tx, b"GUN-LIGHT:OK\r\n");
             let _ = embedded_io::Write::flush(tx);
             continue;
         }
