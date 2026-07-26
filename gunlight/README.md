@@ -1,5 +1,7 @@
 # Gun Light (Tauri desktop)
 
+npm run tauri build -- --target i686-pc-windows-msvc
+
 Installable desktop build of the CS2 LED + gun aim bridge: one-click setup, system tray, launch at Windows login, automatic ESP32 firmware update.
 
 ## Requirements
