@@ -367,3 +367,66 @@ h1 {
   opacity: 0.45;
   pointer-events: none;
 }
+
+.firmware-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 10, 18, 0.78);
+  backdrop-filter: blur(6px);
+  padding: 1rem;
+}
+
+.firmware-card {
+  width: min(340px, 92vw);
+  padding: 1.25rem 1.15rem 1.2rem;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #1a2740 0%, #121a2e 70%);
+  border: 1px solid #2f4568;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+
+.firmware-title {
+  margin: 0 0 0.45rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.firmware-message {
+  margin: 0 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.4;
+  min-height: 2.4em;
+}
+
+.firmware-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #243556;
+  overflow: hidden;
+  margin-bottom: 0.75rem;
+}
+
+.firmware-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3d8bff, #5aa2ff);
+  transition: width 0.15s ease-out;
+}
+
+.firmware-hint {
+  margin: 0;
+  color: #7f93b3;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+#firmware-retry-btn {
+  margin-top: 0.85rem;
+  width: 100%;
+}

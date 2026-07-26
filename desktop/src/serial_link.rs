@@ -6,6 +6,7 @@
 //! call `send_line` at once, lines are not interleaved on the wire.
 
 use std::io::{self, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, Once};
 use std::thread;
@@ -26,26 +27,49 @@ pub struct AutoSerialPort {
     /// Idle theme (`i0`…`i9`) — jumps ahead of game/LCU traffic.
     prio_tx: SyncSender<Vec<u8>>,
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    /// When true, reconnect loop must not open the port (USB flash in progress).
+    flash_hold: Arc<AtomicBool>,
 }
 
 impl AutoSerialPort {
     pub(crate) fn start(device_input: SyncSender<DeviceEvent>) -> Self {
         let inner = Arc::new(Mutex::new(None));
+        let flash_hold = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
             let inner = inner.clone();
             let tx = prio_tx.clone();
-            move || reconnect_loop(inner, tx)
+            let flash_hold = flash_hold.clone();
+            move || reconnect_loop(inner, tx, flash_hold)
         });
         spawn_drain_rx(inner.clone(), device_input);
         spawn_serial_writer(inner.clone(), rx, prio_rx);
-        Self { tx, prio_tx, inner }
+        Self {
+            tx,
+            prio_tx,
+            inner,
+            flash_hold,
+        }
     }
 
     /// `true` when ESP32 handshake succeeded and the port is open.
     pub fn is_connected(&self) -> bool {
         self.inner.lock().ok().is_some_and(|g| g.is_some())
+    }
+
+    /// Release the USB serial port and pause reconnect so espflash can take over.
+    pub fn begin_flash_hold(&self) {
+        self.flash_hold.store(true, Ordering::SeqCst);
+        if let Ok(mut g) = self.inner.lock() {
+            *g = None;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    /// Allow the reconnect loop to claim the port again after flashing.
+    pub fn end_flash_hold(&self) {
+        self.flash_hold.store(false, Ordering::SeqCst);
     }
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {
@@ -206,6 +230,11 @@ fn normalize_serial_path(path: &str) -> String {
 }
 
 fn pick_auto_port() -> Option<String> {
+    find_espressif_port()
+}
+
+/// Best Espressif USB-serial port for handshake or firmware flash (VID 0x303A preferred).
+pub fn find_espressif_port() -> Option<String> {
     let ports = available_ports().ok()?;
     let mut best: Option<(u8, String)> = None;
 
@@ -308,11 +337,19 @@ fn port_still_present(port: &dyn serialport::SerialPort) -> bool {
 fn reconnect_loop(
     inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
     tx: SyncSender<Vec<u8>>,
+    flash_hold: Arc<AtomicBool>,
 ) {
     let forced = forced_port_from_env_or_argv();
 
     loop {
         thread::sleep(Duration::from_millis(450));
+
+        if flash_hold.load(Ordering::SeqCst) {
+            if let Ok(mut g) = inner.lock() {
+                *g = None;
+            }
+            continue;
+        }
 
         if let Ok(mut g) = inner.lock() {
             if let Some(ref port) = *g {
@@ -343,8 +380,11 @@ fn reconnect_loop(
             if !handshake_verify(&mut *p) {
                 continue;
             }
+            if flash_hold.load(Ordering::SeqCst) {
+                continue;
+            }
             if let Ok(mut g) = inner.lock() {
-                if g.is_none() {
+                if g.is_none() && !flash_hold.load(Ordering::SeqCst) {
                     *g = Some(p);
                     drop(g);
                     let line = crate::idle_theme::wire_line();

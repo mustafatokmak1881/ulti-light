@@ -125,4 +125,13 @@ impl LinkHub {
             TransportKind::None => false,
         }
     }
+
+    /// Pause USB serial so an exclusive flasher (espflash) can open the COM port.
+    pub fn begin_usb_flash_hold(&self) {
+        self.usb.begin_flash_hold();
+    }
+
+    pub fn end_usb_flash_hold(&self) {
+        self.usb.end_flash_hold();
+    }
 }

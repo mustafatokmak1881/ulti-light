@@ -548,5 +548,120 @@ bindBrightnessDefaultButtons();
 bindThemeSelect();
 bindCs2GunshotControls();
 listen("settings-opened", () => refresh());
-refresh();
+
+const firmwareOverlay = document.getElementById("firmware-overlay");
+const firmwareTitle = document.getElementById("firmware-title");
+const firmwareMessage = document.getElementById("firmware-message");
+const firmwareBarFill = document.getElementById("firmware-bar-fill");
+const firmwareHint = document.getElementById("firmware-hint");
+const firmwareRetryBtn = document.getElementById("firmware-retry-btn");
+
+function showFirmwareOverlay() {
+  firmwareOverlay?.classList.remove("hidden");
+}
+
+function hideFirmwareOverlay() {
+  firmwareOverlay?.classList.add("hidden");
+}
+
+function setFirmwareProgress(percent, message, { title, hint, showRetry = false } = {}) {
+  showFirmwareOverlay();
+  if (title && firmwareTitle) firmwareTitle.textContent = title;
+  if (message && firmwareMessage) firmwareMessage.textContent = message;
+  if (firmwareBarFill) firmwareBarFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  if (hint && firmwareHint) firmwareHint.textContent = hint;
+  firmwareRetryBtn?.classList.toggle("hidden", !showRetry);
+}
+
+async function syncFirmwareUi() {
+  try {
+    const status = await invoke("get_firmware_update_status");
+    const phase = status?.phase ?? "idle";
+    const message = status?.message || "";
+    if (phase === "flashing" || phase === "checking") {
+      setFirmwareProgress(phase === "checking" ? 5 : 20, message || "Updating firmware…", {
+        title: "Updating Gun Light firmware…",
+        hint: "Keep the USB cable connected. Do not unplug the device.",
+      });
+      return;
+    }
+    if (phase === "waiting_usb") {
+      setFirmwareProgress(0, message || "Plug in the Gun Light USB cable to update firmware.", {
+        title: "Firmware update needed",
+        hint: "USB is required for firmware updates. Bluetooth alone is not enough.",
+        showRetry: true,
+      });
+      return;
+    }
+    if (phase === "error") {
+      setFirmwareProgress(0, message || "Firmware update failed.", {
+        title: "Firmware update failed",
+        hint: "Check the USB cable, then retry.",
+        showRetry: true,
+      });
+      return;
+    }
+    hideFirmwareOverlay();
+  } catch {
+    // ignore — older builds / startup race
+  }
+}
+
+listen("firmware-progress", (event) => {
+  const p = event.payload ?? {};
+  setFirmwareProgress(p.percent ?? 0, p.message ?? "Updating…", {
+    title: p.stage === "waiting_usb" ? "Firmware update needed" : "Updating Gun Light firmware…",
+    showRetry: p.stage === "waiting_usb" || p.stage === "error",
+  });
+});
+
+listen("firmware-waiting-usb", (event) => {
+  const p = event.payload ?? {};
+  setFirmwareProgress(0, p.message ?? "Plug in USB to update firmware.", {
+    title: "Firmware update needed",
+    hint: "USB is required for firmware updates.",
+    showRetry: true,
+  });
+});
+
+listen("firmware-done", () => {
+  setFirmwareProgress(100, "Firmware update complete.", {
+    title: "Firmware ready",
+  });
+  setTimeout(() => {
+    hideFirmwareOverlay();
+    refreshSerialStatus();
+  }, 700);
+});
+
+listen("firmware-error", (event) => {
+  const p = event.payload ?? {};
+  setFirmwareProgress(0, p.message ?? "Firmware update failed.", {
+    title: "Firmware update failed",
+    hint: "Check the USB cable, then retry.",
+    showRetry: true,
+  });
+});
+
+firmwareRetryBtn?.addEventListener("click", async () => {
+  firmwareRetryBtn.disabled = true;
+  try {
+    setFirmwareProgress(5, "Retrying firmware update…", {
+      title: "Updating Gun Light firmware…",
+      showRetry: false,
+    });
+    await invoke("retry_firmware_update");
+    await syncFirmwareUi();
+  } catch (e) {
+    setFirmwareProgress(0, String(e).replace(/^Error:\s*/i, ""), {
+      title: "Firmware update failed",
+      showRetry: true,
+    });
+  } finally {
+    firmwareRetryBtn.disabled = false;
+  }
+});
+
+refresh().then(syncFirmwareUi);
 setInterval(refreshSerialStatus, 800);
+setInterval(syncFirmwareUi, 1500);

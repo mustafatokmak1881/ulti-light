@@ -1,8 +1,15 @@
 mod db;
+mod firmware_update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use db::AppDb;
+use firmware_update::{
+    flash_bundled_firmware, resolve_firmware_path, run_startup_firmware_gate, sha256_hex_file,
+    FirmwarePhase, FirmwareStatus, FirmwareUpdateState, FIRMWARE_DB_KEY,
+};
 use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -19,6 +26,7 @@ use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
+use ulti_light::serial_link::find_espressif_port;
 
 struct BridgeState {
     started: AtomicBool,
@@ -479,6 +487,110 @@ fn show_main_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn get_firmware_update_status(state: State<'_, FirmwareUpdateState>) -> FirmwareStatus {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn retry_firmware_update(
+    app: AppHandle,
+    link: State<'_, AppLink>,
+    db: State<'_, AppDb>,
+    fw_state: State<'_, FirmwareUpdateState>,
+) -> Result<FirmwareStatus, String> {
+    let bundled_sha = resolve_firmware_path(&app).and_then(|p| sha256_hex_file(&p).ok());
+    let last = db.get(FIRMWARE_DB_KEY).ok().flatten();
+    let needed = match (&bundled_sha, &last) {
+        (Some(b), Some(l)) => b != l,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if !needed {
+        return Ok(fw_state.snapshot());
+    }
+    if find_espressif_port().is_none() {
+        fw_state.set_phase_message(
+            FirmwarePhase::WaitingUsb,
+            "Plug in the Gun Light USB cable to update firmware.",
+        );
+        return Ok(fw_state.snapshot());
+    }
+
+    link.0.begin_usb_flash_hold();
+    let result = flash_bundled_firmware(&app);
+    link.0.end_usb_flash_hold();
+
+    match result {
+        Ok(sha) => {
+            db.set(FIRMWARE_DB_KEY, &sha)?;
+            let theme = load_idle_theme(&db);
+            let _ = push_idle_theme_to_esp(&link.0, theme);
+            let _ = push_brightness_to_esp(&link.0);
+            let _ = push_cs2_gunshot_to_esp(&link.0, &db);
+            Ok(fw_state.snapshot())
+        }
+        Err(e) => {
+            fw_state.set_phase_message(FirmwarePhase::Error, &e);
+            Err(e)
+        }
+    }
+}
+
+fn firmware_update_needed(app: &AppHandle, db: &AppDb) -> bool {
+    let Some(path) = resolve_firmware_path(app) else {
+        return false;
+    };
+    let Ok(sha) = sha256_hex_file(&path) else {
+        return false;
+    };
+    match db.get(FIRMWARE_DB_KEY).ok().flatten() {
+        Some(last) => last != sha,
+        None => true,
+    }
+}
+
+fn spawn_deferred_firmware_watcher(app: AppHandle) {
+    thread::Builder::new()
+        .name("gun-fw-watch".into())
+        .spawn(move || {
+            for _ in 0..90 {
+                thread::sleep(Duration::from_secs(2));
+                let Some(fw) = app.try_state::<FirmwareUpdateState>() else {
+                    continue;
+                };
+                let snap = fw.snapshot();
+                if !snap.needed || snap.phase == FirmwarePhase::Flashing {
+                    if !snap.needed {
+                        break;
+                    }
+                    continue;
+                }
+                if find_espressif_port().is_none() {
+                    continue;
+                }
+                let Some(link) = app.try_state::<AppLink>() else {
+                    continue;
+                };
+                let Some(db) = app.try_state::<AppDb>() else {
+                    continue;
+                };
+                link.0.begin_usb_flash_hold();
+                let result = flash_bundled_firmware(&app);
+                link.0.end_usb_flash_hold();
+                if let Ok(sha) = result {
+                    let _ = db.set(FIRMWARE_DB_KEY, &sha);
+                    let theme = load_idle_theme(&db);
+                    let _ = push_idle_theme_to_esp(&link.0, theme);
+                    let _ = push_brightness_to_esp(&link.0);
+                    let _ = push_cs2_gunshot_to_esp(&link.0, &db);
+                    break;
+                }
+            }
+        })
+        .ok();
+}
+
 fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -492,7 +604,7 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .tooltip("Ulti Light — running in the background")
+        .tooltip("Gun Light — running in the background")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = show_main_window(app.clone());
@@ -528,6 +640,7 @@ pub fn run() {
         .manage(BridgeState {
             started: AtomicBool::new(false),
         })
+        .manage(FirmwareUpdateState::new())
         .invoke_handler(tauri::generate_handler![
             get_device_status,
             get_serial_status,
@@ -546,6 +659,8 @@ pub fn run() {
             complete_setup,
             set_autostart,
             show_main_window,
+            get_firmware_update_status,
+            retry_firmware_update,
         ])
         .setup(|app| {
             build_tray(app.handle())?;
@@ -554,7 +669,29 @@ pub fn run() {
             let theme = load_idle_theme(&db);
             let setup_done = is_setup_done(&db);
             let _ = load_all_brightness(&db);
+            let last_fw = db.get(FIRMWARE_DB_KEY).ok().flatten();
             app.manage(db);
+
+            let bg = background_launch();
+            let fw_needed = firmware_update_needed(app.handle(), &app.state::<AppDb>());
+
+            if let Some(win) = app.get_webview_window("main") {
+                if fw_needed || !(setup_done && bg) {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+
+            match run_startup_firmware_gate(app.handle(), last_fw) {
+                Ok(Some(sha)) => {
+                    let db = app.state::<AppDb>();
+                    if let Err(e) = db.set(FIRMWARE_DB_KEY, &sha) {
+                        eprintln!("[firmware] could not persist sha: {e}");
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[firmware] update failed: {e}"),
+            }
 
             let link = LinkHub::start();
             idle_theme::set(theme);
@@ -565,7 +702,6 @@ pub fn run() {
             app.manage(AppLink(link.clone()));
 
             let state = app.state::<BridgeState>();
-            let bg = background_launch();
 
             if setup_done {
                 match install_gsi_cfg() {
@@ -579,10 +715,14 @@ pub fn run() {
                 ensure_bridge_running(&state, link);
             }
 
+            if app.state::<FirmwareUpdateState>().snapshot().needed {
+                spawn_deferred_firmware_watcher(app.handle().clone());
+            }
+
             if let Some(win) = app.get_webview_window("main") {
-                if setup_done && bg {
+                if setup_done && bg && !app.state::<FirmwareUpdateState>().snapshot().needed {
                     let _ = win.hide();
-                } else {
+                } else if !(setup_done && bg) {
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
@@ -597,5 +737,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Ulti Light");
+        .expect("failed to start Gun Light");
 }

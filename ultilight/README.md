@@ -1,8 +1,6 @@
-npm run tauri build -- --target i686-pc-windows-msvc
+# Gun Light (Tauri desktop)
 
- Ulti Light (Tauri desktop)
-
-Installable desktop build of the LoL LED bridge: one-click setup, system tray, launch at Windows login.
+Installable desktop build of the CS2 LED + gun aim bridge: one-click setup, system tray, launch at Windows login, automatic ESP32 firmware update.
 
 ## Requirements
 
@@ -22,16 +20,26 @@ npm run tauri dev
 
 ```bash
 cd ultilight
+# Embed latest gunlight ESP firmware (required for customer auto-flash)
+bash ./scripts/copy-firmware.sh
+# or: pwsh ./scripts/copy-firmware.ps1
 npm run tauri build
 ```
 
+On startup the app compares the bundled firmware SHA-256 to the last successful flash.
+If they differ and an Espressif USB device is present, it updates the ESP32-C3 automatically
+before opening the serial bridge.
+
 Output: NSIS installer under `ultilight/src-tauri/target/release/bundle/`.
 
-After setup the user clicks **Install and run in background**; the app moves to the tray and the LED bridge starts. Later Windows sessions start silently with `--background` (Tauri autostart only — no separate console app).
+### Bundled firmware
+
+Source crate: `rust-mpu6050/gunlight`  
+Bundled path: `ultilight/src-tauri/resources/firmware/gunlight`
+
+Without this file the app skips the flash step (useful for UI-only development).
 
 ## CLI (developers)
-
-The console build still lives in `desktop/`:
 
 ```bash
 cd desktop
@@ -40,5 +48,6 @@ cargo run --release
 
 ## Layout
 
-- `desktop/` — `ulti_light` library (LCU + Live Client + serial)
-- `ultilight/` — Tauri shell (setup UI, tray, autostart)
+- `desktop/` — `ulti_light` library (CS2 + serial/BLE + MPU mouse)
+- `rust-mpu6050/gunlight/` — ESP32-C3 firmware
+- `ultilight/` — Tauri shell (setup UI, tray, autostart, espflash)

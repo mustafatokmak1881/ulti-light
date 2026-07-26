@@ -30,13 +30,16 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
+    "resources": [
+      "resources/firmware/**/*"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false
       }
     },
-    "shortDescription": "LoL and CS2 NeoPixel LED bridge",
-    "longDescription": "Streams LoL and CS2 game data to ESP32 NeoPixel LEDs. Runs in the background after setup."
+    "shortDescription": "CS2 NeoPixel gun LED bridge",
+    "longDescription": "Streams CS2 game data to ESP32 NeoPixel LEDs and gun aim. Runs in the background after setup."
   }
 }
