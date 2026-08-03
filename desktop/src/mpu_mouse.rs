@@ -7,7 +7,8 @@
 //! 3) speed curve (precision near center, full gain on flicks)
 //!
 //! Pitch still uses accel+gyro fusion with a soft physical clamp so looking
-//! past the game's vertical limit cannot wind up phantom mouse debt.
+//! past the game's vertical limit cannot wind up phantom mouse debt. If wind-up
+//! still latches, holding still ~500ms auto-resyncs (manual V remains available).
 
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -50,6 +51,13 @@ const QUIET_AXIS_DPS: f64 = 2.5;
 const QUIET_GYRO_LSB: u16 = 400;
 const STILL_RECALIB_AFTER: Duration = Duration::from_millis(450);
 const STILL_RECALIB_SAMPLES: usize = 40;
+
+/// After soft-limit pitch wind-up, hold still this long to auto-resync (V not required).
+const AUTO_RESYNC_STILL: Duration = Duration::from_millis(500);
+/// Fused pitch must exceed the clamp by this many degrees to count as wind-up.
+const SOFT_LIMIT_WINDUP_DEG: f64 = 3.0;
+/// Don't spam auto-resync while the gun stays parked at the vertical limit.
+const AUTO_RESYNC_COOLDOWN: Duration = Duration::from_secs(2);
 
 /// Tuned for tracking heads, not maximum flick speed. Raise via env if needed.
 const DEFAULT_YAW_SENSITIVITY: f64 = 95.0;
@@ -243,6 +251,18 @@ impl PitchAim {
         self.ready = true;
     }
 
+    /// True when the mouse pitch is parked on the soft clamp but fused kept integrating
+    /// past it — the classic look-up/down wind-up that V-release clears.
+    fn soft_limit_windup(&self, soft_limit: f64) -> bool {
+        if !self.ready || soft_limit <= 0.0 {
+            return false;
+        }
+        let at_hi = self.last_effective_deg >= soft_limit - 0.25;
+        let at_lo = self.last_effective_deg <= -soft_limit + 0.25;
+        (at_hi && self.fused_deg > soft_limit + SOFT_LIMIT_WINDUP_DEG)
+            || (at_lo && self.fused_deg < -soft_limit - SOFT_LIMIT_WINDUP_DEG)
+    }
+
     fn update(
         &mut self,
         accel: [i16; 3],
@@ -322,6 +342,10 @@ fn run(rx: Receiver<DeviceEvent>) {
         .unwrap_or_else(Instant::now);
     let mut resync_held = false;
     let mut pending_resync = false;
+    let mut soft_limit_windup_latched = false;
+    let mut last_auto_resync = Instant::now()
+        .checked_sub(AUTO_RESYNC_COOLDOWN)
+        .unwrap_or_else(Instant::now);
     let mut last_sample: Option<MpuRawSample> = None;
     let resync_vk = std::env::var("ULTI_LIGHT_MPU_RESYNC_VK")
         .ok()
@@ -342,6 +366,10 @@ fn run(rx: Receiver<DeviceEvent>) {
     );
     eprintln!(
         "[imu] hold V (vk=0x{resync_vk:02X}) to freeze aim, align gun to crosshair, release to resync"
+    );
+    eprintln!(
+        "[imu] auto-resync: hold still ~{}ms after looking past pitch limit",
+        AUTO_RESYNC_STILL.as_millis()
     );
 
     loop {
@@ -369,7 +397,7 @@ fn run(rx: Receiver<DeviceEvent>) {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if pending_resync {
                     if let Some(sample) = last_sample {
-                        apply_manual_resync(
+                        apply_resync(
                             sample,
                             &mut bias,
                             &mut pitch,
@@ -381,7 +409,9 @@ fn run(rx: Receiver<DeviceEvent>) {
                             &mut still_since,
                             &mut still_sum,
                             &mut still_count,
+                            &mut soft_limit_windup_latched,
                             pitch_soft_limit,
+                            ResyncKind::Manual,
                         );
                         pending_resync = false;
                     }
@@ -412,10 +442,11 @@ fn run(rx: Receiver<DeviceEvent>) {
                     // the zero and cause continuous yaw/pitch crawl after release.
                     // Pitch tracker follows accel only so release lands on the pose.
                     pitch.reset_to_accel(sample.accel, pitch_soft_limit);
+                    soft_limit_windup_latched = false;
                     continue;
                 }
                 if pending_resync {
-                    apply_manual_resync(
+                    apply_resync(
                         sample,
                         &mut bias,
                         &mut pitch,
@@ -427,7 +458,9 @@ fn run(rx: Receiver<DeviceEvent>) {
                         &mut still_since,
                         &mut still_sum,
                         &mut still_count,
+                        &mut soft_limit_windup_latched,
                         pitch_soft_limit,
+                        ResyncKind::Manual,
                     );
                     pending_resync = false;
                 }
@@ -453,6 +486,8 @@ fn run(rx: Receiver<DeviceEvent>) {
                     &mut still_sum,
                     &mut still_count,
                     &mut last_recalib_log,
+                    &mut soft_limit_windup_latched,
+                    &mut last_auto_resync,
                     yaw_sensitivity,
                     pitch_sensitivity,
                     pitch_soft_limit,
@@ -467,7 +502,13 @@ fn run(rx: Receiver<DeviceEvent>) {
     eprintln!("[imu] mouse thread stopped (transport channel closed)");
 }
 
-fn apply_manual_resync(
+#[derive(Clone, Copy)]
+enum ResyncKind {
+    Manual,
+    AutoSoftLimit,
+}
+
+fn apply_resync(
     sample: MpuRawSample,
     bias: &mut [f64; 3],
     pitch: &mut PitchAim,
@@ -479,15 +520,27 @@ fn apply_manual_resync(
     still_since: &mut Option<Instant>,
     still_sum: &mut [f64; 3],
     still_count: &mut usize,
+    soft_limit_windup_latched: &mut bool,
     pitch_soft_limit: f64,
+    kind: ResyncKind,
 ) {
     // Current pose becomes the new "matched to crosshair" zero for pitch/soft-clamp.
     pitch.reset_to_accel(sample.accel, pitch_soft_limit);
-    if snap_bias_if_quiet(bias, sample.gyro) {
-        eprintln!("[imu] RESYNC RELEASE — aim live (bias snapped, gun quiet)");
-    } else {
-        // Keep previous good bias; quiet-axis tracker will finish the job.
-        eprintln!("[imu] RESYNC RELEASE — aim live (pose synced; hold still a moment for bias)");
+    *soft_limit_windup_latched = false;
+    let quiet = snap_bias_if_quiet(bias, sample.gyro);
+    match kind {
+        ResyncKind::Manual if quiet => {
+            eprintln!("[imu] RESYNC RELEASE — aim live (bias snapped, gun quiet)");
+        }
+        ResyncKind::Manual => {
+            eprintln!("[imu] RESYNC RELEASE — aim live (pose synced; hold still a moment for bias)");
+        }
+        ResyncKind::AutoSoftLimit if quiet => {
+            eprintln!("[imu] AUTO RESYNC — soft-limit wind-up cleared (bias snapped)");
+        }
+        ResyncKind::AutoSoftLimit => {
+            eprintln!("[imu] AUTO RESYNC — soft-limit wind-up cleared (pose synced)");
+        }
     }
     yaw_euro.reset();
     pitch_euro.reset();
@@ -533,6 +586,8 @@ fn handle_mpu_sample(
     still_sum: &mut [f64; 3],
     still_count: &mut usize,
     last_recalib_log: &mut Instant,
+    soft_limit_windup_latched: &mut bool,
+    last_auto_resync: &mut Instant,
     yaw_sensitivity: f64,
     pitch_sensitivity: f64,
     pitch_soft_limit: f64,
@@ -556,6 +611,7 @@ fn handle_mpu_sample(
         *still_count = 0;
         *still_sum = [0.0; 3];
         *moving = false;
+        *soft_limit_windup_latched = false;
         pitch.ready = false;
         yaw_euro.reset();
         pitch_euro.reset();
@@ -647,6 +703,11 @@ fn handle_mpu_sample(
     }
 
     if !*moving {
+        // Latch before still-path reset_to_accel clears fused wind-up.
+        if pitch.soft_limit_windup(pitch_soft_limit) {
+            *soft_limit_windup_latched = true;
+        }
+
         let since = still_since.get_or_insert(now);
         for axis in 0..3 {
             bias[axis] += BIAS_ADAPT_STILL * (f64::from(sample.gyro[axis]) - bias[axis]);
@@ -657,6 +718,31 @@ fn handle_mpu_sample(
         *fraction_y = 0.0;
         yaw_euro.reset();
         pitch_euro.reset();
+
+        if *soft_limit_windup_latched
+            && since.elapsed() >= AUTO_RESYNC_STILL
+            && last_auto_resync.elapsed() >= AUTO_RESYNC_COOLDOWN
+        {
+            apply_resync(
+                sample,
+                bias,
+                pitch,
+                yaw_euro,
+                pitch_euro,
+                fraction_x,
+                fraction_y,
+                moving,
+                still_since,
+                still_sum,
+                still_count,
+                soft_limit_windup_latched,
+                pitch_soft_limit,
+                ResyncKind::AutoSoftLimit,
+            );
+            *last_auto_resync = Instant::now();
+            return;
+        }
+
         // Hold pitch tracker at accel while still so soft-clamp has no phantom debt,
         // but do not inject mouse — that was the "slow sink" after looking down.
         pitch.reset_to_accel(sample.accel, pitch_soft_limit);
@@ -690,6 +776,9 @@ fn handle_mpu_sample(
     // Always advance the pitch tracker so soft-clamp state stays honest, but we may
     // discard the mouse delta when yaw dominates (prevents catch-up spikes later).
     let pitch_delta_raw = pitch.update(sample.accel, raw_dps[0], dt, pitch_soft_limit);
+    if pitch.soft_limit_windup(pitch_soft_limit) {
+        *soft_limit_windup_latched = true;
+    }
     let pitch_rate = pitch_delta_raw / dt.max(1e-4);
     // Pitch needs a fatter dead-zone — hand roll during yaw shows up here.
     let pitch_rate_gated = residual_gate(
