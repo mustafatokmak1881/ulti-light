@@ -11,13 +11,15 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use ulti_light::games::cs2::{
-    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
+    color_to_hex, parse_hex_color, set_gunshot_color, set_gunshot_random,
+    set_gunshot_random_vivid, wire_gunshot_color, wire_gunshot_random,
     wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
     DEFAULT_RANDOM_VIVID,
 };
 use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
+use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
 
 struct BridgeState {
@@ -205,6 +207,9 @@ fn push_cs2_gunshot_to_esp(link: &LinkHub, db: &AppDb) -> Result<(), String> {
     let (r, g, b) = parse_hex_color(&hex).unwrap_or((DEFAULT_R, DEFAULT_G, DEFAULT_B));
     let random = load_cs2_gunshot_random(db);
     let vivid = load_cs2_gunshot_random_vivid(db);
+    set_gunshot_color(r, g, b);
+    set_gunshot_random(random);
+    set_gunshot_random_vivid(vivid);
     if !link.send_line_reliable(&wire_gunshot_color(r, g, b)) {
         return Err(device_send_err(link.transport()));
     }
@@ -232,10 +237,14 @@ fn background_launch() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
-fn ensure_bridge_running(state: &BridgeState, link: LinkHub) {
+fn ensure_bridge_running(state: &BridgeState, link: LinkHub, app: AppHandle) {
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
+    let mirror_app = app.clone();
+    let mirror: ulti_light::MirrorHook = std::sync::Arc::new(move |ev: LedMirrorEvent| {
+        let _ = mirror_app.emit("led-mirror", &ev);
+    });
     std::thread::Builder::new()
         .name("ulti-bridge".into())
         .spawn(move || {
@@ -244,9 +253,34 @@ fn ensure_bridge_running(state: &BridgeState, link: LinkHub) {
                 .thread_name("ulti-tokio")
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(ulti_light::run_bridge(link));
+            rt.block_on(ulti_light::run_bridge(link, Some(mirror)));
         })
         .expect("bridge thread");
+}
+
+#[tauri::command]
+fn test_led_wire_line(
+    app: AppHandle,
+    link: State<'_, AppLink>,
+    wire_line: String,
+) -> Result<LedMirrorEvent, String> {
+    let line = wire_line.trim().to_uppercase();
+    if line.is_empty() {
+        return Err("Wire line is empty.".into());
+    }
+
+    let sent = link.0.send_line_reliable(&line);
+    let ev = if line == "F" {
+        mirror_gunshot_event(sent, 1)
+    } else {
+        mirror_event(&line, sent, 1)
+    };
+    if sent {
+        let _ = app.emit("led-mirror", &ev);
+        Ok(ev)
+    } else {
+        Err(device_send_err(link.0.transport()))
+    }
 }
 
 #[tauri::command]
@@ -352,6 +386,7 @@ fn set_cs2_gunshot_color(
     let (r, g, b) = parse_hex_color(&color_hex).ok_or_else(|| "Invalid color code.".to_string())?;
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
+    set_gunshot_color(r, g, b);
     if !link.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
         return Err(device_send_err(link.0.transport()));
     }
@@ -365,6 +400,7 @@ fn set_cs2_gunshot_random(
     random: bool,
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
+    set_gunshot_random(random);
     if !link.0.send_line_reliable(&wire_gunshot_random(random)) {
         return Err(device_send_err(link.0.transport()));
     }
@@ -378,6 +414,7 @@ fn set_cs2_gunshot_random_vivid(
     vivid: bool,
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
+    set_gunshot_random_vivid(vivid);
     if !link.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
         return Err(device_send_err(link.0.transport()));
     }
@@ -449,7 +486,7 @@ fn complete_setup(
         }
         Err(e) => eprintln!("[CS2] GSI cfg install failed (normal if CS2 is not installed): {e}"),
     }
-    ensure_bridge_running(&state, link.0.clone());
+    ensure_bridge_running(&state, link.0.clone(), app.clone());
     push_idle_theme_to_esp(&link.0, idle_theme)?;
     push_brightness_to_esp(&link.0)?;
     if let Some(win) = app.get_webview_window("main") {
@@ -529,6 +566,7 @@ pub fn run() {
             started: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
+            test_led_wire_line,
             get_device_status,
             get_serial_status,
             get_setup_status,
@@ -576,7 +614,7 @@ pub fn run() {
                     }
                     Err(e) => eprintln!("[CS2] GSI cfg: {e}"),
                 }
-                ensure_bridge_running(&state, link);
+                ensure_bridge_running(&state, link, app.handle().clone());
             }
 
             if let Some(win) = app.get_webview_window("main") {

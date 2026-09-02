@@ -68,6 +68,30 @@
       <section id="running-panel" class="hidden">
         <p class="status-dot" id="status-dot">● Running</p>
 
+        <section class="panel-section led-diagnostic" aria-label="LED diagnostic mirror">
+          <div class="row-head">
+            <span class="section-label">LED diagnostic</span>
+          </div>
+          <p class="led-mirror-hint">
+            Preview lights up only when the event is captured and the command reaches the ESP32.
+          </p>
+          <div class="led-strip-wrap">
+            <div class="led-strip" id="led-strip" aria-label="12 LED preview"></div>
+          </div>
+          <p class="led-mirror-status" id="led-mirror-status">Waiting for confirmed ESP32 command…</p>
+          <div class="led-test-grid" id="led-test-grid">
+            <button type="button" class="led-test-btn" data-wire="F">Fire</button>
+            <button type="button" class="led-test-btn" data-wire="CK">Kill</button>
+            <button type="button" class="led-test-btn" data-wire="CH">Headshot</button>
+            <button type="button" class="led-test-btn" data-wire="CI">Hit</button>
+            <button type="button" class="led-test-btn" data-wire="R">LoL R</button>
+            <button type="button" class="led-test-btn" data-wire="Q">LoL Q</button>
+            <button type="button" class="led-test-btn" data-wire="A">LoL AA</button>
+            <button type="button" class="led-test-btn" data-wire="D">LoL death</button>
+          </div>
+          <div class="led-mirror-log" id="led-mirror-log" aria-live="polite"></div>
+        </section>
+
         <div class="panel-section cs2-block">
           <div class="row-head">
             <span class="section-label">CS2 gunshot</span>

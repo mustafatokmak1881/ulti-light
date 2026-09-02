@@ -6,7 +6,7 @@
 use crate::led::Milestone;
 use crate::link_hub::LinkHub;
 
-pub fn send_milestone_led(link: &LinkHub, ms: &Milestone) {
+pub fn send_milestone_led(link: &LinkHub, ms: &Milestone) -> bool {
     let line = match ms {
         Milestone::LeagueClientReady => "0",
         Milestone::LobbyOrQueueWaiting { .. } => "1",
@@ -16,5 +16,5 @@ pub fn send_milestone_led(link: &LinkHub, ms: &Milestone) {
         Milestone::MatchOutcome { won: true } => "5",
         Milestone::MatchOutcome { won: false } => "6",
     };
-    let _ = link.send_line(line);
+    link.send_line(line)
 }

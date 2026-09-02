@@ -2,6 +2,13 @@ const { invoke } = window.__TAURI__.core;
 const { getCurrentWebviewWindow } = window.__TAURI__.webviewWindow;
 const { listen } = window.__TAURI__.event;
 
+import {
+  initLedMirror,
+  playMirrorEvent,
+  setGunshotColorHex,
+  setGunshotRandom,
+} from "./led_mirror.js";
+
 const setupPanel = document.getElementById("setup-panel");
 const runningPanel = document.getElementById("running-panel");
 const subtitle = document.getElementById("subtitle");
@@ -378,6 +385,8 @@ function bindThemeSelect() {
 function syncCs2GunshotUi() {
   if (!cs2GunshotColor) return;
   cs2GunshotColor.value = cs2GunshotColorHex;
+  setGunshotColorHex(cs2GunshotColorHex);
+  setGunshotRandom(cs2GunshotRandomEnabled, cs2GunshotRandomVividEnabled);
   cs2GunshotColor.disabled = cs2GunshotRandomEnabled;
   if (cs2GunshotRandom) {
     cs2GunshotRandom.checked = cs2GunshotRandomEnabled;
@@ -481,7 +490,29 @@ function showRunning(autostartEnabled, themeId) {
   syncThemeSelection(themeId);
   syncBrightnessUi();
   syncCs2GunshotUi();
+  initLedMirror();
   refreshSerialStatus();
+}
+
+async function triggerLedTest(wireLine) {
+  errorEl.classList.add("hidden");
+  try {
+    await invoke("test_led_wire_line", { wireLine });
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+function bindLedDiagnostic() {
+  initLedMirror();
+  for (const btn of document.querySelectorAll(".led-test-btn[data-wire]")) {
+    btn.addEventListener("click", () => {
+      triggerLedTest(btn.dataset.wire);
+    });
+  }
+  listen("led-mirror", (event) => {
+    playMirrorEvent(event.payload ?? {});
+  });
 }
 
 async function refresh() {
@@ -547,6 +578,7 @@ bindBrightnessSliders();
 bindBrightnessDefaultButtons();
 bindThemeSelect();
 bindCs2GunshotControls();
+bindLedDiagnostic();
 listen("settings-opened", () => refresh());
 refresh();
 setInterval(refreshSerialStatus, 800);

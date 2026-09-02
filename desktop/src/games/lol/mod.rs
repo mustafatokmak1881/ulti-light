@@ -8,6 +8,7 @@ use tokio::sync::mpsc::Receiver;
 
 use crate::lcu_led_effects::send_milestone_led;
 use crate::led::LedTracker;
+use crate::led_mirror::{emit_mirror_if_sent, LedMirrorEvent};
 use crate::link_hub::LinkHub;
 use crate::services::lcu::{self, LcuEvent};
 use crate::services::live_game::{spawn_gameplay_event_feed, GameplayEvent};
@@ -33,16 +34,36 @@ impl LolFeeds {
         }
     }
 
-    pub fn on_lcu_event(&mut self, link: &LinkHub, ev: LcuEvent) {
+    pub fn on_lcu_event(
+        &mut self,
+        link: &LinkHub,
+        ev: LcuEvent,
+        mirror: Option<&(dyn Fn(LedMirrorEvent) + Send + Sync)>,
+    ) {
         for ms in self.tracker.on_lcu_event(&ev) {
             if !self.tracker.should_skip_milestone_led_serial(&ms) {
-                send_milestone_led(link, &ms);
+                let line = match &ms {
+                    crate::led::Milestone::LeagueClientReady => "0",
+                    crate::led::Milestone::LobbyOrQueueWaiting { .. } => "1",
+                    crate::led::Milestone::ChampSelectEntered => "2",
+                    crate::led::Milestone::ChampionLocked { .. } => "3",
+                    crate::led::Milestone::ExitedMatchToClient { .. } => "4",
+                    crate::led::Milestone::MatchOutcome { won: true } => "5",
+                    crate::led::Milestone::MatchOutcome { won: false } => "6",
+                };
+                let sent = send_milestone_led(link, &ms);
+                emit_mirror_if_sent(mirror, line, sent, 1);
             }
             log_milestone(&ms);
         }
     }
 
-    pub fn on_gameplay_event(&self, link: &LinkHub, ge: GameplayEvent) {
-        handler::handle_gameplay_event(link, &self.ability_led_hold, ge);
+    pub fn on_gameplay_event(
+        &self,
+        link: &LinkHub,
+        ge: GameplayEvent,
+        mirror: Option<&(dyn Fn(LedMirrorEvent) + Send + Sync)>,
+    ) {
+        handler::handle_gameplay_event(link, &self.ability_led_hold, ge, mirror);
     }
 }

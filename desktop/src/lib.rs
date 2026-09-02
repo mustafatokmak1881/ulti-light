@@ -2,6 +2,7 @@
 mod bridge;
 mod lcu_led_effects;
 mod led;
+pub mod led_mirror;
 mod led_preempt;
 pub mod games;
 pub mod idle_theme;
@@ -13,4 +14,4 @@ pub mod services;
 #[cfg(windows)]
 mod win_bluetooth;
 
-pub use bridge::run_bridge;
+pub use bridge::{run_bridge, MirrorHook};

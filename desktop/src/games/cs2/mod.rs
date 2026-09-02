@@ -10,14 +10,16 @@ mod wire;
 
 use tokio::sync::mpsc::Receiver;
 
+use crate::led_mirror::{emit_mirror_if_sent, mirror_gunshot_event, LedMirrorEvent};
 use crate::link_hub::LinkHub;
 
 pub use config::{default_gsi_port, gsi_cfg_template};
 pub use install::{install_gsi_cfg, GsiInstallReport, GSI_CFG_FILENAME};
 pub use gunshot_settings::{
-    color_to_hex, parse_hex_color, wire_gunshot_color, wire_gunshot_random,
-    wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R, DEFAULT_RANDOM,
-    DEFAULT_RANDOM_VIVID,
+    color_for_shot, color_to_hex, gunshot_random, gunshot_random_vivid, parse_hex_color,
+    set_gunshot_color, set_gunshot_random, set_gunshot_random_vivid, wire_gunshot_color,
+    wire_gunshot_random, wire_gunshot_random_vivid, DEFAULT_B, DEFAULT_G, DEFAULT_R,
+    DEFAULT_RANDOM, DEFAULT_RANDOM_VIVID,
 };
 
 /// CS2 gameplay events derived from GSI payloads.
@@ -53,7 +55,11 @@ pub fn spawn_event_feed() -> Receiver<Cs2Event> {
 }
 
 /// Map a CS2 event to NeoPixel serial lines.
-pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
+pub fn handle_event(
+    link: &LinkHub,
+    ev: Cs2Event,
+    mirror: Option<&(dyn Fn(LedMirrorEvent) + Send + Sync)>,
+) {
     match &ev {
         Cs2Event::WeaponFired {
             shots,
@@ -70,6 +76,11 @@ pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
             println!(
                 "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F (batched)"
             );
+            if sent > 0 {
+                if let Some(hook) = mirror {
+                    hook(mirror_gunshot_event(true, sent));
+                }
+            }
             return;
         }
         Cs2Event::Kill { total } => println!("[CS2] KILL (total {total}) | LED -> CK"),
@@ -95,9 +106,11 @@ pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
                 wire::wire_bomb_ticker(*active, *tenths)
             );
             let line = wire::wire_bomb_ticker(*active, *tenths);
-            if !link.send_line_reliable(&line) {
+            let ok = link.send_line_reliable(&line);
+            if !ok {
                 eprintln!("[CS2] serial not queued: {line}");
             }
+            emit_mirror_if_sent(mirror, &line, ok, 1);
             return;
         }
         Cs2Event::BombDefused => println!("[CS2] BOMB DEFUSED | LED -> CD"),
@@ -111,23 +124,29 @@ pub fn handle_event(link: &LinkHub, ev: Cs2Event) {
         Cs2Event::SmokedOverlay { level } => {
             println!("[CS2] IN SMOKE level {level} | LED -> CU{level:03}");
             let line = wire::wire_smoked_level(*level);
-            if !link.send_line_reliable(&line) {
+            let ok = link.send_line_reliable(&line);
+            if !ok {
                 eprintln!("[CS2] serial not queued: {line}");
             }
+            emit_mirror_if_sent(mirror, &line, ok, 1);
             return;
         }
         Cs2Event::FlashedOverlay { level } => {
             println!("[CS2] FLASHED level {level} | LED -> CF{level:03}");
             let line = wire::wire_flashed_level(*level);
-            if !link.send_line_reliable(&line) {
+            let ok = link.send_line_reliable(&line);
+            if !ok {
                 eprintln!("[CS2] serial not queued: {line}");
             }
+            emit_mirror_if_sent(mirror, &line, ok, 1);
             return;
         }
     }
 
     let line = wire::line_for_event(&ev);
-    if !link.send_line_reliable(line) {
+    let ok = link.send_line_reliable(line);
+    if !ok {
         eprintln!("[CS2] serial not queued: {line}");
     }
+    emit_mirror_if_sent(mirror, line, ok, 1);
 }

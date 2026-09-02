@@ -367,3 +367,113 @@ h1 {
   opacity: 0.45;
   pointer-events: none;
 }
+
+.led-diagnostic {
+  margin-bottom: 0.85rem;
+}
+
+.led-mirror-hint {
+  margin: 0 0 0.65rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.led-strip-wrap {
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid #243556;
+  margin-bottom: 0.45rem;
+}
+
+.led-strip {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  align-items: center;
+}
+
+.led-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgb(18, 22, 32);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 0.04s linear, box-shadow 0.04s linear;
+}
+
+.led-mirror-status {
+  margin: 0 0 0.55rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.led-mirror-status.is-active {
+  color: #a8d4ff;
+}
+
+.led-mirror-status.is-ok {
+  color: var(--ok);
+}
+
+.led-mirror-status.is-warn {
+  color: #ffd9a6;
+}
+
+.led-test-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.led-test-btn {
+  padding: 0.35rem 0.2rem;
+  font-size: 0.68rem;
+  border-radius: 8px;
+  border: 1px solid #2a3f66;
+  background: rgba(36, 53, 86, 0.55);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.led-test-btn:hover {
+  border-color: #3d8bff;
+  background: rgba(61, 139, 255, 0.15);
+}
+
+.led-mirror-log {
+  max-height: 4.5rem;
+  overflow: hidden;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.led-log-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  margin-bottom: 0.15rem;
+}
+
+.led-log-tag {
+  flex-shrink: 0;
+  font-size: 0.62rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.led-log-tag.is-ok {
+  color: var(--ok);
+}
+
+.led-log-tag.is-warn {
+  color: #ffd9a6;
+}
+
+.card {
+  max-height: calc(100vh - 1.5rem);
+  overflow-y: auto;
+}
