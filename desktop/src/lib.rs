@@ -1,5 +1,6 @@
 //! Ulti Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (USB-serial).
 mod bridge;
+mod diag_log;
 mod lcu_led_effects;
 mod led;
 pub mod led_mirror;
@@ -15,3 +16,10 @@ pub mod services;
 mod win_bluetooth;
 
 pub use bridge::{run_bridge, MirrorHook};
+pub use diag_log::{
+    clear as clear_diag_log, desktop_export_path, entries as diag_entries, export_text as diag_export_text,
+    log_app, log_bridge_started, log_cs2_event, log_cs2_fire, log_esp_link, log_esp_send,
+    log_gsi_cfg_failed, log_gsi_cfg_installed, log_gsi_invalid_json, log_gsi_no_player_yet,
+    log_gsi_post, log_gsi_server, log_lol_milestone, set_listener as set_diag_listener, status as diag_status,
+    DiagEntry, DiagStatus,
+};

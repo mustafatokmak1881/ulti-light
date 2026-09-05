@@ -10,8 +10,9 @@ mod wire;
 
 use tokio::sync::mpsc::Receiver;
 
+use crate::diag_log::{log_cs2_event, log_cs2_fire, log_esp_send};
 use crate::led_mirror::{emit_mirror_if_sent, mirror_gunshot_event, LedMirrorEvent};
-use crate::link_hub::LinkHub;
+use crate::link_hub::{LinkHub, TransportKind};
 
 pub use config::{default_gsi_port, gsi_cfg_template};
 pub use install::{install_gsi_cfg, GsiInstallReport, GSI_CFG_FILENAME};
@@ -60,6 +61,8 @@ pub fn handle_event(
     ev: Cs2Event,
     mirror: Option<&(dyn Fn(LedMirrorEvent) + Send + Sync)>,
 ) {
+    let transport = transport_label(link);
+
     match &ev {
         Cs2Event::WeaponFired {
             shots,
@@ -67,8 +70,7 @@ pub fn handle_event(
             prev_clip,
             new_clip,
         } => {
-            // One wire payload for the whole burst — BLE WithoutResponse drops many
-            // tiny `F\r\n` writes under spray; USB also benefits from one queue slot.
+            log_cs2_fire(weapon, *prev_clip, *new_clip, *shots);
             let n = (*shots as usize).min(8);
             let refs: [&str; 8] = [wire::LINE_GUNSHOT; 8];
             let ok = link.send_lines_concatenated(&refs[..n]);
@@ -76,10 +78,24 @@ pub fn handle_event(
             println!(
                 "[CS2] FIRE {weapon} {prev_clip}->{new_clip} | LED {sent}/{shots} x F (batched)"
             );
+            log_esp_send(
+                &if sent > 1 {
+                    format!("F x{sent}")
+                } else {
+                    "F".into()
+                },
+                sent > 0,
+                transport,
+            );
             if sent > 0 {
                 if let Some(hook) = mirror {
                     hook(mirror_gunshot_event(true, sent));
                 }
+            } else if *shots > 0 {
+                crate::diag_log::err(
+                    "CS2",
+                    "Fire reached desktop but ESP command was not queued",
+                );
             }
             return;
         }
@@ -111,6 +127,8 @@ pub fn handle_event(
                 eprintln!("[CS2] serial not queued: {line}");
             }
             emit_mirror_if_sent(mirror, &line, ok, 1);
+            log_cs2_event("Bomb ticker", &line);
+            log_esp_send(&line, ok, transport);
             return;
         }
         Cs2Event::BombDefused => println!("[CS2] BOMB DEFUSED | LED -> CD"),
@@ -144,9 +162,38 @@ pub fn handle_event(
     }
 
     let line = wire::line_for_event(&ev);
+    let label = event_label(&ev);
+    log_cs2_event(label, line);
     let ok = link.send_line_reliable(line);
     if !ok {
         eprintln!("[CS2] serial not queued: {line}");
     }
+    log_esp_send(line, ok, transport);
     emit_mirror_if_sent(mirror, line, ok, 1);
+}
+
+fn transport_label(link: &LinkHub) -> &'static str {
+    match link.transport() {
+        TransportKind::Usb => "USB",
+        TransportKind::Ble => "BLE",
+        TransportKind::None => "none",
+    }
+}
+
+fn event_label(ev: &Cs2Event) -> &'static str {
+    match ev {
+        Cs2Event::Kill { .. } => "Kill",
+        Cs2Event::HeadshotKill { .. } => "Headshot",
+        Cs2Event::Hit { .. } => "Hit",
+        Cs2Event::Died { .. } => "Death",
+        Cs2Event::Hurt { .. } => "Hurt",
+        Cs2Event::Assist => "Assist",
+        Cs2Event::RoundLive => "Round live",
+        Cs2Event::RoundWon => "Round won",
+        Cs2Event::RoundLost => "Round lost",
+        Cs2Event::BombDefused => "Bomb defused",
+        Cs2Event::SmokeThrown => "Smoke",
+        Cs2Event::HeGrenadeThrown => "HE grenade",
+        _ => "Event",
+    }
 }

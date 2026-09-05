@@ -21,12 +21,30 @@ use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
+use ulti_light::{
+    clear_diag_log, diag_entries, diag_export_text, diag_status, desktop_export_path, log_app,
+    log_esp_link, log_gsi_cfg_failed, log_gsi_cfg_installed, set_diag_listener, DiagEntry,
+    DiagStatus,
+};
 
 struct BridgeState {
     started: AtomicBool,
 }
 
 struct AppLink(LinkHub);
+
+static LAST_ESP_CONNECTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static ESP_LINK_TRACKED: AtomicBool = AtomicBool::new(false);
+static DIAG_LISTENER_ARMED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize)]
+struct DiagSnapshot {
+    entries: Vec<DiagEntry>,
+    status: DiagStatus,
+    esp_connected: bool,
+    esp_transport: String,
+}
 
 #[derive(Serialize)]
 struct DeviceStatus {
@@ -237,10 +255,40 @@ fn background_launch() -> bool {
     std::env::args().any(|a| a == "--background")
 }
 
+fn transport_label(kind: TransportKind) -> &'static str {
+    match kind {
+        TransportKind::Usb => "USB",
+        TransportKind::Ble => "Bluetooth",
+        TransportKind::None => "none",
+    }
+}
+
+fn track_esp_link(link: &LinkHub) {
+    let status = link.status();
+    let connected = status.connected;
+    let transport = transport_label(status.transport);
+    let first = !ESP_LINK_TRACKED.swap(true, Ordering::SeqCst);
+    let prev = LAST_ESP_CONNECTED.load(Ordering::SeqCst);
+    if first || connected != prev {
+        LAST_ESP_CONNECTED.store(connected, Ordering::SeqCst);
+        log_esp_link(connected, transport);
+    }
+}
+
+fn ensure_diag_listener(app: AppHandle) {
+    if DIAG_LISTENER_ARMED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    set_diag_listener(std::sync::Arc::new(move |entry| {
+        let _ = app.emit("diag-log", &entry);
+    }));
+}
+
 fn ensure_bridge_running(state: &BridgeState, link: LinkHub, app: AppHandle) {
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
+    ensure_diag_listener(app.clone());
     let mirror_app = app.clone();
     let mirror: ulti_light::MirrorHook = std::sync::Arc::new(move |ev: LedMirrorEvent| {
         let _ = mirror_app.emit("led-mirror", &ev);
@@ -285,7 +333,33 @@ fn test_led_wire_line(
 
 #[tauri::command]
 fn get_device_status(link: State<'_, AppLink>) -> DeviceStatus {
+    track_esp_link(&link.0);
     link.0.status().into()
+}
+
+#[tauri::command]
+fn get_diag_snapshot(link: State<'_, AppLink>) -> DiagSnapshot {
+    track_esp_link(&link.0);
+    let status = link.0.status();
+    DiagSnapshot {
+        entries: diag_entries(),
+        status: diag_status(),
+        esp_connected: status.connected,
+        esp_transport: transport_label(status.transport).to_string(),
+    }
+}
+
+#[tauri::command]
+fn clear_diag_log_cmd() {
+    clear_diag_log();
+}
+
+#[tauri::command]
+fn export_diag_log_cmd() -> Result<String, String> {
+    let path = desktop_export_path().ok_or("Desktop folder not found")?;
+    std::fs::write(&path, diag_export_text()).map_err(|e| format!("Could not save log: {e}"))?;
+    log_app(format!("Log saved to {}", path.display()));
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
@@ -483,8 +557,12 @@ fn complete_setup(
             for path in &report.paths {
                 eprintln!("[CS2] GSI cfg written: {}", path.display());
             }
+            log_gsi_cfg_installed(&report.paths);
         }
-        Err(e) => eprintln!("[CS2] GSI cfg install failed (normal if CS2 is not installed): {e}"),
+        Err(e) => {
+            eprintln!("[CS2] GSI cfg install failed (normal if CS2 is not installed): {e}");
+            log_gsi_cfg_failed(&e.to_string());
+        }
     }
     ensure_bridge_running(&state, link.0.clone(), app.clone());
     push_idle_theme_to_esp(&link.0, idle_theme)?;
@@ -568,6 +646,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             test_led_wire_line,
             get_device_status,
+            get_diag_snapshot,
+            clear_diag_log_cmd,
+            export_diag_log_cmd,
             get_serial_status,
             get_setup_status,
             list_idle_themes,
@@ -605,14 +686,21 @@ pub fn run() {
             let state = app.state::<BridgeState>();
             let bg = background_launch();
 
+            ensure_diag_listener(app.handle().clone());
+            log_app("Ulti Light started");
+
             if setup_done {
                 match install_gsi_cfg() {
                     Ok(report) => {
                         for path in &report.paths {
                             eprintln!("[CS2] GSI cfg updated: {}", path.display());
                         }
+                        log_gsi_cfg_installed(&report.paths);
                     }
-                    Err(e) => eprintln!("[CS2] GSI cfg: {e}"),
+                    Err(e) => {
+                        eprintln!("[CS2] GSI cfg: {e}");
+                        log_gsi_cfg_failed(&e.to_string());
+                    }
                 }
                 ensure_bridge_running(&state, link, app.handle().clone());
             }

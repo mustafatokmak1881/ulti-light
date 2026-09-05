@@ -92,6 +92,20 @@
           <div class="led-mirror-log" id="led-mirror-log" aria-live="polite"></div>
         </section>
 
+        <section class="panel-section diag-panel" aria-label="Diagnostic log">
+          <div class="row-head">
+            <span class="section-label">Diagnostic log</span>
+            <div class="diag-actions">
+              <button type="button" class="link-btn" id="diag-clear-btn">Clear</button>
+              <button type="button" class="link-btn" id="diag-export-btn">Save to Desktop</button>
+            </div>
+          </div>
+          <p class="diag-hint">For support screenshots — shows CS2 → desktop → ESP pipeline.</p>
+          <div class="diag-chips" id="diag-chips" aria-live="polite"></div>
+          <div class="diag-log" id="diag-log" aria-live="polite"></div>
+          <p class="diag-export-msg hidden" id="diag-export-msg"></p>
+        </section>
+
         <div class="panel-section cs2-block">
           <div class="row-head">
             <span class="section-label">CS2 gunshot</span>

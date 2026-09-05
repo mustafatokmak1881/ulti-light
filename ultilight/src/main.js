@@ -28,6 +28,11 @@ const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
 const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
 const cs2GunshotRandomVivid = document.getElementById("cs2-gunshot-random-vivid");
 const cs2GunshotRandomVividLabel = document.querySelector(".cs2-random-vivid-check");
+const diagLogEl = document.getElementById("diag-log");
+const diagChipsEl = document.getElementById("diag-chips");
+const diagClearBtn = document.getElementById("diag-clear-btn");
+const diagExportBtn = document.getElementById("diag-export-btn");
+const diagExportMsg = document.getElementById("diag-export-msg");
 
 let selectedTheme = 0;
 let idleBrightness = 50;
@@ -39,6 +44,7 @@ let setupDone = false;
 let themes = [];
 let serialEverConnected = false;
 let lastTransport = "none";
+let diagBootstrapped = false;
 
 const DEVICE_MSG_WAITING =
   "Looking for Ulti Light — Bluetooth first, USB used as fallback.";
@@ -492,6 +498,7 @@ function showRunning(autostartEnabled, themeId) {
   syncCs2GunshotUi();
   initLedMirror();
   refreshSerialStatus();
+  bootstrapDiagLog();
 }
 
 async function triggerLedTest(wireLine) {
@@ -513,6 +520,138 @@ function bindLedDiagnostic() {
   listen("led-mirror", (event) => {
     playMirrorEvent(event.payload ?? {});
   });
+}
+
+function diagLevelClass(level) {
+  const l = String(level ?? "INFO").toUpperCase();
+  if (l === "OK") return "is-ok";
+  if (l === "WARN") return "is-warn";
+  if (l === "ERR") return "is-err";
+  return "";
+}
+
+function renderDiagRow(entry) {
+  if (!diagLogEl || !entry) return;
+  const row = document.createElement("div");
+  row.className = "diag-log-row";
+
+  const time = document.createElement("span");
+  time.className = "diag-log-time";
+  time.textContent = entry.time ?? "";
+
+  const tag = document.createElement("span");
+  tag.className = `diag-log-tag ${diagLevelClass(entry.level)}`;
+  tag.textContent = entry.tag ?? "";
+
+  const msg = document.createElement("span");
+  msg.className = "diag-log-msg";
+  msg.textContent = entry.message ?? "";
+
+  row.append(time, tag, msg);
+  diagLogEl.appendChild(row);
+  while (diagLogEl.childElementCount > 120) {
+    diagLogEl.removeChild(diagLogEl.firstElementChild);
+  }
+  diagLogEl.scrollTop = diagLogEl.scrollHeight;
+}
+
+function renderDiagChips(snapshot) {
+  if (!diagChipsEl || !snapshot) return;
+  const { status = {}, esp_connected: espConnected = false, esp_transport: espTransport = "none" } =
+    snapshot;
+
+  const chips = [
+    {
+      label: status.cs2_gsi_live ? "CS2 GSI live" : "CS2 GSI silent",
+      tone: status.cs2_gsi_live ? "ok" : "warn",
+    },
+    {
+      label: status.cs2_in_match ? "In match" : "Not in match",
+      tone: status.cs2_in_match ? "ok" : "warn",
+    },
+    {
+      label: espConnected ? `ESP connected (${espTransport})` : "ESP not connected",
+      tone: espConnected ? "ok" : "err",
+    },
+  ];
+
+  if (status.cs2_map) {
+    chips.push({ label: `Map: ${status.cs2_map}`, tone: "ok" });
+  }
+  if (status.last_fire_summary) {
+    chips.push({ label: `Last fire: ${status.last_fire_summary}`, tone: "ok" });
+  }
+
+  diagChipsEl.innerHTML = "";
+  for (const chip of chips) {
+    const el = document.createElement("span");
+    el.className = `diag-chip is-${chip.tone}`;
+    el.textContent = chip.label;
+    diagChipsEl.appendChild(el);
+  }
+}
+
+function renderDiagSnapshot(snapshot) {
+  if (!snapshot || !diagLogEl) return;
+  diagLogEl.innerHTML = "";
+  for (const entry of snapshot.entries ?? []) {
+    renderDiagRow(entry);
+  }
+  renderDiagChips(snapshot);
+}
+
+async function refreshDiagSnapshot() {
+  if (!setupDone) return;
+  try {
+    const snapshot = await invoke("get_diag_snapshot");
+    renderDiagChips(snapshot);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function bootstrapDiagLog() {
+  if (!setupDone || diagBootstrapped) return;
+  diagBootstrapped = true;
+  try {
+    const snapshot = await invoke("get_diag_snapshot");
+    renderDiagSnapshot(snapshot);
+  } catch {
+    diagBootstrapped = false;
+  }
+}
+
+function bindDiagPanel() {
+  listen("diag-log", (event) => {
+    renderDiagRow(event.payload ?? {});
+  });
+
+  if (diagClearBtn) {
+    diagClearBtn.addEventListener("click", async () => {
+      try {
+        await invoke("clear_diag_log_cmd");
+        if (diagLogEl) diagLogEl.innerHTML = "";
+        if (diagExportMsg) diagExportMsg.classList.add("hidden");
+      } catch (e) {
+        showError(String(e));
+      }
+    });
+  }
+
+  if (diagExportBtn) {
+    diagExportBtn.addEventListener("click", async () => {
+      if (diagExportMsg) diagExportMsg.classList.add("hidden");
+      try {
+        const path = await invoke("export_diag_log_cmd");
+        if (diagExportMsg) {
+          diagExportMsg.textContent = `Saved: ${path}`;
+          diagExportMsg.classList.remove("hidden");
+        }
+      } catch (e) {
+        showError(String(e));
+      }
+    });
+  }
 }
 
 async function refresh() {
@@ -579,6 +718,8 @@ bindBrightnessDefaultButtons();
 bindThemeSelect();
 bindCs2GunshotControls();
 bindLedDiagnostic();
+bindDiagPanel();
 listen("settings-opened", () => refresh());
 refresh();
 setInterval(refreshSerialStatus, 800);
+setInterval(refreshDiagSnapshot, 2000);

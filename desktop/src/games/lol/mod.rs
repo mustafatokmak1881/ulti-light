@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use tokio::sync::mpsc::Receiver;
 
+use crate::diag_log::log_lol_milestone;
 use crate::lcu_led_effects::send_milestone_led;
 use crate::led::LedTracker;
 use crate::led_mirror::{emit_mirror_if_sent, LedMirrorEvent};
@@ -53,6 +54,15 @@ impl LolFeeds {
                 };
                 let sent = send_milestone_led(link, &ms);
                 emit_mirror_if_sent(mirror, line, sent, 1);
+                log_lol_milestone(match &ms {
+                    crate::led::Milestone::LeagueClientReady => "Client ready",
+                    crate::led::Milestone::LobbyOrQueueWaiting { .. } => "Lobby / queue",
+                    crate::led::Milestone::ChampSelectEntered => "Champ select",
+                    crate::led::Milestone::ChampionLocked { .. } => "Champion locked",
+                    crate::led::Milestone::ExitedMatchToClient { .. } => "Left match",
+                    crate::led::Milestone::MatchOutcome { won: true } => "Victory",
+                    crate::led::Milestone::MatchOutcome { won: false } => "Defeat",
+                });
             }
             log_milestone(&ms);
         }
