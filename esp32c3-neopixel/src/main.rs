@@ -18,6 +18,7 @@ mod lcu_effect;
 mod led_io;
 mod primitives;
 mod rain_effect;
+mod settings;
 mod rng_rain;
 mod timing;
 mod usb_tx;
@@ -77,8 +78,12 @@ async fn main(_spawner: Spawner) {
     clear_leds(&mut led);
     boot_led_sanity(&mut led).await;
 
+    // Restore last UI settings from flash (theme, brightness, gunshot) — no Tauri required.
+    crate::settings::load_at_boot();
+
     // v1-publish: idle.render() runs here, before USB/BLE — keeps strip off twilight, not garbage.
     let mut boot_idle = IdleAnimator::new();
+    boot_idle.set_theme(crate::settings::saved_theme());
     boot_idle.render(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
