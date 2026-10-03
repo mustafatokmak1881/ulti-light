@@ -1,19 +1,21 @@
-//! System-audio reactivity — WASAPI loopback (Windows) via cpal.
+//! System-audio visualizer — WASAPI loopback (Windows) via cpal.
 //!
-//! Captures the default *output* mix, computes a short-window RMS, and sends
-//! `m0`…`m255` lines so the ESP idle theme pulses to the music.
+//! Independent of the slow idle heartbeat. Themes only supply a color palette
+//! on the ESP; this module streams a **12-band spectrum** so each NeoPixel can
+//! light a different color at a different intensity (Discord-style).
 //!
-//! Modes (user-selectable from the Tauri UI):
-//! - **Auto**  — music only when no recent LoL/CS2 activity (default)
-//! - **Game**  — music fully suppressed; games own the LEDs
-//! - **Music** — always react to system audio (game effects still preempt on ESP)
-//! - **Off**   — never send music packets
+//! Wire format (one line):
+//!   `M` + 24 hex chars  →  12 bytes, LED 0…11 intensity 0x00–0xFF
+//! Example: `M00040810204080C0FFEE...`
 //!
-//! Runs in a background thread. Game / LCU traffic keeps priority because
-//! serial writer + ESP effect dispatcher already preempt idle frames.
+//! Modes:
+//! - **Auto**  — spectrum only when no recent LoL/CS2 activity
+//! - **Game**  — never
+//! - **Music** — always
+//! - **Off**   — never
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,28 +25,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::link_hub::LinkHub;
 
-/// How long after the last game event we still treat the session as "in game".
+const LED_BANDS: usize = 12;
 const GAME_HOLD_SECS: u64 = 18;
-
-/// Silence floor — below this we send 0 and let normal idle pulse resume.
-const SILENCE_THRESHOLD: f32 = 0.012;
-/// How often we evaluate and (if needed) send a packet.
-const TICK_MS: u64 = 45;
-/// Minimum level delta to bother sending again (reduces serial spam).
-const LEVEL_HYSTERESIS: u8 = 6;
-/// Force a keep-alive send even if level is stable (keeps ESP music window alive).
-const KEEPALIVE_MS: u64 = 180;
+const TICK_MS: u64 = 40;
+/// Send even if levels barely moved (keeps ESP music window alive).
+const KEEPALIVE_MS: u64 = 120;
+/// Ring buffer length for lightweight spectrum (power-of-two).
+const FFT_N: usize = 512;
+const SILENCE_FLOOR: f32 = 0.008;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LedMode {
-    /// Music when idle; yield to LoL/CS2 when recent game traffic exists.
     Auto,
-    /// Never send music; games + idle themes only.
     Game,
-    /// Always follow system audio (ESP still lets game FX win visually).
     Music,
-    /// No music packets at all.
     Off,
 }
 
@@ -74,10 +69,7 @@ impl Default for LedMode {
     }
 }
 
-// 0=Auto, 1=Game, 2=Music, 3=Off
 static MODE: AtomicU8 = AtomicU8::new(0);
-static LAST_SENT: AtomicU8 = AtomicU8::new(0);
-/// Unix-ms of last LoL/CS2 activity (0 = never).
 static LAST_GAME_MS: AtomicU64 = AtomicU64::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -112,13 +104,8 @@ pub fn get_mode() -> LedMode {
 
 pub fn set_mode(mode: LedMode) {
     MODE.store(mode_to_u8(mode), Ordering::Relaxed);
-    if matches!(mode, LedMode::Game | LedMode::Off) {
-        // Force ESP back to normal idle pulse on the next tick.
-        LAST_SENT.store(0, Ordering::Relaxed);
-    }
 }
 
-/// Call from the bridge whenever a LoL or CS2 event is handled.
 pub fn note_game_activity() {
     LAST_GAME_MS.store(now_ms(), Ordering::Relaxed);
 }
@@ -131,7 +118,6 @@ fn game_is_active() -> bool {
     now_ms().saturating_sub(last) < GAME_HOLD_SECS * 1000
 }
 
-/// Whether the music loop should currently emit levels.
 fn music_allowed() -> bool {
     match get_mode() {
         LedMode::Off | LedMode::Game => false,
@@ -140,7 +126,137 @@ fn music_allowed() -> bool {
     }
 }
 
-/// Start the music-reactive capture + sender. Non-blocking; safe to call once.
+/// Shared mono PCM ring + write cursor (audio callback → analyzer).
+struct AudioRing {
+    buf: [f32; FFT_N],
+    write: usize,
+    filled: bool,
+}
+
+impl AudioRing {
+    fn new() -> Self {
+        Self {
+            buf: [0.0; FFT_N],
+            write: 0,
+            filled: false,
+        }
+    }
+
+    fn push_mono(&mut self, samples: impl Iterator<Item = f32>) {
+        for s in samples {
+            self.buf[self.write] = s;
+            self.write += 1;
+            if self.write >= FFT_N {
+                self.write = 0;
+                self.filled = true;
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Option<[f32; FFT_N]> {
+        if !self.filled && self.write < FFT_N / 4 {
+            return None;
+        }
+        let mut out = [0.0f32; FFT_N];
+        let mut i = self.write;
+        for slot in out.iter_mut() {
+            *slot = self.buf[i];
+            i += 1;
+            if i >= FFT_N {
+                i = 0;
+            }
+        }
+        Some(out)
+    }
+}
+
+/// 12-band magnitudes from a real rectangular DFT (low CPU, good enough for LEDs).
+fn spectrum_12(samples: &[f32; FFT_N], sample_rate: u32) -> [f32; LED_BANDS] {
+    // Target center frequencies (Hz) — bass → treble, roughly log-spaced.
+    const FREQS: [f32; LED_BANDS] = [
+        60.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0, 10000.0,
+    ];
+    let sr = sample_rate.max(8000) as f32;
+    let n = FFT_N as f32;
+    let mut bands = [0.0f32; LED_BANDS];
+
+    // Hann window energy compensation roughly absorbed into AGC later.
+    for (bi, &freq) in FREQS.iter().enumerate() {
+        let k = (freq * n / sr).round().clamp(1.0, (FFT_N / 2 - 1) as f32);
+        let w = std::f32::consts::TAU * k / n;
+        let mut re = 0.0f32;
+        let mut im = 0.0f32;
+        for (i, &x) in samples.iter().enumerate() {
+            // Light Hann
+            let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos();
+            let xw = x * hann;
+            re += xw * (w * i as f32).cos();
+            im -= xw * (w * i as f32).sin();
+        }
+        // Magnitude, normalized
+        bands[bi] = (re * re + im * im).sqrt() / (n * 0.25);
+    }
+    bands
+}
+
+fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
+    // Adaptive gain from peak band so quiet music still moves the strip.
+    let mut peak = SILENCE_FLOOR;
+    for &b in bands {
+        if b > peak {
+            peak = b;
+        }
+    }
+    let gain = if peak < SILENCE_FLOOR {
+        0.0
+    } else {
+        // Normalize so loudest band ≈ 1.0, with headroom
+        (1.0 / peak).min(48.0)
+    };
+
+    let mut levels = [0u8; LED_BANDS];
+    if gain == 0.0 {
+        return levels;
+    }
+
+    for (i, &b) in bands.iter().enumerate() {
+        let mut n = (b * gain).clamp(0.0, 1.0);
+        // Gamma + slight neighbor bleed for a smoother Discord-like bar
+        n = n.powf(0.65);
+        if i > 0 {
+            n = n.max(levels[i - 1] as f32 / 255.0 * 0.35);
+        }
+        levels[i] = (n * 255.0).round() as u8;
+    }
+
+    // Mirror bleed the other way for cohesion
+    for i in (0..LED_BANDS - 1).rev() {
+        let neighbor = levels[i + 1] as f32 / 255.0 * 0.28;
+        let cur = levels[i] as f32 / 255.0;
+        levels[i] = ((cur.max(neighbor)) * 255.0).round() as u8;
+    }
+
+    levels
+}
+
+fn encode_spectrum_line(levels: &[u8; LED_BANDS]) -> String {
+    let mut s = String::with_capacity(1 + LED_BANDS * 2);
+    s.push('M');
+    for &l in levels {
+        s.push(core::char::from_digit((l >> 4) as u32, 16).unwrap_or('0'));
+        s.push(core::char::from_digit((l & 0x0f) as u32, 16).unwrap_or('0'));
+    }
+    s
+}
+
+fn levels_delta(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
+    let mut d = 0u32;
+    for i in 0..LED_BANDS {
+        d += (a[i] as i16 - b[i] as i16).unsigned_abs() as u32;
+    }
+    d
+}
+
 pub fn spawn(link: LinkHub) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -157,48 +273,46 @@ pub fn spawn(link: LinkHub) {
 
 fn run_loop(link: LinkHub) -> Result<(), String> {
     let host = cpal::default_host();
-
-    // WASAPI loopback: treat the default *output* device as an input stream.
     let device = host
         .default_output_device()
         .ok_or_else(|| "no default output device".to_string())?;
-
     let name = device.name().unwrap_or_else(|_| "<unknown>".into());
-    eprintln!("[music] loopback on: {name}");
+    eprintln!("[music] spectrum loopback on: {name}");
 
     let config = device
         .default_output_config()
         .map_err(|e| format!("default_output_config: {e}"))?;
-
+    let sample_rate = config.sample_rate().0;
     let sample_format = config.sample_format();
     let stream_config: cpal::StreamConfig = config.into();
 
-    let rms = Arc::new(std::sync::Mutex::new(0.0f32));
-    let rms_cb = rms.clone();
+    let ring = Arc::new(Mutex::new(AudioRing::new()));
+    let ring_cb = ring.clone();
     let err_fn = |e| eprintln!("[music] stream error: {e}");
 
     let stream = match sample_format {
-        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, rms_cb, err_fn)?,
-        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, rms_cb, err_fn)?,
-        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, rms_cb, err_fn)?,
+        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
+        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
+        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
         other => return Err(format!("unsupported sample format: {other:?}")),
     };
-
     stream.play().map_err(|e| format!("play: {e}"))?;
-    eprintln!("[music] stream running (mode={:?})", get_mode());
+    eprintln!("[music] spectrum running @ {sample_rate} Hz (mode={:?})", get_mode());
 
     let mut last_send = Instant::now() - Duration::from_secs(1);
+    let mut last_levels = [0u8; LED_BANDS];
     let mut was_allowed = true;
+    let silence = [0u8; LED_BANDS];
 
     loop {
         thread::sleep(Duration::from_millis(TICK_MS));
 
         let allowed = music_allowed();
         if !allowed {
-            // Transition into suppressed state → send m0 once so ESP drops music pulse.
-            if was_allowed || LAST_SENT.load(Ordering::Relaxed) != 0 {
-                let _ = link.send_line("m0");
-                LAST_SENT.store(0, Ordering::Relaxed);
+            if was_allowed || last_levels != silence {
+                let line = encode_spectrum_line(&silence);
+                let _ = link.send_line(&line);
+                last_levels = silence;
                 last_send = Instant::now();
             }
             was_allowed = false;
@@ -206,33 +320,32 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         }
         was_allowed = true;
 
-        let level_f = {
-            let g = rms.lock().unwrap_or_else(|e| e.into_inner());
-            *g
+        let snap = {
+            let g = ring.lock().unwrap_or_else(|e| e.into_inner());
+            g.snapshot()
+        };
+        let Some(samples) = snap else {
+            continue;
         };
 
-        let level = if level_f < SILENCE_THRESHOLD {
-            0u8
-        } else {
-            let norm = ((level_f - SILENCE_THRESHOLD) / 0.22).clamp(0.0, 1.0);
-            let curved = norm.sqrt();
-            (curved * 255.0).round() as u8
-        };
+        let bands = spectrum_12(&samples, sample_rate);
+        let levels = bands_to_levels(&bands);
 
-        let prev = LAST_SENT.load(Ordering::Relaxed);
-        let delta = if level > prev { level - prev } else { prev - level };
+        let delta = levels_delta(&levels, &last_levels);
         let keepalive = last_send.elapsed() >= Duration::from_millis(KEEPALIVE_MS);
+        let all_quiet = levels.iter().all(|&l| l < 4);
 
-        if level == 0 && prev == 0 {
+        if all_quiet && last_levels.iter().all(|&l| l < 4) {
             continue;
         }
-        if delta < LEVEL_HYSTERESIS && !keepalive && level != 0 {
+        // ~1.5 average delta per LED
+        if delta < 18 && !keepalive && !all_quiet {
             continue;
         }
 
-        let line = format!("m{level}");
+        let line = encode_spectrum_line(&levels);
         if link.send_line(&line) {
-            LAST_SENT.store(level, Ordering::Relaxed);
+            last_levels = levels;
             last_send = Instant::now();
         }
     }
@@ -241,7 +354,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    rms: Arc<std::sync::Mutex<f32>>,
+    ring: Arc<Mutex<AudioRing>>,
     err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, String>
 where
@@ -254,28 +367,18 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _| {
-                if data.is_empty() {
+                if data.is_empty() || channels == 0 {
                     return;
                 }
-                let mut sum = 0.0f32;
-                let mut n = 0usize;
-                for frame in data.chunks(channels) {
+                let mono = data.chunks(channels).map(|frame| {
                     let mut s = 0.0f32;
                     for &sample in frame {
-                        let v: f32 = sample.to_sample();
-                        s += v * v;
+                        s += sample.to_sample::<f32>();
                     }
-                    sum += s / channels as f32;
-                    n += 1;
-                }
-                if n == 0 {
-                    return;
-                }
-                let mean_sq = sum / n as f32;
-                let value = mean_sq.sqrt();
-
-                if let Ok(mut g) = rms.lock() {
-                    *g = *g * 0.55 + value * 0.45;
+                    s / channels as f32
+                });
+                if let Ok(mut g) = ring.lock() {
+                    g.push_mono(mono);
                 }
             },
             err_fn,
