@@ -56,6 +56,25 @@ pub fn set_random_vivid(enabled: bool) {
     GUN_RANDOM_VIVID.store(enabled, Ordering::Relaxed);
 }
 
+#[inline]
+pub fn color() -> (u8, u8, u8) {
+    (
+        GUN_R.load(Ordering::Relaxed),
+        GUN_G.load(Ordering::Relaxed),
+        GUN_B.load(Ordering::Relaxed),
+    )
+}
+
+#[inline]
+pub fn random() -> bool {
+    GUN_RANDOM.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn random_vivid() -> bool {
+    GUN_RANDOM_VIVID.load(Ordering::Relaxed)
+}
+
 pub fn color_for_shot() -> (u8, u8, u8) {
     if GUN_RANDOM.load(Ordering::Relaxed) {
         let palette = if GUN_RANDOM_VIVID.load(Ordering::Relaxed) {
@@ -90,6 +109,7 @@ pub fn try_parse_config_line(trimmed: &[u8]) -> bool {
         if u(0) == b'C' && (u(1) == b'G' || u(1) == b'g') {
             if let Some((r, g, b)) = parse_digits3(&trimmed[2..5], &trimmed[5..8], &trimmed[8..11]) {
                 set_color(r, g, b);
+                crate::settings::save();
                 return true;
             }
         }
@@ -98,10 +118,12 @@ pub fn try_parse_config_line(trimmed: &[u8]) -> bool {
         let u = |i| trimmed[i];
         if u(0) == b'C' && (u(1) == b'Y' || u(1) == b'y') {
             set_random(u(2) == b'1');
+            crate::settings::save();
             return true;
         }
         if u(0) == b'C' && (u(1) == b'S' || u(1) == b's') {
             set_random_vivid(u(2) == b'1');
+            crate::settings::save();
             return true;
         }
     }

@@ -86,6 +86,7 @@ where
         }
         _ => return false,
     }
+    crate::settings::save();
     true
 }
 
@@ -304,6 +305,8 @@ pub fn handle_host_event<W, F, Tx>(
             let digit = raw - b'0';
             if digit < IDLE_THEME_COUNT {
                 idle.apply_theme_now(digit, led);
+                crate::settings::note_theme(digit);
+                crate::settings::save();
             }
             return;
         }
