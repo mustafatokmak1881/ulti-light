@@ -1,9 +1,12 @@
 //! Coaster ambient: slow color crossfade at low brightness + soft pulse.
 //!
 //! Themes are selected via serial lines `i0`…`i9` (default 0 = twilight).
+//! Music reactivity: host sends `m0`…`m255` (intensity). While recent, the
+//! pulse follows the audio level instead of the slow heartbeat.
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_idle_frame;
+use embassy_time::{Duration, Instant};
 use smart_leds::{RGB8, SmartLedsWrite};
 
 pub const IDLE_THEME_COUNT: u8 = 10;
@@ -14,10 +17,17 @@ pub const IDLE_TICK_MS: u32 = 70;
 /// Full pulse cycle (~3.5 s @ 70 ms tick).
 const PULSE_PERIOD: u32 = 50;
 
+/// How long a music level stays "fresh" without a new `m` packet.
+const MUSIC_HOLD_MS: u64 = 280;
+
 pub struct IdleAnimator {
     color_phase: u32,
     pulse_tick: u32,
     theme: u8,
+    /// Last music intensity (0 = silent / inactive).
+    music_level: u8,
+    /// When the last music packet was received.
+    music_until: Instant,
 }
 
 impl IdleAnimator {
@@ -26,6 +36,8 @@ impl IdleAnimator {
             color_phase: 0,
             pulse_tick: 0,
             theme: 0,
+            music_level: 0,
+            music_until: Instant::from_ticks(0),
         }
     }
 
@@ -34,6 +46,12 @@ impl IdleAnimator {
         // Snap animation so a theme change is visible immediately, not mid-cycle.
         self.color_phase = 0;
         self.pulse_tick = 0;
+    }
+
+    /// Host sent `mXXX` — drive the ambient with audio level for a short window.
+    pub fn set_music_level(&mut self, level: u8) {
+        self.music_level = level;
+        self.music_until = Instant::now() + Duration::from_millis(MUSIC_HOLD_MS);
     }
 
     /// Apply theme and push one idle frame to the LEDs (serial `iN` handler).
@@ -103,13 +121,24 @@ impl IdleAnimator {
         Self::smoothstep(linear)
     }
 
+    /// Returns true while a recent music packet is still driving the ambient.
+    #[inline]
+    fn music_active(&self) -> bool {
+        Instant::now() < self.music_until && self.music_level > 0
+    }
+
     pub fn render<W>(&mut self, led: &mut W)
     where
         W: SmartLedsWrite,
         W::Color: From<RGB8>,
     {
-        let breath = Self::heartbeat_pulse(self.pulse_tick);
+        // Game overlays still win over both idle and music.
         if crate::games::cs2::flash_overlay::active() {
+            let breath = if self.music_active() {
+                self.music_level
+            } else {
+                Self::heartbeat_pulse(self.pulse_tick)
+            };
             crate::games::cs2::flash_overlay::render(led, breath);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
@@ -120,10 +149,16 @@ impl IdleAnimator {
             return;
         }
         if crate::games::cs2::smoke_overlay::active() {
+            let breath = if self.music_active() {
+                self.music_level
+            } else {
+                Self::heartbeat_pulse(self.pulse_tick)
+            };
             crate::games::cs2::smoke_overlay::render(led, breath);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
+
         let theme = self.theme;
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         for (i, px) in frame.iter_mut().enumerate() {
@@ -131,6 +166,17 @@ impl IdleAnimator {
             let color_t = ((self.color_phase.wrapping_add(offset)) >> 8) as u8;
             *px = Self::palette_rgb(theme, color_t);
         }
+
+        let breath = if self.music_active() {
+            // Audio drives the pulse directly (already 0–255).
+            // Slight gamma so quiet parts stay dimmer and peaks punch.
+            let l = self.music_level as u16;
+            let boosted = (l * l / 255).min(255) as u8;
+            boosted.max(self.music_level / 2) // keep some floor when music is present
+        } else {
+            Self::heartbeat_pulse(self.pulse_tick)
+        };
+
         write_idle_frame(led, &frame, breath);
         self.color_phase = self.color_phase.wrapping_add(1);
         self.pulse_tick = self.pulse_tick.wrapping_add(1);

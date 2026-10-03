@@ -1,4 +1,5 @@
 //! Ulti Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (USB-serial).
+//! Also drives idle themes from system audio (music reactivity).
 mod bridge;
 mod diag_log;
 mod lcu_led_effects;
@@ -12,6 +13,7 @@ pub mod ble_link;
 pub mod link_hub;
 pub mod serial_link;
 pub mod services;
+pub mod music_react;
 #[cfg(windows)]
 mod win_bluetooth;
 

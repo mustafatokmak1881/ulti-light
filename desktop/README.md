@@ -1,23 +1,22 @@
 # ulti-light (desktop)
 
-Sends LoL Live Client data to the ESP over USB-serial; **only when R (ultimate) is cast** a single byte is sent.
+Bridge for **League of Legends** (Live Client + LCU) and **Counter-Strike 2** (GSI) → ESP32-C3 NeoPixel over USB-serial or BLE.
 
-## Serial cable (ultimate)
+Also drives the selected idle theme from **system audio** (music reactivity).
 
-Lines end with `\n`.
+## Music reactivity
 
-| Value | Meaning |
-|-------|--------|
-| `0x01` | Ultimate used (`abilities.R` `cooldownRawValue` edge + MP / event hints) |
+When the bridge is running, the desktop captures the default output mix (WASAPI loopback) and sends intensity packets:
 
-## ESP acknowledgment (firmware → desktop)
+| Line | Meaning |
+|------|---------|
+| `m0` … `m255` | Audio level (0 = silence / return to normal idle pulse) |
 
-`0x80 \| 0x01` i.e. **`0x81`**, followed by `\n`.
+ESP keeps the last level for ~280 ms. While music is active the idle theme pulse follows the audio instead of the slow heartbeat. Game effects (R, gunshots, etc.) still fully preempt.
 
-## Other lines
+## Protocol notes (selected)
 
-- **Handshake:** `ULTI-LIGHT:PROBE\r\n` → `ULTI-LIGHT:OK`
-- **Compatibility:** text `ULTI` → same as R; ack `0x81` + `\n`
-- **Summary:** `STAT:…` → firmware `[LOL] …`
-
-Ultimate byte constant: `WIRE_BIT_R` (`desktop/src/serial_link.rs`). ESP behavior: `hardwareside/src/main.rs` (firmware may still understand other flags; desktop no longer sends them).
+- Handshake: `ULTI-LIGHT:PROBE` → `ULTI-LIGHT:OK`
+- Idle theme: `i0` … `i9`
+- Brightness: `Bi0`…`Bi100` (idle), `Bf0`…`Bf100` (FX)
+- Music: `m0`…`m255`

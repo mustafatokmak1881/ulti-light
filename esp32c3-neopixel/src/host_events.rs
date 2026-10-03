@@ -85,6 +85,31 @@ where
     true
 }
 
+/// `m0`…`m255` — music intensity (drives idle pulse while recent).
+fn try_music_command(trimmed: &[u8], idle: &mut IdleAnimator) -> bool {
+    if trimmed.is_empty() {
+        return false;
+    }
+    let b0 = ascii_upper_byte(trimmed[0]);
+    if b0 != b'M' {
+        return false;
+    }
+    let digits = &trimmed[1..];
+    if digits.is_empty() || !digits.iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let mut level = 0u16;
+    for &d in digits {
+        level = level.saturating_mul(10).saturating_add((d - b'0') as u16);
+        if level > 255 {
+            return false;
+        }
+    }
+    idle.set_music_level(level as u8);
+    true
+}
+
+
 /// Run generic Q/W/E/R effects with themed palette + log slot timing.
 fn handle_themed_dispatch<W, F>(
     led: &mut W,
@@ -136,6 +161,9 @@ pub fn handle_host_event<W, F, Tx>(
         return;
     }
     if try_brightness_command(trimmed, led, idle) {
+        return;
+    }
+    if try_music_command(trimmed, idle) {
         return;
     }
     if crate::games::cs2::gunshot_config::try_parse_config_line(trimmed) {
