@@ -611,8 +611,10 @@ fn complete_setup(
     save_idle_theme(&db, idle_theme)?;
     let idle_b = save_brightness(&db, "idle_brightness", idle_brightness)?;
     let fx_b = save_brightness(&db, "fx_brightness", fx_brightness)?;
+    let music_b = save_brightness(&db, "music_brightness", led_brightness::music_level())?;
     led_brightness::set_idle_level(idle_b);
     led_brightness::set_fx_level(fx_b);
+    led_brightness::set_music_level(music_b);
     mark_setup_done(&db)?;
     match install_gsi_cfg() {
         Ok(report) => {
@@ -627,11 +629,9 @@ fn complete_setup(
         }
     }
     ensure_bridge_running(&state, link.0.clone(), app.clone());
-    push_idle_theme_to_esp(&link.0, idle_theme)?;
-    push_brightness_to_esp(&link.0)?;
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
-    }
+    // Device optional at setup — do not fail the whole flow if ESP is offline.
+    let _ = push_idle_theme_to_esp(&link.0, idle_theme);
+    let _ = push_brightness_to_esp(&link.0);
     let _ = app.emit("setup-complete", ());
     Ok(())
 }
@@ -737,8 +737,9 @@ pub fn run() {
             let db = AppDb::open(app.handle())?;
             let theme = load_idle_theme(&db);
             let _ = load_led_mode(&db);
-            let setup_done = is_setup_done(&db);
             let _ = load_all_brightness(&db);
+            // No first-run gate: mark ready and always run the bridge.
+            let _ = mark_setup_done(&db);
             app.manage(db);
 
             let link = LinkHub::start();
@@ -755,24 +756,22 @@ pub fn run() {
             ensure_diag_listener(app.handle().clone());
             log_app("Ulti Light started");
 
-            if setup_done {
-                match install_gsi_cfg() {
-                    Ok(report) => {
-                        for path in &report.paths {
-                            eprintln!("[CS2] GSI cfg updated: {}", path.display());
-                        }
-                        log_gsi_cfg_installed(&report.paths);
+            match install_gsi_cfg() {
+                Ok(report) => {
+                    for path in &report.paths {
+                        eprintln!("[CS2] GSI cfg updated: {}", path.display());
                     }
-                    Err(e) => {
-                        eprintln!("[CS2] GSI cfg: {e}");
-                        log_gsi_cfg_failed(&e.to_string());
-                    }
+                    log_gsi_cfg_installed(&report.paths);
                 }
-                ensure_bridge_running(&state, link, app.handle().clone());
+                Err(e) => {
+                    eprintln!("[CS2] GSI cfg: {e}");
+                    log_gsi_cfg_failed(&e.to_string());
+                }
             }
+            ensure_bridge_running(&state, link, app.handle().clone());
 
             if let Some(win) = app.get_webview_window("main") {
-                if setup_done && bg {
+                if bg {
                     let _ = win.hide();
                 } else {
                     let _ = win.show();

@@ -716,13 +716,10 @@ async function refresh() {
     syncLedModeUi(selectedLedMode);
     syncBrightnessUi();
     syncCs2GunshotUi();
-    if (setupDone) {
-      showRunning(status.autostart_enabled, selectedTheme);
-    } else {
-      setupPanel.classList.remove("hidden");
-      runningPanel.classList.add("hidden");
-      subtitle.textContent = "Setup";
-    }
+    // Bridge starts with the app — no separate setup gate.
+    setupDone = true;
+    showRunning(status.autostart_enabled, selectedTheme);
+    if (setupPanel) setupPanel.classList.add("hidden");
     await refreshSerialStatus();
   } catch (e) {
     showError(String(e));

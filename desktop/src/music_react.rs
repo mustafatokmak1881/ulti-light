@@ -222,7 +222,7 @@ fn spectrum_12(samples: &[f32; FFT_N], sample_rate: u32) -> [f32; LED_BANDS] {
 }
 
 fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
-    // Adaptive gain from peak band so quiet music still moves the strip.
+    // Adaptive gain — quiet music still moves; peaks slam hard.
     let mut peak = SILENCE_FLOOR;
     for &b in bands {
         if b > peak {
@@ -232,8 +232,7 @@ fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
     let gain = if peak < SILENCE_FLOOR {
         0.0
     } else {
-        // Normalize so loudest band ≈ 1.0, with headroom
-        (1.0 / peak).min(48.0)
+        (1.15 / peak).min(64.0)
     };
 
     let mut levels = [0u8; LED_BANDS];
@@ -243,19 +242,16 @@ fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
 
     for (i, &b) in bands.iter().enumerate() {
         let mut n = (b * gain).clamp(0.0, 1.0);
-        // Gamma + slight neighbor bleed for a smoother Discord-like bar
-        n = n.powf(0.65);
-        if i > 0 {
-            n = n.max(levels[i - 1] as f32 / 255.0 * 0.35);
+        // Bass (first 3 bands) get extra punch
+        if i < 3 {
+            n = (n * 1.35).min(1.0);
+        }
+        // Hard contrast: soft floor black, hits near-white drive
+        n = n.powf(0.45);
+        if n < 0.08 {
+            n = 0.0;
         }
         levels[i] = (n * 255.0).round() as u8;
-    }
-
-    // Mirror bleed the other way for cohesion
-    for i in (0..LED_BANDS - 1).rev() {
-        let neighbor = levels[i + 1] as f32 / 255.0 * 0.28;
-        let cur = levels[i] as f32 / 255.0;
-        levels[i] = ((cur.max(neighbor)) * 255.0).round() as u8;
     }
 
     levels
