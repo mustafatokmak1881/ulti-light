@@ -589,3 +589,15 @@ h1 {
   color: var(--muted);
   line-height: 1.35;
 }
+
+#theme-section,
+#led-mode-section {
+  position: relative;
+  z-index: 5;
+  overflow: visible;
+}
+
+.theme-picker,
+.field-row {
+  overflow: visible;
+}

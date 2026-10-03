@@ -9,7 +9,6 @@ import {
   setGunshotRandom,
   setMusicThemeId,
 } from "./led_mirror.js";
-import { setMusicThemeId } from "./led_mirror.js";
 
 const setupPanel = document.getElementById("setup-panel");
 const runningPanel = document.getElementById("running-panel");
