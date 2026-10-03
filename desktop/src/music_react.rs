@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SizedSample};
+use cpal::{Sample, SizedSample};
 use serde::{Deserialize, Serialize};
 
 use crate::link_hub::LinkHub;
@@ -245,8 +245,7 @@ fn build_stream<T>(
     err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, String>
 where
-    T: SizedSample + Send + 'static,
-    f32: FromSample<T>,
+    T: Sample + SizedSample + Send + 'static,
 {
     let channels = config.channels as usize;
 
@@ -262,7 +261,7 @@ where
                 for frame in data.chunks(channels) {
                     let mut s = 0.0f32;
                     for &sample in frame {
-                        let v = f32::from_sample(sample);
+                        let v: f32 = sample.to_sample();
                         s += v * v;
                     }
                     sum += s / channels as f32;
