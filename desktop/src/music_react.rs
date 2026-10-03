@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Sample, SizedSample};
+use cpal::{FromSample, Sample, SizedSample};
 use serde::{Deserialize, Serialize};
 
 use crate::link_hub::LinkHub;
@@ -246,6 +246,7 @@ fn build_stream<T>(
 ) -> Result<cpal::Stream, String>
 where
     T: Sample + SizedSample + Send + 'static,
+    f32: FromSample<T>,
 {
     let channels = config.channels as usize;
 
