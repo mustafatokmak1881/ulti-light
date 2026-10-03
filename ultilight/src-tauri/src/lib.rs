@@ -139,6 +139,10 @@ fn save_led_mode(db: &AppDb, mode: LedMode) -> Result<(), String> {
     Ok(())
 }
 
+fn try_send_line(link: &LinkHub, line: &str) -> bool {
+    link.send_line_reliable(line)
+}
+
 fn device_send_err(transport: TransportKind) -> String {
     match transport {
         TransportKind::Usb => "Could not send to the ESP32. Check the USB connection.".into(),
@@ -256,15 +260,9 @@ fn push_cs2_gunshot_to_esp(link: &LinkHub, db: &AppDb) -> Result<(), String> {
     set_gunshot_color(r, g, b);
     set_gunshot_random(random);
     set_gunshot_random_vivid(vivid);
-    if !link.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err(device_send_err(link.transport()));
-    }
-    if !link.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err(device_send_err(link.transport()));
-    }
-    if !link.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err(device_send_err(link.transport()));
-    }
+    let _ = try_send_line(link, &wire_gunshot_color(r, g, b));
+    let _ = try_send_line(link, &wire_gunshot_random(random));
+    let _ = try_send_line(link, &wire_gunshot_random_vivid(vivid));
     Ok(())
 }
 
@@ -440,7 +438,7 @@ fn set_idle_theme(
     theme: u8,
 ) -> Result<u8, String> {
     save_idle_theme(&db, theme)?;
-    push_idle_theme_to_esp(&link.0, theme)?;
+    let _ = push_idle_theme_to_esp(&link.0, theme);
     Ok(idle_theme::get())
 }
 
@@ -472,11 +470,8 @@ fn set_idle_brightness(
     let l = save_brightness(&db, "idle_brightness", level)?;
     led_brightness::set_idle_level(l);
     let line = led_brightness::wire_idle_brightness(l);
-    if link.0.send_line_reliable(&line) {
-        Ok(l)
-    } else {
-        Err(device_send_err(link.0.transport()))
-    }
+    let _ = try_send_line(&link.0, &line);
+    Ok(l)
 }
 
 #[tauri::command]
@@ -488,11 +483,8 @@ fn set_fx_brightness(
     let l = save_brightness(&db, "fx_brightness", level)?;
     led_brightness::set_fx_level(l);
     let line = led_brightness::wire_fx_brightness(l);
-    if link.0.send_line_reliable(&line) {
-        Ok(l)
-    } else {
-        Err(device_send_err(link.0.transport()))
-    }
+    let _ = try_send_line(&link.0, &line);
+    Ok(l)
 }
 
 #[tauri::command]
@@ -501,13 +493,10 @@ fn set_music_brightness(
     link: State<'_, AppLink>,
     level: u8,
 ) -> Result<u8, String> {
-    let l = led_brightness::clamp_level(level);
-    db.set("music_brightness", &l.to_string())?;
+    let l = save_brightness(&db, "music_brightness", level)?;
     led_brightness::set_music_level(l);
     let line = led_brightness::wire_music_brightness(l);
-    if !link.0.send_line_reliable(&line) {
-        return Err(device_send_err(link.0.transport()));
-    }
+    let _ = try_send_line(&link.0, &line);
     Ok(l)
 }
 
@@ -521,9 +510,7 @@ fn set_cs2_gunshot_color(
     let hex = color_to_hex(r, g, b);
     db.set("cs2_gunshot_color", &hex)?;
     set_gunshot_color(r, g, b);
-    if !link.0.send_line_reliable(&wire_gunshot_color(r, g, b)) {
-        return Err(device_send_err(link.0.transport()));
-    }
+    let _ = try_send_line(&link.0, &wire_gunshot_color(r, g, b));
     Ok(hex)
 }
 
@@ -535,9 +522,7 @@ fn set_cs2_gunshot_random(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random", if random { "1" } else { "0" })?;
     set_gunshot_random(random);
-    if !link.0.send_line_reliable(&wire_gunshot_random(random)) {
-        return Err(device_send_err(link.0.transport()));
-    }
+    let _ = try_send_line(&link.0, &wire_gunshot_random(random));
     Ok(random)
 }
 
@@ -549,9 +534,7 @@ fn set_cs2_gunshot_random_vivid(
 ) -> Result<bool, String> {
     db.set("cs2_gunshot_random_vivid", if vivid { "1" } else { "0" })?;
     set_gunshot_random_vivid(vivid);
-    if !link.0.send_line_reliable(&wire_gunshot_random_vivid(vivid)) {
-        return Err(device_send_err(link.0.transport()));
-    }
+    let _ = try_send_line(&link.0, &wire_gunshot_random_vivid(vivid));
     Ok(vivid)
 }
 

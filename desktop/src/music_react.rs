@@ -222,17 +222,22 @@ fn spectrum_12(samples: &[f32; FFT_N], sample_rate: u32) -> [f32; LED_BANDS] {
 }
 
 fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
-    // Adaptive gain — quiet music still moves; peaks slam hard.
+    // Quiet → very dim; bass / loud hits → clear jump in brightness.
     let mut peak = SILENCE_FLOOR;
-    for &b in bands {
+    let mut bass_peak = SILENCE_FLOOR;
+    for (i, &b) in bands.iter().enumerate() {
         if b > peak {
             peak = b;
+        }
+        if i < 3 && b > bass_peak {
+            bass_peak = b;
         }
     }
     let gain = if peak < SILENCE_FLOOR {
         0.0
     } else {
-        (1.15 / peak).min(64.0)
+        // Slightly less aggressive AGC so absolute loudness still matters
+        (0.95 / peak).min(40.0)
     };
 
     let mut levels = [0u8; LED_BANDS];
@@ -242,16 +247,30 @@ fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
 
     for (i, &b) in bands.iter().enumerate() {
         let mut n = (b * gain).clamp(0.0, 1.0);
-        // Bass (first 3 bands) get extra punch
+        // Bass rides louder; mids/highs stay restrained until real energy
         if i < 3 {
-            n = (n * 1.35).min(1.0);
+            n = (n * 1.25).min(1.0);
+        } else {
+            n *= 0.72;
         }
-        // Hard contrast: soft floor black, hits near-white drive
-        n = n.powf(0.45);
-        if n < 0.08 {
+        // Expansive curve: soft material stays low, peaks pop
+        n = n.powf(1.55);
+        // Higher gate so "hafif müzik" almost sleeps
+        if n < 0.12 {
             n = 0.0;
+        } else {
+            // Compress the usable range into ~15–100% so dim base is obvious
+            n = 0.12 + (n - 0.12) * 0.88;
         }
-        levels[i] = (n * 255.0).round() as u8;
+        levels[i] = (n * 220.0).round().min(220.0) as u8;
+    }
+
+    // Extra bass slam when kick is strong relative to the rest
+    if bass_peak > peak * 0.55 {
+        for i in 0..3.min(LED_BANDS) {
+            let boosted = (levels[i] as u16).saturating_add(levels[i] as u16 / 3);
+            levels[i] = boosted.min(240) as u8;
+        }
     }
 
     levels

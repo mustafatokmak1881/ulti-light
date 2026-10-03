@@ -2,7 +2,7 @@ use core::cell::Cell;
 
 use critical_section::Mutex;
 use crate::constants::{LED_COUNT, USB_SAFE_MAX_BRIGHTNESS};
-use crate::led_brightness::{fx_brightness_cap, idle_min_max, idle_level};
+use crate::led_brightness::{fx_brightness_cap, idle_min_max, idle_level, music_brightness_cap};
 use esp_println::println;
 use smart_leds::{brightness, RGB8, SmartLedsWrite};
 
@@ -20,10 +20,17 @@ fn log_write_err(op: &str) {
     });
 }
 
-/// Scale effect frame level (0–255) into 0…[`USB_SAFE_MAX_BRIGHTNESS`].
+/// Scale effect frame level (0–255) into 0…[`USB_SAFE_MAX_BRIGHTNESS`] via **game** FX slider.
 #[inline]
 pub fn usb_safe(level: u8) -> u8 {
     let cap = fx_brightness_cap();
+    ((level as u16 * cap as u16) / 255) as u8
+}
+
+/// Scale level via **music** slider only (`Bm`).
+#[inline]
+pub fn music_safe(level: u8) -> u8 {
+    let cap = music_brightness_cap();
     ((level as u16 * cap as u16) / 255) as u8
 }
 
@@ -34,6 +41,22 @@ where
 {
     if led.write(brightness(frame.iter().cloned(), usb_safe(level))).is_err() {
         log_write_err("write_frame");
+    }
+}
+
+/// Music spectrum / beat visualizer — respects Music brightness, not Game.
+pub fn write_music_frame<W>(led: &mut W, frame: &[RGB8; LED_COUNT], level: u8)
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    let b = music_safe(level);
+    if b == 0 {
+        clear_leds(led);
+        return;
+    }
+    if led.write(brightness(frame.iter().cloned(), b)).is_err() {
+        log_write_err("write_music_frame");
     }
 }
 

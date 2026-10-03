@@ -6,7 +6,7 @@
 
 use crate::constants::LED_COUNT;
 use crate::led_brightness::music_level;
-use crate::led_io::{write_frame, write_idle_frame};
+use crate::led_io::{write_idle_frame, write_music_frame};
 use embassy_time::{Duration, Instant};
 use smart_leds::{RGB8, SmartLedsWrite};
 
@@ -108,7 +108,7 @@ impl IdleAnimator {
             .max(self.music_bands.get(2).copied().unwrap_or(0));
         let peak = self.music_bands.iter().copied().max().unwrap_or(0);
         // Hard threshold so only real hits flash
-        if bass < 140 && peak < 170 {
+        if bass < 155 && peak < 185 {
             return;
         }
 
@@ -198,13 +198,12 @@ impl IdleAnimator {
         RGB8::new(r, g, b)
     }
 
-    /// Base spectrum color: dark palette, high contrast with level.
+    /// Base spectrum color: dark palette; quiet stays dim, peaks open up.
     fn band_color(theme: u8, led_i: usize, level: u8) -> RGB8 {
-        if level < 8 {
+        if level < 14 {
             return RGB8::new(0, 0, 0);
         }
         let (d, m, h) = Self::palette_stops(theme);
-        // Each LED a different stop — spread across palette
         let t = ((led_i * 255) / LED_COUNT.max(1)) as u16;
         let base = if t < 128 {
             (
@@ -220,9 +219,15 @@ impl IdleAnimator {
                 Self::lerp(m.2, h.2, k, 127),
             )
         };
-        // Hard gamma: quiet almost black, peaks punch
-        let br = (level as u16 * level as u16 / 180).min(255);
-        let scale = |c: u8| ((c as u16 * br) / 200).min(255) as u8;
+        // Quadratic brightness: mid levels stay restrained
+        let br = (level as u16 * level as u16 / 255).min(255);
+        // Cap mid so "hafif" never floods the room; hits still climb
+        let br = if br < 90 {
+            br * 55 / 90
+        } else {
+            55 + (br - 90) * 200 / 165
+        };
+        let scale = |c: u8| ((c as u16 * br) / 255).min(255) as u8;
         RGB8::new(scale(base.0), scale(base.1), scale(base.2))
     }
 
@@ -312,8 +317,15 @@ impl IdleAnimator {
                 frame[i] = col;
             }
 
-            // Global write level high so peaks read in a bright room
-            write_frame(led, &frame, 255);
+            // Global cap follows peak: soft music stays dim overall
+            let peak = self.music_bands.iter().copied().max().unwrap_or(0);
+            let global = ((peak as u16 * pct as u16) / 100).min(255) as u8;
+            let global = if global < 40 {
+                global / 2
+            } else {
+                20 + ((global as u16 - 40) * 235 / 215) as u8
+            };
+            write_music_frame(led, &frame, global.max(if peak > 0 { 8 } else { 0 }));
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }

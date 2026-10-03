@@ -72,7 +72,18 @@ pub fn idle_min_max(percent: u8) -> (u8, u8) {
 
 #[must_use]
 pub fn fx_brightness_cap() -> u8 {
-    let p = clamp_level(fx_level());
+    brightness_cap_from_percent(fx_level())
+}
+
+/// Music visualizer ceiling — driven only by `Bm` / music slider, never game FX.
+#[must_use]
+pub fn music_brightness_cap() -> u8 {
+    brightness_cap_from_percent(music_level())
+}
+
+#[must_use]
+fn brightness_cap_from_percent(p: u8) -> u8 {
+    let p = clamp_level(p);
     if p == 0 {
         return 0;
     }
