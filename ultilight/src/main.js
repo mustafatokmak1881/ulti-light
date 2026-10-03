@@ -7,7 +7,9 @@ import {
   playMirrorEvent,
   setGunshotColorHex,
   setGunshotRandom,
+  setMusicThemeId,
 } from "./led_mirror.js";
+import { setMusicThemeId } from "./led_mirror.js";
 
 const setupPanel = document.getElementById("setup-panel");
 const runningPanel = document.getElementById("running-panel");
@@ -38,6 +40,7 @@ const diagExportMsg = document.getElementById("diag-export-msg");
 let selectedTheme = 0;
 let idleBrightness = 50;
 let fxBrightness = 100;
+let musicBrightness = 100;
 let cs2GunshotColorHex = "#FFB43C";
 let cs2GunshotRandomEnabled = true;
 let cs2GunshotRandomVividEnabled = true;
@@ -303,11 +306,11 @@ function syncThemeSelection(id) {
 function syncBrightnessUi() {
   for (const slider of document.querySelectorAll(".brightness-slider")) {
     const kind = slider.dataset.kind;
-    const level = kind === "idle" ? idleBrightness : fxBrightness;
+    const level =
+      kind === "idle" ? idleBrightness : kind === "music" ? musicBrightness : fxBrightness;
     slider.value = String(level);
-    const row = slider.closest(".slider-row");
-    const valueEl = row?.querySelector(`.slider-value[data-kind="${kind}"]`);
-    if (valueEl) valueEl.textContent = levelToPercent(level);
+    const label = document.querySelector(`.slider-value[data-kind="${kind}"]`);
+    if (label) label.textContent = `${level}%`;
   }
 }
 
@@ -379,12 +382,24 @@ function bindBrightnessSliders() {
       const persist = setupDone;
       if (slider.dataset.kind === "idle") {
         applyIdleBrightness(level, persist);
+      } else if (slider.dataset.kind === "music") {
+        applyMusicBrightness(level, persist);
       } else {
         applyFxBrightness(level, persist);
       }
     });
   }
 }
+
+async function applyMusicBrightness(level, persist) {
+  try {
+    musicBrightness = await invoke("set_music_brightness", { level });
+    syncBrightnessUi();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
 
 async function resetBrightnessDefaults() {
   errorEl.classList.add("hidden");
@@ -691,10 +706,12 @@ async function refresh() {
     selectedTheme = status.idle_theme ?? 0;
     idleBrightness = status.idle_brightness ?? 50;
     fxBrightness = status.fx_brightness ?? 100;
+    musicBrightness = status.music_brightness ?? 100;
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
     cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
     syncThemeSelection(selectedTheme);
+    try { setMusicThemeId(selectedTheme); } catch (_) {}
     selectedLedMode = status.led_mode || "auto";
     syncLedModeUi(selectedLedMode);
     syncBrightnessUi();

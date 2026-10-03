@@ -18,8 +18,8 @@ use ulti_light::games::cs2::{
 };
 use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
-use ulti_light::{get_led_mode, set_led_mode, LedMode};
-use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
+use ulti_light::{set_led_mode, LedMode};
+use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS, DEFAULT_MUSIC_BRIGHTNESS};
 use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
 use ulti_light::{
@@ -77,6 +77,7 @@ struct SetupStatus {
     cs2_gunshot_color: String,
     cs2_gunshot_random: bool,
     cs2_gunshot_random_vivid: bool,
+    music_brightness: u8,
     /// auto | game | music | off
     led_mode: String,
 }
@@ -92,6 +93,7 @@ struct Cs2GunshotStatus {
 struct BrightnessStatus {
     idle: u8,
     fx: u8,
+    music: u8,
 }
 
 #[derive(Serialize)]
@@ -194,18 +196,24 @@ fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
     Ok(l)
 }
 
-fn load_all_brightness(db: &AppDb) -> (u8, u8) {
+fn load_all_brightness(db: &AppDb) -> (u8, u8, u8) {
     let idle = load_brightness(db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS);
     let fx = load_brightness(db, "fx_brightness", DEFAULT_FX_BRIGHTNESS);
+    let music = load_brightness(db, "music_brightness", DEFAULT_MUSIC_BRIGHTNESS);
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
-    (idle, fx)
+    led_brightness::set_music_level(music);
+    (idle, fx, music)
 }
 
 fn push_brightness_to_esp(link: &LinkHub) -> Result<(), String> {
     let idle = led_brightness::wire_idle_brightness(led_brightness::idle_level());
     let fx = led_brightness::wire_fx_brightness(led_brightness::fx_level());
-    if link.send_line_reliable(&idle) && link.send_line_reliable(&fx) {
+    let music = led_brightness::wire_music_brightness(led_brightness::music_level());
+    if link.send_line_reliable(&idle)
+        && link.send_line_reliable(&fx)
+        && link.send_line_reliable(&music)
+    {
         Ok(())
     } else {
         Err(device_send_err(link.transport()))
@@ -391,7 +399,7 @@ fn get_serial_status(link: State<'_, AppLink>) -> DeviceStatus {
 fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus, String> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let idle_theme = load_idle_theme(&db);
-    let (idle_brightness, fx_brightness) = load_all_brightness(&db);
+    let (idle_brightness, fx_brightness, music_brightness) = load_all_brightness(&db);
     let led_mode = load_led_mode(&db);
     Ok(SetupStatus {
         setup_done: is_setup_done(&db),
@@ -403,6 +411,7 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         cs2_gunshot_color: load_cs2_gunshot_color(&db),
         cs2_gunshot_random: load_cs2_gunshot_random(&db),
         cs2_gunshot_random_vivid: load_cs2_gunshot_random_vivid(&db),
+        music_brightness,
         led_mode: led_mode.as_str().to_string(),
     })
 }
@@ -450,8 +459,8 @@ fn set_led_mode_cmd(db: State<'_, AppDb>, mode: String) -> Result<String, String
 
 #[tauri::command]
 fn get_brightness(db: State<'_, AppDb>) -> Result<BrightnessStatus, String> {
-    let (idle, fx) = load_all_brightness(&db);
-    Ok(BrightnessStatus { idle, fx })
+    let (idle, fx, music) = load_all_brightness(&db);
+    Ok(BrightnessStatus { idle, fx, music })
 }
 
 #[tauri::command]
@@ -484,6 +493,22 @@ fn set_fx_brightness(
     } else {
         Err(device_send_err(link.0.transport()))
     }
+}
+
+#[tauri::command]
+fn set_music_brightness(
+    db: State<'_, AppDb>,
+    link: State<'_, AppLink>,
+    level: u8,
+) -> Result<u8, String> {
+    let l = led_brightness::clamp_level(level);
+    db.set("music_brightness", &l.to_string())?;
+    led_brightness::set_music_level(l);
+    let line = led_brightness::wire_music_brightness(l);
+    if !link.0.send_line_reliable(&line) {
+        return Err(device_send_err(link.0.transport()));
+    }
+    Ok(l)
 }
 
 #[tauri::command]
@@ -557,10 +582,12 @@ fn reset_brightness_defaults(
 ) -> Result<BrightnessStatus, String> {
     let idle = save_brightness(&db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS)?;
     let fx = save_brightness(&db, "fx_brightness", DEFAULT_FX_BRIGHTNESS)?;
+    let music = save_brightness(&db, "music_brightness", DEFAULT_MUSIC_BRIGHTNESS)?;
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
+    led_brightness::set_music_level(music);
     push_brightness_to_esp(&link.0)?;
-    Ok(BrightnessStatus { idle, fx })
+    Ok(BrightnessStatus { idle, fx, music })
 }
 
 #[tauri::command]
@@ -694,6 +721,7 @@ pub fn run() {
             get_brightness,
             set_idle_brightness,
             set_fx_brightness,
+            set_music_brightness,
             reset_brightness_defaults,
             reset_cs2_gunshot_defaults,
             set_cs2_gunshot_color,

@@ -59,7 +59,7 @@ where
     }
     let b0 = ascii_upper_byte(trimmed[0]);
     let b1 = ascii_upper_byte(trimmed[1]);
-    if b0 != b'B' || (b1 != b'I' && b1 != b'F') {
+    if b0 != b'B' || (b1 != b'I' && b1 != b'F' && b1 != b'M') {
         return false;
     }
     let digits = &trimmed[2..];
@@ -80,12 +80,16 @@ where
             idle.render(led);
         }
         b'F' => set_fx_level(pct),
+        b'M' => {
+            crate::led_brightness::set_music_level(pct);
+            idle.render(led);
+        }
         _ => return false,
     }
     true
 }
 
-/// `m0`…`m255` — music intensity (drives idle pulse while recent).
+/// Music spectrum `M` + 24 hex (12×u8) or legacy `m0`…`m255` decimal.
 fn try_music_command(trimmed: &[u8], idle: &mut IdleAnimator) -> bool {
     if trimmed.is_empty() {
         return false;
@@ -94,19 +98,46 @@ fn try_music_command(trimmed: &[u8], idle: &mut IdleAnimator) -> bool {
     if b0 != b'M' {
         return false;
     }
-    let digits = &trimmed[1..];
-    if digits.is_empty() || !digits.iter().all(|b| b.is_ascii_digit()) {
+    let rest = &trimmed[1..];
+    if rest.is_empty() {
         return false;
     }
-    let mut level = 0u16;
-    for &d in digits {
-        level = level.saturating_mul(10).saturating_add((d - b'0') as u16);
-        if level > 255 {
-            return false;
+
+    // Spectrum: exactly 24 hex digits → 12 band levels.
+    if rest.len() == 24 && rest.iter().all(|b| b.is_ascii_hexdigit()) {
+        let mut bands = [0u8; crate::constants::LED_COUNT];
+        for i in 0..crate::constants::LED_COUNT {
+            let hi = rest[i * 2];
+            let lo = rest[i * 2 + 1];
+            bands[i] = (hex_nibble(hi) << 4) | hex_nibble(lo);
         }
+        idle.set_music_spectrum(&bands);
+        return true;
     }
-    idle.set_music_level(level as u8);
-    true
+
+    // Legacy single level decimal.
+    if rest.iter().all(|b| b.is_ascii_digit()) {
+        let mut level = 0u16;
+        for &d in rest {
+            level = level.saturating_mul(10).saturating_add((d - b'0') as u16);
+            if level > 255 {
+                return false;
+            }
+        }
+        idle.set_music_level(level as u8);
+        return true;
+    }
+    false
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => 0,
+    }
 }
 
 

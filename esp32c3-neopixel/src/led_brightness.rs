@@ -1,4 +1,4 @@
-//! User brightness 0–100% (`Bi0`…`Bi100` idle, `Bf0`…`Bf100` game effects).
+//! User brightness 0–100% (`Bi` idle, `Bf` game, `Bm` music).
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
@@ -7,9 +7,11 @@ use crate::constants::USB_SAFE_MAX_BRIGHTNESS;
 pub const BRIGHTNESS_MAX: u8 = 100;
 pub const DEFAULT_IDLE_BRIGHTNESS: u8 = 50;
 pub const DEFAULT_FX_BRIGHTNESS: u8 = 100;
+pub const DEFAULT_MUSIC_BRIGHTNESS: u8 = 100;
 
 static IDLE_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_IDLE_BRIGHTNESS);
 static FX_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_FX_BRIGHTNESS);
+static MUSIC_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_MUSIC_BRIGHTNESS);
 
 #[inline]
 pub fn clamp_level(id: u8) -> u8 {
@@ -24,6 +26,10 @@ pub fn fx_level() -> u8 {
     clamp_level(FX_LEVEL.load(Ordering::Relaxed))
 }
 
+pub fn music_level() -> u8 {
+    clamp_level(MUSIC_LEVEL.load(Ordering::Relaxed))
+}
+
 pub fn set_idle_level(id: u8) {
     IDLE_LEVEL.store(clamp_level(id), Ordering::Relaxed);
 }
@@ -32,7 +38,10 @@ pub fn set_fx_level(id: u8) {
     FX_LEVEL.store(clamp_level(id), Ordering::Relaxed);
 }
 
-/// UI 0–100 → effective 0–100. **0** = off; **1** = barely visible; **50** unchanged.
+pub fn set_music_level(id: u8) {
+    MUSIC_LEVEL.store(clamp_level(id), Ordering::Relaxed);
+}
+
 #[must_use]
 fn effect_strength(percent: u8) -> u16 {
     let p = clamp_level(percent) as u32;
@@ -46,7 +55,6 @@ fn effect_strength(percent: u8) -> u16 {
     }
 }
 
-/// Idle pulse floor/ceiling. **0** = off. **50** = original coaster (10…24).
 #[must_use]
 pub fn idle_min_max(percent: u8) -> (u8, u8) {
     let t = effect_strength(percent);
@@ -59,13 +67,9 @@ pub fn idle_min_max(percent: u8) -> (u8, u8) {
     if t == 1 {
         max = min;
     }
-    (
-        min.min(cap) as u8,
-        max.min(cap) as u8,
-    )
+    (min.min(cap) as u8, max.min(cap) as u8)
 }
 
-/// Game / ability cap. **0** = off; **50+** = full USB-safe; low end uses [`effect_strength`].
 #[must_use]
 pub fn fx_brightness_cap() -> u8 {
     let p = clamp_level(fx_level());

@@ -24,6 +24,28 @@ use cpal::{FromSample, Sample, SizedSample};
 use serde::{Deserialize, Serialize};
 
 use crate::link_hub::LinkHub;
+use crate::led_mirror::{mirror_event, LedMirrorEvent};
+
+type MirrorHook = std::sync::Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
+static MIRROR: std::sync::Mutex<Option<MirrorHook>> = std::sync::Mutex::new(None);
+
+/// Optional UI diagnostic mirror (same strip preview as game events).
+pub fn set_mirror_hook(hook: Option<MirrorHook>) {
+    if let Ok(mut g) = MIRROR.lock() {
+        *g = hook;
+    }
+}
+
+fn emit_music_mirror(line: &str, sent: bool) {
+    if !sent {
+        return;
+    }
+    if let Ok(g) = MIRROR.lock() {
+        if let Some(ref hook) = *g {
+            hook(mirror_event(line, true, 1));
+        }
+    }
+}
 
 const LED_BANDS: usize = 12;
 const GAME_HOLD_SECS: u64 = 18;
@@ -311,7 +333,9 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         if !allowed {
             if was_allowed || last_levels != silence {
                 let line = encode_spectrum_line(&silence);
-                let _ = link.send_line(&line);
+                if link.send_line(&line) {
+                    emit_music_mirror(&line, true);
+                }
                 last_levels = silence;
                 last_send = Instant::now();
             }
@@ -345,6 +369,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
         let line = encode_spectrum_line(&levels);
         if link.send_line(&line) {
+            emit_music_mirror(&line, true);
             last_levels = levels;
             last_send = Instant::now();
         }

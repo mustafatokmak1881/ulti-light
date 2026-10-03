@@ -38,6 +38,69 @@ const RANDOM_VIVID_PALETTE = [
   [255, 255, 255],
 ];
 
+
+/** Theme palette stops for music spectrum mirror (theme id from last known / default 0). */
+let musicThemeId = 0;
+export function setMusicThemeId(id) {
+  musicThemeId = Math.max(0, Math.min(9, id | 0));
+}
+
+const THEME_STOPS = [
+  [[18, 32, 72], [58, 118, 130], [120, 200, 230]],
+  [[42, 20, 4], [130, 62, 14], [255, 160, 40]],
+  [[52, 12, 8], [145, 48, 20], [255, 100, 40]],
+  [[48, 36, 8], [155, 120, 28], [255, 220, 80]],
+  [[14, 32, 12], [48, 105, 40], [100, 220, 80]],
+  [[38, 14, 48], [100, 48, 120], [220, 120, 255]],
+  [[48, 14, 24], [125, 48, 70], [255, 100, 140]],
+  [[20, 38, 52], [78, 118, 138], [140, 220, 255]],
+  [[30, 24, 58], [92, 75, 130], [180, 150, 255]],
+  [[52, 20, 16], [140, 72, 52], [255, 150, 100]],
+];
+
+function lerpByte(a, b, t) {
+  return Math.round(a + (b - a) * t);
+}
+
+function bandColor(ledI, level) {
+  const stops = THEME_STOPS[musicThemeId] || THEME_STOPS[0];
+  const t = ledI / Math.max(1, LED_COUNT - 1);
+  let r, g, b;
+  if (t < 0.5) {
+    const u = t * 2;
+    r = lerpByte(stops[0][0], stops[1][0], u);
+    g = lerpByte(stops[0][1], stops[1][1], u);
+    b = lerpByte(stops[0][2], stops[1][2], u);
+  } else {
+    const u = (t - 0.5) * 2;
+    r = lerpByte(stops[1][0], stops[2][0], u);
+    g = lerpByte(stops[1][1], stops[2][1], u);
+    b = lerpByte(stops[1][2], stops[2][2], u);
+  }
+  const br = Math.max(level / 2, (level * level) / 255) / 255;
+  return [
+    Math.min(255, Math.round(r * br * 1.15)),
+    Math.min(255, Math.round(g * br * 1.15)),
+    Math.min(255, Math.round(b * br * 1.15)),
+  ];
+}
+
+function parseSpectrumLine(line) {
+  if (!line || (line[0] !== "M" && line[0] !== "m")) return null;
+  const hex = line.slice(1);
+  if (hex.length !== 24 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const levels = [];
+  for (let i = 0; i < LED_COUNT; i++) {
+    levels.push(parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+  }
+  return levels;
+}
+
+function paintSpectrum(levels) {
+  const frame = levels.map((lv, i) => bandColor(i, lv));
+  setFrame(frame, 255);
+}
+
 export function setGunshotColorHex(hex) {
   const h = hex.replace("#", "");
   if (h.length !== 6) return;
@@ -375,6 +438,11 @@ async function playLolDeath(token) {
 }
 
 async function playWireLine(wireLine, token, ev = {}) {
+  const levels = parseSpectrumLine(wireLine);
+  if (levels) {
+    paintSpectrum(levels);
+    return;
+  }
   const line = wireLine.toUpperCase();
   if (line === "F") return playGunshot(token, ev);
   if (line === "CK") return playKill(token);
@@ -435,20 +503,34 @@ function setMirrorStatus(text, tone = "idle") {
 export async function playMirrorEvent(ev) {
   const label = ev.label || ev.wire_line;
   const sent = Boolean(ev.sent_to_device);
+  const wire = ev.wire_line || "";
 
   if (!sent) {
     setMirrorStatus("Event detected — ESP32 not connected, no mirror", "warn");
     return;
   }
 
+  // Music spectrum: continuous paint, light status, no log spam
+  const levels = parseSpectrumLine(wire);
+  if (levels) {
+    paintSpectrum(levels);
+    const peak = Math.max(...levels);
+    if (peak < 4) {
+      setMirrorStatus("Music — quiet", "idle");
+    } else {
+      setMirrorStatus(`Music spectrum (peak ${peak})`, "active");
+    }
+    return;
+  }
+
   const token = ++cancelToken;
   const repeat = Math.max(1, ev.repeat ?? 1);
   setMirrorStatus(`Playing: ${label}`, "active");
-  pushLog(`${label} (${ev.wire_line})`, true);
+  pushLog(`${label} (${wire})`, true);
 
   try {
     for (let i = 0; i < repeat; i++) {
-      await playWireLine(ev.wire_line, token, ev);
+      await playWireLine(wire, token, ev);
       if (repeat > 1 && i < repeat - 1) await sleep(8, token);
     }
     setMirrorStatus("Mirror + ESP32 command sent", "ok");

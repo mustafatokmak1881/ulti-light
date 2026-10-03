@@ -16,7 +16,7 @@ pub type MirrorHook = Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
 pub async fn run_bridge(link: LinkHub, mirror: Option<MirrorHook>) {
     log_bridge_started();
 
-    // System audio → idle theme pulse (respects LedMode + yields to recent game activity).
+    music_react::set_mirror_hook(mirror.clone());
     music_react::spawn(link.clone());
 
     let mut lol = lol::LolFeeds::spawn();
