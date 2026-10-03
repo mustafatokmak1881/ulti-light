@@ -96,6 +96,11 @@ impl BleLink {
         self.send_payload(line.as_bytes(), false)
     }
 
+    /// Raw binary payload (no CR/LF appended).
+    pub fn send_raw(&self, data: &[u8]) -> bool {
+        self.tx.try_send(data.to_vec()).is_ok()
+    }
+
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
         if lines.is_empty() {
             return true;

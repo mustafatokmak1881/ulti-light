@@ -13,7 +13,7 @@ use smart_leds::{RGB8, SmartLedsWrite};
 pub const IDLE_THEME_COUNT: u8 = 10;
 pub const IDLE_TICK_MS: u32 = 70;
 const PULSE_PERIOD: u32 = 50;
-const MUSIC_HOLD_MS: u64 = 400;
+const MUSIC_HOLD_MS: u64 = 70;
 
 /// Dark, saturated hits — never pale pastels.
 const VIVID: [[u8; 3]; 12] = [

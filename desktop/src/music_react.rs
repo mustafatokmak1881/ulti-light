@@ -1,12 +1,12 @@
 //! System-audio visualizer — WASAPI loopback (Windows) via cpal.
 //!
-//! Independent of the slow idle heartbeat. Themes only supply a color palette
-//! on the ESP; this module streams a **12-band spectrum** so each NeoPixel can
-//! light a different color at a different intensity (Discord-style).
+//! Real FFT spectrum → 12 LED bands, packed as **4-bit** binary frame
+//! for minimal wire traffic and near-zero latency.
 //!
-//! Wire format (one line):
-//!   `M` + 24 hex chars  →  12 bytes, LED 0…11 intensity 0x00–0xFF
-//! Example: `M00040810204080C0FFEE...`
+//! Wire format (binary, 8 bytes total, no CR/LF):
+//!   [0x02] [0x4D] [6 bytes packed 4-bit levels]
+//!
+//! Each nibble = 0..15 intensity (ESP expands ×17 → 0..255).
 //!
 //! Modes:
 //! - **Auto**  — spectrum only when no recent LoL/CS2 activity
@@ -15,12 +15,15 @@
 //! - **Off**   — never
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SizedSample};
+use parking_lot::Mutex;
+use realfft::num_complex::Complex;
+use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
 use crate::link_hub::LinkHub;
@@ -29,32 +32,45 @@ use crate::led_mirror::{mirror_event, LedMirrorEvent};
 type MirrorHook = std::sync::Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
 static MIRROR: std::sync::Mutex<Option<MirrorHook>> = std::sync::Mutex::new(None);
 
-/// Optional UI diagnostic mirror (same strip preview as game events).
 pub fn set_mirror_hook(hook: Option<MirrorHook>) {
     if let Ok(mut g) = MIRROR.lock() {
         *g = hook;
     }
 }
 
-fn emit_music_mirror(line: &str, sent: bool) {
+fn emit_music_mirror_levels(levels4: &[u8; LED_BANDS], sent: bool) {
     if !sent {
         return;
     }
+    // Expand for UI preview (same scale ESP uses)
+    let mut full = [0u8; LED_BANDS];
+    for i in 0..LED_BANDS {
+        full[i] = levels4[i].saturating_mul(17);
+    }
+    let line = encode_legacy_hex(&full);
     if let Ok(g) = MIRROR.lock() {
         if let Some(ref hook) = *g {
-            hook(mirror_event(line, true, 1));
+            hook(mirror_event(&line, true, 1));
         }
     }
 }
 
 const LED_BANDS: usize = 12;
 const GAME_HOLD_SECS: u64 = 18;
-const TICK_MS: u64 = 40;
-/// Send even if levels barely moved (keeps ESP music window alive).
-const KEEPALIVE_MS: u64 = 120;
-/// Ring buffer length for lightweight spectrum (power-of-two).
+
+/// Analysis hop — lower = lower latency, higher CPU.
+const HOP_SAMPLES: usize = 256;
+/// FFT size (power of two).
 const FFT_N: usize = 512;
-const SILENCE_FLOOR: f32 = 0.008;
+/// Target analysis period (ms). ~10 ms @ 48 kHz with hop 256.
+const TICK_MS: u64 = 8;
+/// Keepalive so ESP music window does not expire on quiet passages.
+const KEEPALIVE_MS: u64 = 50;
+const SILENCE_FLOOR: f32 = 0.006;
+
+/// Binary frame markers.
+const BIN_STX: u8 = 0x02;
+const BIN_M: u8 = 0x4D;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -148,18 +164,20 @@ fn music_allowed() -> bool {
     }
 }
 
-/// Shared mono PCM ring + write cursor (audio callback → analyzer).
+/// Lock-free-ish mono ring (parking_lot mutex, very short critical section).
 struct AudioRing {
-    buf: [f32; FFT_N],
+    buf: Vec<f32>,
     write: usize,
+    capacity: usize,
     filled: bool,
 }
 
 impl AudioRing {
-    fn new() -> Self {
+    fn new(capacity: usize) -> Self {
         Self {
-            buf: [0.0; FFT_N],
+            buf: vec![0.0; capacity],
             write: 0,
+            capacity,
             filled: false,
         }
     }
@@ -168,61 +186,64 @@ impl AudioRing {
         for s in samples {
             self.buf[self.write] = s;
             self.write += 1;
-            if self.write >= FFT_N {
+            if self.write >= self.capacity {
                 self.write = 0;
                 self.filled = true;
             }
         }
     }
 
-    fn snapshot(&self) -> Option<[f32; FFT_N]> {
-        if !self.filled && self.write < FFT_N / 4 {
-            return None;
+    /// Snapshot last `FFT_N` samples in chronological order.
+    fn snapshot(&self, out: &mut [f32; FFT_N]) -> bool {
+        if !self.filled && self.write < FFT_N {
+            return false;
         }
-        let mut out = [0.0f32; FFT_N];
-        let mut i = self.write;
-        for slot in out.iter_mut() {
-            *slot = self.buf[i];
-            i += 1;
-            if i >= FFT_N {
-                i = 0;
-            }
+        let start = if self.write >= FFT_N {
+            self.write - FFT_N
+        } else {
+            self.capacity - (FFT_N - self.write)
+        };
+        for i in 0..FFT_N {
+            let idx = (start + i) % self.capacity;
+            out[i] = self.buf[idx];
         }
-        Some(out)
+        true
     }
 }
 
-/// 12-band magnitudes from a real rectangular DFT (low CPU, good enough for LEDs).
-fn spectrum_12(samples: &[f32; FFT_N], sample_rate: u32) -> [f32; LED_BANDS] {
-    // Target center frequencies (Hz) — bass → treble, roughly log-spaced.
-    const FREQS: [f32; LED_BANDS] = [
-        60.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0, 10000.0,
-    ];
+/// Log-spaced center frequencies for 12 bands (bass → treble).
+const BAND_FREQS: [f32; LED_BANDS] = [
+    60.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0, 10000.0,
+];
+
+fn spectrum_from_fft(
+    spectrum: &[Complex<f32>],
+    sample_rate: u32,
+) -> [f32; LED_BANDS] {
     let sr = sample_rate.max(8000) as f32;
     let n = FFT_N as f32;
     let mut bands = [0.0f32; LED_BANDS];
+    let half = spectrum.len().min(FFT_N / 2);
 
-    // Hann window energy compensation roughly absorbed into AGC later.
-    for (bi, &freq) in FREQS.iter().enumerate() {
-        let k = (freq * n / sr).round().clamp(1.0, (FFT_N / 2 - 1) as f32);
-        let w = std::f32::consts::TAU * k / n;
-        let mut re = 0.0f32;
-        let mut im = 0.0f32;
-        for (i, &x) in samples.iter().enumerate() {
-            // Light Hann
-            let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos();
-            let xw = x * hann;
-            re += xw * (w * i as f32).cos();
-            im -= xw * (w * i as f32).sin();
+    for (bi, &freq) in BAND_FREQS.iter().enumerate() {
+        let k = (freq * n / sr).round() as usize;
+        let k = k.clamp(1, half.saturating_sub(1));
+        // Small neighborhood average for stability
+        let lo = k.saturating_sub(1);
+        let hi = (k + 1).min(half - 1);
+        let mut sum = 0.0f32;
+        let mut cnt = 0u32;
+        for i in lo..=hi {
+            let c = spectrum[i];
+            sum += (c.re * c.re + c.im * c.im).sqrt();
+            cnt += 1;
         }
-        // Magnitude, normalized
-        bands[bi] = (re * re + im * im).sqrt() / (n * 0.25);
+        bands[bi] = if cnt > 0 { sum / cnt as f32 } else { 0.0 };
     }
     bands
 }
 
-fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
-    // Quiet → very dim; bass / loud hits → clear jump in brightness.
+fn bands_to_levels4(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
     let mut peak = SILENCE_FLOOR;
     let mut bass_peak = SILENCE_FLOOR;
     for (i, &b) in bands.iter().enumerate() {
@@ -236,8 +257,7 @@ fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
     let gain = if peak < SILENCE_FLOOR {
         0.0
     } else {
-        // Slightly less aggressive AGC so absolute loudness still matters
-        (0.95 / peak).min(40.0)
+        (0.92 / peak).min(48.0)
     };
 
     let mut levels = [0u8; LED_BANDS];
@@ -247,36 +267,59 @@ fn bands_to_levels(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
 
     for (i, &b) in bands.iter().enumerate() {
         let mut n = (b * gain).clamp(0.0, 1.0);
-        // Bass rides louder; mids/highs stay restrained until real energy
         if i < 3 {
-            n = (n * 1.25).min(1.0);
+            n = (n * 1.30).min(1.0); // bass boost
+        } else if i >= 8 {
+            n *= 0.85; // treble slightly restrained
         } else {
-            n *= 0.72;
+            n *= 0.78;
         }
-        // Expansive curve: soft material stays low, peaks pop
-        n = n.powf(1.55);
-        // Higher gate so "hafif müzik" almost sleeps
-        if n < 0.12 {
+        n = n.powf(1.45);
+        if n < 0.10 {
             n = 0.0;
         } else {
-            // Compress the usable range into ~15–100% so dim base is obvious
-            n = 0.12 + (n - 0.12) * 0.88;
+            n = 0.10 + (n - 0.10) * 0.90;
         }
-        levels[i] = (n * 220.0).round().min(220.0) as u8;
+        // Quantize to 4-bit (0..15)
+        levels[i] = (n * 15.0).round().min(15.0) as u8;
     }
 
-    // Extra bass slam when kick is strong relative to the rest
+    // Kick slam
     if bass_peak > peak * 0.55 {
         for i in 0..3.min(LED_BANDS) {
-            let boosted = (levels[i] as u16).saturating_add(levels[i] as u16 / 3);
-            levels[i] = boosted.min(240) as u8;
+            levels[i] = levels[i].saturating_add(2).min(15);
         }
     }
-
     levels
 }
 
-fn encode_spectrum_line(levels: &[u8; LED_BANDS]) -> String {
+/// Pack 12 × 4-bit into 6 bytes (high nibble = even index).
+fn pack_4bit(levels: &[u8; LED_BANDS]) -> [u8; 6] {
+    let mut out = [0u8; 6];
+    for i in 0..6 {
+        let hi = levels[i * 2] & 0x0F;
+        let lo = levels[i * 2 + 1] & 0x0F;
+        out[i] = (hi << 4) | lo;
+    }
+    out
+}
+
+/// Full 8-byte binary frame.
+fn encode_binary_frame(levels4: &[u8; LED_BANDS]) -> [u8; 8] {
+    let packed = pack_4bit(levels4);
+    [
+        BIN_STX,
+        BIN_M,
+        packed[0],
+        packed[1],
+        packed[2],
+        packed[3],
+        packed[4],
+        packed[5],
+    ]
+}
+
+fn encode_legacy_hex(levels: &[u8; LED_BANDS]) -> String {
     let mut s = String::with_capacity(1 + LED_BANDS * 2);
     s.push('M');
     for &l in levels {
@@ -286,12 +329,26 @@ fn encode_spectrum_line(levels: &[u8; LED_BANDS]) -> String {
     s
 }
 
-fn levels_delta(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
+fn levels_delta4(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
     let mut d = 0u32;
     for i in 0..LED_BANDS {
         d += (a[i] as i16 - b[i] as i16).unsigned_abs() as u32;
     }
     d
+}
+
+/// Fast attack / slower release smoothing on 4-bit levels.
+fn smooth_levels(prev: &mut [u8; LED_BANDS], next: &[u8; LED_BANDS]) {
+    for i in 0..LED_BANDS {
+        if next[i] >= prev[i] {
+            // Fast attack
+            prev[i] = next[i];
+        } else {
+            // Slow release (~2 steps)
+            let drop = ((prev[i] - next[i]) / 2).max(1);
+            prev[i] = prev[i].saturating_sub(drop);
+        }
+    }
 }
 
 pub fn spawn(link: LinkHub) {
@@ -314,16 +371,22 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         .default_output_device()
         .ok_or_else(|| "no default output device".to_string())?;
     let name = device.name().unwrap_or_else(|_| "<unknown>".into());
-    eprintln!("[music] spectrum loopback on: {name}");
+    eprintln!("[music] FFT spectrum loopback on: {name}");
 
     let config = device
         .default_output_config()
         .map_err(|e| format!("default_output_config: {e}"))?;
     let sample_rate = config.sample_rate().0;
     let sample_format = config.sample_format();
-    let stream_config: cpal::StreamConfig = config.into();
 
-    let ring = Arc::new(Mutex::new(AudioRing::new()));
+    // Prefer smaller buffer for lower latency when the host allows it.
+    let mut stream_config: cpal::StreamConfig = config.clone().into();
+    // Request ~5–10 ms buffer if possible
+    let target_buf = (sample_rate as u32 / 150).max(128); // ~6.7 ms @ 48k
+    stream_config.buffer_size = cpal::BufferSize::Fixed(target_buf);
+
+    let ring_cap = FFT_N * 4;
+    let ring = Arc::new(Mutex::new(AudioRing::new(ring_cap)));
     let ring_cb = ring.clone();
     let err_fn = |e| eprintln!("[music] stream error: {e}");
 
@@ -331,27 +394,80 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
         cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
         cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
+        other => {
+            // Fallback to default config if Fixed buffer rejected
+            let fallback: cpal::StreamConfig = config.into();
+            return build_and_run_fallback(device, fallback, sample_format, sample_rate, ring, link);
+        }
+    };
+
+    if let Err(e) = stream.play() {
+        eprintln!("[music] Fixed buffer play failed ({e}), falling back to default");
+        let fallback: cpal::StreamConfig = config.into();
+        return build_and_run_fallback(device, fallback, sample_format, sample_rate, ring, link);
+    }
+
+    eprintln!(
+        "[music] FFT running @ {sample_rate} Hz | hop={HOP_SAMPLES} fft={FFT_N} tick={TICK_MS}ms | binary 4-bit frame (8 B)"
+    );
+    analyze_loop(link, ring, sample_rate)
+}
+
+fn build_and_run_fallback(
+    device: cpal::Device,
+    stream_config: cpal::StreamConfig,
+    sample_format: cpal::SampleFormat,
+    sample_rate: u32,
+    ring: Arc<Mutex<AudioRing>>,
+    link: LinkHub,
+) -> Result<(), String> {
+    let ring_cb = ring.clone();
+    let err_fn = |e| eprintln!("[music] stream error: {e}");
+    let stream = match sample_format {
+        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
+        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
+        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
         other => return Err(format!("unsupported sample format: {other:?}")),
     };
     stream.play().map_err(|e| format!("play: {e}"))?;
-    eprintln!("[music] spectrum running @ {sample_rate} Hz (mode={:?})", get_mode());
+    eprintln!("[music] FFT running (default buffer) @ {sample_rate} Hz | binary 4-bit");
+    analyze_loop(link, ring, sample_rate)
+}
+
+fn analyze_loop(
+    link: LinkHub,
+    ring: Arc<Mutex<AudioRing>>,
+    sample_rate: u32,
+) -> Result<(), String> {
+    let mut planner = RealFftPlanner::<f32>::new();
+    let r2c = planner.plan_fft_forward(FFT_N);
+    let mut indata = r2c.make_input_vec();
+    let mut spectrum = r2c.make_output_vec();
+    let mut window = [0.0f32; FFT_N];
+    // Hann window
+    for i in 0..FFT_N {
+        window[i] = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_N as f32).cos();
+    }
 
     let mut last_send = Instant::now() - Duration::from_secs(1);
-    let mut last_levels = [0u8; LED_BANDS];
+    let mut smoothed = [0u8; LED_BANDS];
+    let mut last_sent = [0u8; LED_BANDS];
     let mut was_allowed = true;
     let silence = [0u8; LED_BANDS];
+    let mut time_samples = [0.0f32; FFT_N];
 
     loop {
         thread::sleep(Duration::from_millis(TICK_MS));
 
         let allowed = music_allowed();
         if !allowed {
-            if was_allowed || last_levels != silence {
-                let line = encode_spectrum_line(&silence);
-                if link.send_line(&line) {
-                    emit_music_mirror(&line, true);
+            if was_allowed || last_sent != silence {
+                let frame = encode_binary_frame(&silence);
+                if link.send_raw(&frame) {
+                    emit_music_mirror_levels(&silence, true);
                 }
-                last_levels = silence;
+                last_sent = silence;
+                smoothed = silence;
                 last_send = Instant::now();
             }
             was_allowed = false;
@@ -359,33 +475,41 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         }
         was_allowed = true;
 
-        let snap = {
-            let g = ring.lock().unwrap_or_else(|e| e.into_inner());
-            g.snapshot()
-        };
-        let Some(samples) = snap else {
+        {
+            let g = ring.lock();
+            if !g.snapshot(&mut time_samples) {
+                continue;
+            }
+        }
+
+        // Window + FFT
+        for i in 0..FFT_N {
+            indata[i] = time_samples[i] * window[i];
+        }
+        if r2c.process(&mut indata, &mut spectrum).is_err() {
             continue;
-        };
+        }
 
-        let bands = spectrum_12(&samples, sample_rate);
-        let levels = bands_to_levels(&bands);
+        let bands = spectrum_from_fft(&spectrum, sample_rate);
+        let raw4 = bands_to_levels4(&bands);
+        smooth_levels(&mut smoothed, &raw4);
 
-        let delta = levels_delta(&levels, &last_levels);
+        let delta = levels_delta4(&smoothed, &last_sent);
         let keepalive = last_send.elapsed() >= Duration::from_millis(KEEPALIVE_MS);
-        let all_quiet = levels.iter().all(|&l| l < 4);
+        let all_quiet = smoothed.iter().all(|&l| l == 0);
 
-        if all_quiet && last_levels.iter().all(|&l| l < 4) {
+        if all_quiet && last_sent.iter().all(|&l| l == 0) {
             continue;
         }
-        // ~1.5 average delta per LED
-        if delta < 18 && !keepalive && !all_quiet {
+        // 4-bit: small threshold
+        if delta < 3 && !keepalive && !all_quiet {
             continue;
         }
 
-        let line = encode_spectrum_line(&levels);
-        if link.send_line(&line) {
-            emit_music_mirror(&line, true);
-            last_levels = levels;
+        let frame = encode_binary_frame(&smoothed);
+        if link.send_raw(&frame) {
+            emit_music_mirror_levels(&smoothed, true);
+            last_sent = smoothed;
             last_send = Instant::now();
         }
     }
@@ -417,9 +541,7 @@ where
                     }
                     s / channels as f32
                 });
-                if let Ok(mut g) = ring.lock() {
-                    g.push_mono(mono);
-                }
+                ring.lock().push_mono(mono);
             },
             err_fn,
             None,

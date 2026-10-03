@@ -106,6 +106,15 @@ impl LinkHub {
         }
     }
 
+    /// Raw binary (no CR/LF). Preferred for high-rate music spectrum.
+    pub fn send_raw(&self, data: &[u8]) -> bool {
+        match self.active_transport() {
+            TransportKind::Usb => self.usb.send_raw(data),
+            TransportKind::Ble => self.ble.send_raw(data),
+            TransportKind::None => false,
+        }
+    }
+
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
         match self.active_transport() {
             TransportKind::Usb => self.usb.send_lines_concatenated(lines),

@@ -73,6 +73,11 @@ impl AutoSerialPort {
         self.enqueue(v)
     }
 
+    /// Raw binary payload (no CR/LF). Used for compact music spectrum frames.
+    pub fn send_raw(&self, data: &[u8]) -> bool {
+        self.enqueue(data.to_vec())
+    }
+
     /// Multiple lines as one USB `write_all` (single queue entry).
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
         if lines.is_empty() {

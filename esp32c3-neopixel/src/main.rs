@@ -245,6 +245,45 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
+    // ── Binary music frame state (0x02 0x4D + 6 packed nibbles) ──────────
+    // Static state kept across calls; reset on any text path.
+    static mut BIN_POS: u8 = 0;
+    static mut BIN_BUF: [u8; 6] = [0; 6];
+
+    unsafe {
+        if BIN_POS == 0 {
+            if byte == 0x02 {
+                BIN_POS = 1;
+                return false;
+            }
+        } else if BIN_POS == 1 {
+            if byte == 0x4D {
+                BIN_POS = 2;
+                return false;
+            } else {
+                BIN_POS = 0; // false start
+            }
+        } else {
+            // collecting 6 payload bytes
+            let idx = (BIN_POS - 2) as usize;
+            BIN_BUF[idx] = byte;
+            BIN_POS += 1;
+            if BIN_POS >= 8 {
+                // complete frame → unpack 12 × 4-bit
+                let mut bands = [0u8; crate::constants::LED_COUNT];
+                for i in 0..6 {
+                    let b = BIN_BUF[i];
+                    bands[i * 2] = (b >> 4) * 17;     // 0..15 → 0..255
+                    bands[i * 2 + 1] = (b & 0x0F) * 17;
+                }
+                idle.set_music_spectrum(&bands);
+                BIN_POS = 0;
+                return true;
+            }
+            return false;
+        }
+    }
+
     if byte == b'\r' {
         return false;
     }
@@ -252,7 +291,6 @@ where
         if *line_len > 0 {
             let trimmed = trim_ascii_ws(&line[..*line_len]);
             let mut mux = MuxTx::new(usb_tx);
-            // Drain both USB and BLE so spray `F`s queue during effects over either link.
             let mut rx_drain = |buf: &mut [u8]| {
                 let mut n = 0;
                 while n < buf.len() {
@@ -284,3 +322,4 @@ where
     }
     false
 }
+
