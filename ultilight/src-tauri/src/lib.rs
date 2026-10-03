@@ -18,6 +18,7 @@ use ulti_light::games::cs2::{
 };
 use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
+use ulti_light::{get_led_mode, set_led_mode, LedMode};
 use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS};
 use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
@@ -76,6 +77,8 @@ struct SetupStatus {
     cs2_gunshot_color: String,
     cs2_gunshot_random: bool,
     cs2_gunshot_random_vivid: bool,
+    /// auto | game | music | off
+    led_mode: String,
 }
 
 #[derive(Serialize)]
@@ -114,6 +117,23 @@ fn save_idle_theme(db: &AppDb, theme: u8) -> Result<(), String> {
     let t = idle_theme::clamp_theme(theme);
     db.set("idle_theme", &t.to_string())?;
     idle_theme::set(t);
+    Ok(())
+}
+
+fn load_led_mode(db: &AppDb) -> LedMode {
+    let m = db
+        .get("led_mode")
+        .ok()
+        .flatten()
+        .map(|s| LedMode::from_str(&s))
+        .unwrap_or_default();
+    set_led_mode(m);
+    m
+}
+
+fn save_led_mode(db: &AppDb, mode: LedMode) -> Result<(), String> {
+    db.set("led_mode", mode.as_str())?;
+    set_led_mode(mode);
     Ok(())
 }
 
@@ -372,6 +392,7 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let idle_theme = load_idle_theme(&db);
     let (idle_brightness, fx_brightness) = load_all_brightness(&db);
+    let led_mode = load_led_mode(&db);
     Ok(SetupStatus {
         setup_done: is_setup_done(&db),
         autostart_enabled,
@@ -382,6 +403,7 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         cs2_gunshot_color: load_cs2_gunshot_color(&db),
         cs2_gunshot_random: load_cs2_gunshot_random(&db),
         cs2_gunshot_random_vivid: load_cs2_gunshot_random_vivid(&db),
+        led_mode: led_mode.as_str().to_string(),
     })
 }
 
@@ -411,6 +433,19 @@ fn set_idle_theme(
     save_idle_theme(&db, theme)?;
     push_idle_theme_to_esp(&link.0, theme)?;
     Ok(idle_theme::get())
+}
+
+#[tauri::command]
+fn get_led_mode_cmd(db: State<'_, AppDb>) -> Result<String, String> {
+    Ok(load_led_mode(&db).as_str().to_string())
+}
+
+#[tauri::command]
+fn set_led_mode_cmd(db: State<'_, AppDb>, mode: String) -> Result<String, String> {
+    let m = LedMode::from_str(&mode);
+    save_led_mode(&db, m)?;
+    log_app(&format!("LED mode → {}", m.as_str()));
+    Ok(m.as_str().to_string())
 }
 
 #[tauri::command]
@@ -654,6 +689,8 @@ pub fn run() {
             list_idle_themes,
             get_idle_theme,
             set_idle_theme,
+            get_led_mode_cmd,
+            set_led_mode_cmd,
             get_brightness,
             set_idle_brightness,
             set_fx_brightness,
@@ -671,6 +708,7 @@ pub fn run() {
 
             let db = AppDb::open(app.handle())?;
             let theme = load_idle_theme(&db);
+            let _ = load_led_mode(&db);
             let setup_done = is_setup_done(&db);
             let _ = load_all_brightness(&db);
             app.manage(db);

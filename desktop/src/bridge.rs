@@ -16,7 +16,7 @@ pub type MirrorHook = Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
 pub async fn run_bridge(link: LinkHub, mirror: Option<MirrorHook>) {
     log_bridge_started();
 
-    // System audio → idle theme pulse (preempted automatically by game effects).
+    // System audio → idle theme pulse (respects LedMode + yields to recent game activity).
     music_react::spawn(link.clone());
 
     let mut lol = lol::LolFeeds::spawn();
@@ -26,14 +26,17 @@ pub async fn run_bridge(link: LinkHub, mirror: Option<MirrorHook>) {
         tokio::select! {
             m = lol.lcu_rx.recv() => {
                 let Some(ev) = m else { break };
+                music_react::note_game_activity();
                 lol.on_lcu_event(&link, ev, mirror.as_deref());
             }
             m = lol.game_rx.recv() => {
                 let Some(ge) = m else { break };
+                music_react::note_game_activity();
                 lol.on_gameplay_event(&link, ge, mirror.as_deref());
             }
             m = cs2_rx.recv() => {
                 let Some(ev) = m else { break };
+                music_react::note_game_activity();
                 cs2::handle_event(&link, ev, mirror.as_deref());
             }
         }

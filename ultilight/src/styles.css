@@ -582,3 +582,10 @@ h1 {
   max-height: calc(100vh - 1.5rem);
   overflow-y: auto;
 }
+
+.led-mode-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+  line-height: 1.35;
+}

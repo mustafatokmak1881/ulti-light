@@ -24,6 +24,7 @@ const bleConnectionState = document.getElementById("ble-connection-state");
 const statusDot = document.getElementById("status-dot");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
+const ledModeSelect = document.getElementById("led-mode-select");
 const cs2GunshotColor = document.getElementById("cs2-gunshot-color");
 const cs2GunshotRandom = document.getElementById("cs2-gunshot-random");
 const cs2GunshotRandomVivid = document.getElementById("cs2-gunshot-random-vivid");
@@ -42,6 +43,7 @@ let cs2GunshotRandomEnabled = true;
 let cs2GunshotRandomVividEnabled = true;
 let setupDone = false;
 let themes = [];
+let selectedLedMode = "auto";
 let serialEverConnected = false;
 let lastTransport = "none";
 let diagBootstrapped = false;
@@ -307,6 +309,32 @@ function syncBrightnessUi() {
     const valueEl = row?.querySelector(`.slider-value[data-kind="${kind}"]`);
     if (valueEl) valueEl.textContent = levelToPercent(level);
   }
+}
+
+function syncLedModeUi(mode) {
+  selectedLedMode = mode || "auto";
+  if (ledModeSelect) {
+    ledModeSelect.value = selectedLedMode;
+  }
+}
+
+async function applyLedMode(mode, persist) {
+  const next = mode || "auto";
+  try {
+    const applied = await invoke("set_led_mode_cmd", { mode: next });
+    selectedLedMode = applied;
+    syncLedModeUi(applied);
+  } catch (e) {
+    showError(String(e));
+    syncLedModeUi(selectedLedMode);
+  }
+}
+
+function bindLedModeSelect() {
+  if (!ledModeSelect) return;
+  ledModeSelect.addEventListener("change", () => {
+    applyLedMode(ledModeSelect.value, true);
+  });
 }
 
 async function applyTheme(id, persist) {
@@ -667,6 +695,8 @@ async function refresh() {
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
     cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
     syncThemeSelection(selectedTheme);
+    selectedLedMode = status.led_mode || "auto";
+    syncLedModeUi(selectedLedMode);
     syncBrightnessUi();
     syncCs2GunshotUi();
     if (setupDone) {
@@ -716,6 +746,7 @@ hideBtn.addEventListener("click", async () => {
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();
 bindThemeSelect();
+bindLedModeSelect();
 bindCs2GunshotControls();
 bindLedDiagnostic();
 bindDiagPanel();

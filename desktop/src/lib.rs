@@ -18,6 +18,7 @@ pub mod music_react;
 mod win_bluetooth;
 
 pub use bridge::{run_bridge, MirrorHook};
+pub use music_react::{get_mode as get_led_mode, set_mode as set_led_mode, LedMode};
 pub use diag_log::{
     clear as clear_diag_log, desktop_export_path, entries as diag_entries, export_text as diag_export_text,
     log_app, log_bridge_started, log_cs2_event, log_cs2_fire, log_esp_link, log_esp_send,

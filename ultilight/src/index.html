@@ -56,6 +56,19 @@
         </label>
       </section>
 
+      <section id="led-mode-section" class="panel-section">
+        <label class="field-row" for="led-mode-select">
+          <span class="section-label">LED priority</span>
+          <select id="led-mode-select" class="theme-select" title="When LoL/CS2 is active vs system audio">
+            <option value="auto">Auto (game when playing)</option>
+            <option value="game">Game only</option>
+            <option value="music">System audio</option>
+            <option value="off">Off (idle themes only)</option>
+          </select>
+        </label>
+        <p class="led-mode-hint">Auto yields to LoL / CS2 while you play, then follows music again.</p>
+      </section>
+
       <section id="setup-panel">
         <p class="setup-note">Bluetooth preferred · USB fallback · LoL or CS2</p>
         <label class="check compact-check">
