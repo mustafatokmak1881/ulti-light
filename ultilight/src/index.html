@@ -8,30 +8,39 @@
     <script type="module" src="main.js" defer></script>
   </head>
   <body>
-    <main class="card">
+    <main class="card card-compact">
       <div class="glow" aria-hidden="true"></div>
+
       <header>
-        <p class="eyebrow">LoL / CS2</p>
         <h1>Ulti Light</h1>
-        <p class="subtitle" id="subtitle">Running</p>
+        <p class="subtitle" id="subtitle">Starting…</p>
+        <p class="status-dot" id="status-dot">●</p>
       </header>
 
-      <p class="device-banner hidden" id="device-banner" role="status" aria-live="polite">
-        Device not connected — scanning Bluetooth, or USB can be used as a fallback.
-      </p>
+      <p class="device-banner hidden" id="device-banner" role="status" aria-live="polite"></p>
 
-      <section class="connection-panel" id="connection-panel" aria-label="Device connection">
+      <section class="connection-panel compact" id="connection-panel" aria-label="Connection">
         <div class="connection-row">
-          <span class="connection-label">Bluetooth</span>
-          <span class="connection-state" id="ble-connection-state">Preparing…</span>
+          <span class="connection-label">BT</span>
+          <span class="connection-state" id="ble-connection-state">…</span>
         </div>
         <div class="connection-row">
           <span class="connection-label">USB</span>
-          <span class="connection-state" id="usb-connection-state">Fallback</span>
+          <span class="connection-state" id="usb-connection-state">…</span>
         </div>
       </section>
 
-      <section id="brightness-section" class="panel-section">
+      <section class="panel-section">
+        <label class="field-row" for="theme-select">
+          <span class="section-label">Theme</span>
+          <div class="theme-picker">
+            <span class="theme-swatch" id="theme-swatch" aria-hidden="true"></span>
+            <select id="theme-select" class="theme-select"></select>
+          </div>
+        </label>
+      </section>
+
+      <section class="panel-section">
         <div class="row-head">
           <span class="section-label">Brightness</span>
           <button type="button" class="link-btn" data-reset-brightness>Default</button>
@@ -50,104 +59,45 @@
         </label>
       </section>
 
-      <section id="theme-section" class="panel-section">
-        <label class="field-row" for="theme-select">
-          <span class="section-label">Idle theme</span>
-          <div class="theme-picker">
-            <span class="theme-swatch" id="theme-swatch" aria-hidden="true"></span>
-            <select id="theme-select" class="theme-select"></select>
-          </div>
-        </label>
-      </section>
-
-      <section id="led-mode-section" class="panel-section">
+      <section class="panel-section">
         <label class="field-row" for="led-mode-select">
-          <span class="section-label">LED priority</span>
-          <select id="led-mode-select" class="theme-select" title="When LoL/CS2 is active vs system audio">
-            <option value="auto">Auto (game when playing)</option>
+          <span class="section-label">LED mode</span>
+          <select id="led-mode-select" class="theme-select">
+            <option value="auto">Auto</option>
             <option value="game">Game only</option>
-            <option value="music">System audio</option>
-            <option value="off">Off (idle themes only)</option>
+            <option value="music">Music only</option>
+            <option value="off">Off</option>
           </select>
         </label>
-        <p class="led-mode-hint">Auto yields to LoL / CS2 while you play, then follows music again.</p>
       </section>
 
-      <section id="setup-panel" class="hidden">
-        <p class="setup-note">Bluetooth preferred · USB fallback · LoL or CS2</p>
-        <label class="check compact-check">
-          <input type="checkbox" id="autostart" checked />
-          <span>Launch at startup</span>
-        </label>
-        <button type="button" class="primary" id="start-btn">Set up and run</button>
-      </section>
-
-      <section id="running-panel">
-        <p class="status-dot" id="status-dot">● Running</p>
-
-        <section class="panel-section led-diagnostic" aria-label="LED diagnostic mirror">
-          <div class="row-head">
-            <span class="section-label">LED diagnostic</span>
-          </div>
-          <p class="led-mirror-hint">
-            Preview lights up only when the event is captured and the command reaches the ESP32.
-          </p>
-          <div class="led-strip-wrap">
-            <div class="led-strip" id="led-strip" aria-label="12 LED preview"></div>
-          </div>
-          <p class="led-mirror-status" id="led-mirror-status">Waiting for confirmed ESP32 command…</p>
-          <div class="led-test-grid" id="led-test-grid">
-            <button type="button" class="led-test-btn" data-wire="F">Fire</button>
-            <button type="button" class="led-test-btn" data-wire="CK">Kill</button>
-            <button type="button" class="led-test-btn" data-wire="CH">Headshot</button>
-            <button type="button" class="led-test-btn" data-wire="CI">Hit</button>
-            <button type="button" class="led-test-btn" data-wire="R">LoL R</button>
-            <button type="button" class="led-test-btn" data-wire="Q">LoL Q</button>
-            <button type="button" class="led-test-btn" data-wire="A">LoL AA</button>
-            <button type="button" class="led-test-btn" data-wire="D">LoL death</button>
-          </div>
-          <div class="led-mirror-log" id="led-mirror-log" aria-live="polite"></div>
-        </section>
-
-        <section class="panel-section diag-panel" aria-label="Diagnostic log">
-          <div class="row-head">
-            <span class="section-label">Diagnostic log</span>
-            <div class="diag-actions">
-              <button type="button" class="link-btn" id="diag-clear-btn">Clear</button>
-              <button type="button" class="link-btn" id="diag-export-btn">Save to Desktop</button>
-            </div>
-          </div>
-          <p class="diag-hint">For support screenshots — shows CS2 → desktop → ESP pipeline.</p>
-          <div class="diag-chips" id="diag-chips" aria-live="polite"></div>
-          <div class="diag-log" id="diag-log" aria-live="polite"></div>
-          <p class="diag-export-msg hidden" id="diag-export-msg"></p>
-        </section>
-
-        <div class="panel-section cs2-block">
-          <div class="row-head">
-            <span class="section-label">CS2 gunshot</span>
-            <button type="button" class="link-btn" data-reset-cs2-gunshot>Default</button>
-          </div>
-          <div class="cs2-row">
-            <input type="color" id="cs2-gunshot-color" value="#FFB43C" title="Gunshot color" />
-            <label class="check inline-check">
-              <input type="checkbox" id="cs2-gunshot-random" checked />
-              <span>Random</span>
-            </label>
-            <label class="check inline-check cs2-random-vivid-check">
-              <input type="checkbox" id="cs2-gunshot-random-vivid" checked />
-              <span>Vivid</span>
-            </label>
-          </div>
+      <!-- Hidden stubs so existing JS does not throw -->
+      <div class="hidden" aria-hidden="true">
+        <div id="setup-panel" class="hidden"></div>
+        <div id="running-panel">
+          <input type="checkbox" id="autostart" class="hidden" />
+          <button type="button" id="start-btn" class="hidden"></button>
+          <div id="led-strip"></div>
+          <div id="led-test-grid"></div>
+          <div id="led-mirror-status"></div>
+          <div id="led-mirror-log"></div>
+          <div id="diag-chips"></div>
+          <div id="diag-log"></div>
+          <p id="diag-export-msg" class="hidden"></p>
+          <button type="button" id="diag-clear-btn" class="hidden"></button>
+          <button type="button" id="diag-export-btn" class="hidden"></button>
+          <input type="color" id="cs2-gunshot-color" value="#FFB43C" />
+          <input type="checkbox" id="cs2-gunshot-random" checked />
+          <input type="checkbox" id="cs2-gunshot-random-vivid" checked />
         </div>
+      </div>
 
-        <label class="check compact-check">
-          <input type="checkbox" id="autostart-running" />
-          <span>Launch at startup</span>
-        </label>
-        <button type="button" class="ghost" id="hide-btn">Hide to tray</button>
-      </section>
+      <label class="check compact-check">
+        <input type="checkbox" id="autostart-running" />
+        <span>Launch at startup</span>
+      </label>
 
+      <button type="button" class="ghost" id="hide-btn">Hide to tray</button>
       <p class="error hidden" id="error"></p>
     </main>
   </body>

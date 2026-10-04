@@ -795,45 +795,51 @@ async function refresh() {
   }
 }
 
-startBtn.addEventListener("click", async () => {
-  startBtn.disabled = true;
-  errorEl.classList.add("hidden");
-  try {
-    await invoke("complete_setup", {
-      autostart: autostart.checked,
-      idleTheme: selectedTheme,
-      idleBrightness,
-      fxBrightness,
-    });
-    setupDone = true;
-    showRunning(autostart.checked, selectedTheme);
-  } catch (e) {
-    showError(String(e));
-    startBtn.disabled = false;
-  }
-});
+if (startBtn) {
+  startBtn.addEventListener("click", async () => {
+    startBtn.disabled = true;
+    errorEl.classList.add("hidden");
+    try {
+      await invoke("complete_setup", {
+        autostart: !!(autostart && autostart.checked),
+        idleTheme: selectedTheme,
+        idleBrightness,
+        fxBrightness,
+      });
+      setupDone = true;
+      showRunning(!!(autostart && autostart.checked), selectedTheme);
+    } catch (e) {
+      showError(String(e));
+      startBtn.disabled = false;
+    }
+  });
+}
 
-autostartRunning.addEventListener("change", async () => {
-  try {
-    await invoke("set_autostart", { enabled: autostartRunning.checked });
-  } catch (e) {
-    showError(String(e));
-    autostartRunning.checked = !autostartRunning.checked;
-  }
-});
+if (autostartRunning) {
+  autostartRunning.addEventListener("change", async () => {
+    try {
+      await invoke("set_autostart", { enabled: autostartRunning.checked });
+    } catch (e) {
+      showError(String(e));
+      autostartRunning.checked = !autostartRunning.checked;
+    }
+  });
+}
 
-hideBtn.addEventListener("click", async () => {
-  await getCurrentWebviewWindow().hide();
-});
+if (hideBtn) {
+  hideBtn.addEventListener("click", async () => {
+    await getCurrentWebviewWindow().hide();
+  });
+}
 
 bindBrightnessSliders();
 bindBrightnessDefaultButtons();
 bindThemeSelect();
 bindLedModeSelect();
-bindCs2GunshotControls();
-bindLedDiagnostic();
-bindDiagPanel();
+// Advanced panels removed from UI — keep binds no-op safe if stubs exist
+try { bindCs2GunshotControls(); } catch (_) {}
+try { bindLedDiagnostic(); } catch (_) {}
+try { bindDiagPanel(); } catch (_) {}
 listen("settings-opened", () => refresh());
 refresh();
 setInterval(refreshSerialStatus, 800);
-setInterval(refreshDiagSnapshot, 2000);

@@ -601,3 +601,44 @@ h1 {
 .field-row {
   overflow: visible;
 }
+
+
+/* Compact settings layout */
+.card-compact {
+  width: min(360px, 92vw);
+  padding: 1.1rem 1.15rem 1.2rem;
+}
+.card-compact header {
+  margin-bottom: 0.65rem;
+}
+.card-compact h1 {
+  font-size: 1.35rem;
+  margin: 0.15rem 0;
+}
+.card-compact .subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.card-compact .status-dot {
+  margin: 0.35rem 0 0;
+  font-size: 0.75rem;
+}
+.card-compact .panel-section {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+}
+.card-compact .connection-panel.compact {
+  margin: 0.4rem 0 0.2rem;
+  gap: 0.35rem;
+}
+.card-compact .connection-row {
+  font-size: 0.8rem;
+}
+.card-compact .ghost {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+.card-compact .compact-check {
+  margin-top: 0.65rem;
+}
