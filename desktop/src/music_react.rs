@@ -245,72 +245,51 @@ fn spectrum_from_fft(
     bands
 }
 
-fn bands_to_levels4(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
-    // Windows-style bars: each band competes with its region, not one global squash.
+/// Time-domain RMS → 0..15 for classic VU (absolute loudness, not AGC-flattened spectrum).
+fn samples_to_vu4(samples: &[f32; FFT_N]) -> u8 {
+    let mut e = 0.0f32;
+    for &s in samples {
+        e += s * s;
+    }
+    let rms = (e / FFT_N as f32).sqrt();
+    if rms < SILENCE_FLOOR {
+        return 0;
+    }
+    // Typical WASAPI loopback music sits ~0.02–0.15 RMS; map with headroom.
+    let n = ((rms - SILENCE_FLOOR) / 0.18).clamp(0.0, 1.0);
+    // Slight curve: quiet still moves a few LEDs, loud reaches 12
+    let n = n.powf(0.65);
+    (n * 15.0).round().min(15.0) as u8
+}
+
+/// Spectrum bands kept absolute (no per-frame AGC) — scaled by overall VU so the
+/// strip tracks real volume instead of always looking "full".
+fn bands_to_levels4(bands: &[f32; LED_BANDS], vu: u8) -> [u8; LED_BANDS] {
+    if vu == 0 {
+        return [0u8; LED_BANDS];
+    }
     let mut peak = SILENCE_FLOOR;
-    let mut bass_peak = SILENCE_FLOOR;
-    let mut mid_peak = SILENCE_FLOOR;
-    let mut high_peak = SILENCE_FLOOR;
-    for (i, &b) in bands.iter().enumerate() {
+    for &b in bands {
         if b > peak {
             peak = b;
         }
-        if i < 3 {
-            bass_peak = bass_peak.max(b);
-        } else if i < 8 {
-            mid_peak = mid_peak.max(b);
-        } else {
-            high_peak = high_peak.max(b);
-        }
     }
     if peak < SILENCE_FLOOR {
-        return [0u8; LED_BANDS];
+        // No spectral content — still drive all bands from VU (pure meter)
+        return [vu; LED_BANDS];
     }
-
-    // Mild global AGC so quiet tracks still move, loud tracks don't flatline
-    let global_gain = (0.55 / peak).min(28.0).max(1.2);
 
     let mut levels = [0u8; LED_BANDS];
     for (i, &b) in bands.iter().enumerate() {
-        let region_peak = if i < 3 {
-            bass_peak
-        } else if i < 8 {
-            mid_peak
-        } else {
-            high_peak
-        }
-        .max(SILENCE_FLOOR);
-
-        // Mix absolute energy + region-relative (catches voice/instrument changes)
-        let abs_n = (b * global_gain).clamp(0.0, 1.0);
-        let rel_n = (b / region_peak).clamp(0.0, 1.0);
-        let mut n = (abs_n * 0.45 + rel_n * 0.55).clamp(0.0, 1.0);
-
-        // Stronger bass / clear mids / present highs — distinct roles
-        n *= match i {
-            0..=2 => 1.55, // kick / sub
-            3..=5 => 1.15, // body / vocals low
-            6..=7 => 1.20, // vocals / lead
-            _ => 1.25,     // hats / air
-        };
-        n = n.min(1.0);
-
-        // Mild curve — keep dynamics (was 1.45, too flat)
-        n = n.powf(0.85);
-
-        // Low gate so soft detail still shows
-        if n < 0.04 {
-            n = 0.0;
-        }
-
-        levels[i] = (n * 15.0).round().min(15.0) as u8;
+        // Absolute-ish weight within this frame, then scale by VU so loudness rules
+        let rel = (b / peak).clamp(0.0, 1.0);
+        let shape = 0.35 + 0.65 * rel; // never fully kill a band when music is on
+        let v = (vu as f32 * shape).round().min(15.0) as u8;
+        levels[i] = if v == 0 && vu > 0 { 1 } else { v };
     }
-
-    // Kick emphasis when bass dominates the mix
-    if bass_peak > mid_peak * 1.15 && bass_peak > SILENCE_FLOOR * 4.0 {
-        for i in 0..3.min(LED_BANDS) {
-            levels[i] = levels[i].saturating_add(3).min(15);
-        }
+    // Ensure peak band reflects VU exactly (meter tip)
+    if let Some(m) = levels.iter_mut().max() {
+        *m = (*m).max(vu);
     }
     levels
 }
@@ -531,8 +510,9 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
                 continue;
             }
 
+            let vu = samples_to_vu4(&time_samples);
             let bands = spectrum_from_fft(&spectrum, sample_rate);
-            let raw4 = bands_to_levels4(&bands);
+            let raw4 = bands_to_levels4(&bands, vu);
             smooth_levels(&mut smoothed, &raw4);
 
             let delta = levels_delta4(&smoothed, &last_sent);

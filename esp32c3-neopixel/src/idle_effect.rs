@@ -313,22 +313,22 @@ impl IdleAnimator {
             raw = ((raw as u16 + bass as u16) / 2) as u8;
         }
 
-        // Ballistics: fast up, slower down
+        // Ballistics: instant rise, quick fall so the meter follows the music
         let cur = (self.avg_energy_x16 / 16) as u8;
         let energy = if raw >= cur {
             raw
         } else if raw == 0 {
-            cur.saturating_sub(20)
+            0 // hard zero when host says silence
         } else {
-            cur.saturating_sub(((cur - raw) / 2).max(4))
+            cur.saturating_sub(((cur - raw) * 2 / 3).max(8))
         };
         self.avg_energy_x16 = (energy as u16) * 16;
 
-        // Map energy → LED count 0…12 (full scale ~200 so normal music reaches high)
-        let lit: usize = if energy < 4 {
+        // energy 0..255 → 0..12 LEDs (linear VU)
+        let lit: usize = if energy == 0 {
             0
         } else {
-            let n = 1u16 + (energy as u16 - 4) * 11 / 196;
+            let n = 1u16 + (energy as u16) * 11 / 255;
             (n as usize).min(LED_COUNT)
         };
 
