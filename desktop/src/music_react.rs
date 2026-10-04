@@ -63,7 +63,7 @@ const FFT_N: usize = 512;
 /// USB analysis period (ms) — near real-time.
 const TICK_MS_USB: u64 = 8;
 /// BLE analysis period — BLE cannot sustain 125 Hz writes; coalesce harder.
-const TICK_MS_BLE: u64 = 32;
+const TICK_MS_BLE: u64 = 20;
 /// Keepalive so ESP music window does not expire on quiet passages.
 const KEEPALIVE_MS_USB: u64 = 50;
 const KEEPALIVE_MS_BLE: u64 = 75;
@@ -229,9 +229,10 @@ fn spectrum_from_fft(
     for (bi, &freq) in BAND_FREQS.iter().enumerate() {
         let k = (freq * n / sr).round() as usize;
         let k = k.clamp(1, half.saturating_sub(1));
-        // Small neighborhood average for stability
-        let lo = k.saturating_sub(1);
-        let hi = (k + 1).min(half - 1);
+        // Wider bins on bass so kicks aren't missed
+        let radius = if bi < 3 { 3usize } else if bi < 8 { 2 } else { 1 };
+        let lo = k.saturating_sub(radius);
+        let hi = (k + radius).min(half - 1);
         let mut sum = 0.0f32;
         let mut cnt = 0u32;
         for i in lo..=hi {
@@ -245,50 +246,70 @@ fn spectrum_from_fft(
 }
 
 fn bands_to_levels4(bands: &[f32; LED_BANDS]) -> [u8; LED_BANDS] {
+    // Windows-style bars: each band competes with its region, not one global squash.
     let mut peak = SILENCE_FLOOR;
     let mut bass_peak = SILENCE_FLOOR;
+    let mut mid_peak = SILENCE_FLOOR;
+    let mut high_peak = SILENCE_FLOOR;
     for (i, &b) in bands.iter().enumerate() {
         if b > peak {
             peak = b;
         }
-        if i < 3 && b > bass_peak {
-            bass_peak = b;
+        if i < 3 {
+            bass_peak = bass_peak.max(b);
+        } else if i < 8 {
+            mid_peak = mid_peak.max(b);
+        } else {
+            high_peak = high_peak.max(b);
         }
     }
-    let gain = if peak < SILENCE_FLOOR {
-        0.0
-    } else {
-        (0.92 / peak).min(48.0)
-    };
+    if peak < SILENCE_FLOOR {
+        return [0u8; LED_BANDS];
+    }
+
+    // Mild global AGC so quiet tracks still move, loud tracks don't flatline
+    let global_gain = (0.55 / peak).min(28.0).max(1.2);
 
     let mut levels = [0u8; LED_BANDS];
-    if gain == 0.0 {
-        return levels;
-    }
-
     for (i, &b) in bands.iter().enumerate() {
-        let mut n = (b * gain).clamp(0.0, 1.0);
-        if i < 3 {
-            n = (n * 1.30).min(1.0); // bass boost
-        } else if i >= 8 {
-            n *= 0.85; // treble slightly restrained
+        let region_peak = if i < 3 {
+            bass_peak
+        } else if i < 8 {
+            mid_peak
         } else {
-            n *= 0.78;
+            high_peak
         }
-        n = n.powf(1.45);
-        if n < 0.10 {
+        .max(SILENCE_FLOOR);
+
+        // Mix absolute energy + region-relative (catches voice/instrument changes)
+        let abs_n = (b * global_gain).clamp(0.0, 1.0);
+        let rel_n = (b / region_peak).clamp(0.0, 1.0);
+        let mut n = (abs_n * 0.45 + rel_n * 0.55).clamp(0.0, 1.0);
+
+        // Stronger bass / clear mids / present highs — distinct roles
+        n *= match i {
+            0..=2 => 1.55, // kick / sub
+            3..=5 => 1.15, // body / vocals low
+            6..=7 => 1.20, // vocals / lead
+            _ => 1.25,     // hats / air
+        };
+        n = n.min(1.0);
+
+        // Mild curve — keep dynamics (was 1.45, too flat)
+        n = n.powf(0.85);
+
+        // Low gate so soft detail still shows
+        if n < 0.04 {
             n = 0.0;
-        } else {
-            n = 0.10 + (n - 0.10) * 0.90;
         }
-        // Quantize to 4-bit (0..15)
+
         levels[i] = (n * 15.0).round().min(15.0) as u8;
     }
 
-    // Kick slam
-    if bass_peak > peak * 0.55 {
+    // Kick emphasis when bass dominates the mix
+    if bass_peak > mid_peak * 1.15 && bass_peak > SILENCE_FLOOR * 4.0 {
         for i in 0..3.min(LED_BANDS) {
-            levels[i] = levels[i].saturating_add(2).min(15);
+            levels[i] = levels[i].saturating_add(3).min(15);
         }
     }
     levels
@@ -342,11 +363,10 @@ fn levels_delta4(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
 fn smooth_levels(prev: &mut [u8; LED_BANDS], next: &[u8; LED_BANDS]) {
     for i in 0..LED_BANDS {
         if next[i] >= prev[i] {
-            // Fast attack
-            prev[i] = next[i];
+            prev[i] = next[i]; // instant attack — don't miss hits
         } else {
-            // Slow release (~2 steps)
-            let drop = ((prev[i] - next[i]) / 2).max(1);
+            // Fast release so the next hit reads as a new event
+            let drop = ((prev[i] - next[i]) * 2 / 3).max(1);
             prev[i] = prev[i].saturating_sub(drop);
         }
     }
@@ -463,8 +483,8 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             let on_ble = link.transport() == TransportKind::Ble;
             let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
             let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
-            let min_delta = if on_ble { 8 } else { 3 };
-            let min_interval_ms = if on_ble { 30 } else { 0 };
+            let min_delta = if on_ble { 4 } else { 2 };
+            let min_interval_ms = if on_ble { 18 } else { 0 };
 
             thread::sleep(Duration::from_millis(tick_ms));
 

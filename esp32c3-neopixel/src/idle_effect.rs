@@ -131,20 +131,20 @@ impl IdleAnimator {
         let rise = bass.saturating_sub(self.prev_bass);
 
         // Kick / sub onset
-        if rise > 35 && bass > 90 {
+        if rise > 18 && bass > 50 {
             let strength = (rise as u16)
                 .saturating_add(bass as u16 / 2)
                 .min(255) as u8;
             self.beat_flash = self.beat_flash.max(strength);
             self.bass_bloom = self.bass_bloom.max((strength / 2 + 80).min(255));
-        } else if bass > 200 && rise > 15 {
+        } else if bass > 140 && rise > 8 {
             // Sustained hard bass
             self.bass_bloom = self.bass_bloom.max(180);
             self.beat_flash = self.beat_flash.max(140);
         }
 
         // Hi-hat / sparkle on treble transients
-        if treble > 140 && treble > mid.saturating_add(20) {
+        if treble > 90 && treble > mid.saturating_add(10) {
             let n_sparks = if treble > 200 { 3 } else { 1 };
             for _ in 0..n_sparks {
                 let led = 8 + (self.next_rng() as usize % (LED_COUNT - 8).max(1));
@@ -270,47 +270,45 @@ impl IdleAnimator {
         self.music_active
     }
 
-    /// Smooth + contrast vs slow average: ambient floor stays quiet, rises pop.
-    /// Think of the average as ~Music %17 ambient — only deviations light hard.
+    /// Hybrid: show real spectrum (Windows-bar style) + extra punch when above average.
     fn smooth_display(&mut self) {
         let mean = {
             let s: u32 = self.music_bands.iter().map(|&x| x as u32).sum();
             (s / LED_COUNT as u32) as u16
         };
 
-        // Slow EMA (≈1–2 s): avg_x16 = avg_x16*15/16 + mean*16/16
+        // Medium EMA — tracks song level without erasing short hits
         if self.avg_energy_x16 == 0 {
             self.avg_energy_x16 = mean.saturating_mul(16);
         } else {
-            self.avg_energy_x16 = ((self.avg_energy_x16 as u32 * 15 + mean as u32 * 16) / 16) as u16;
+            self.avg_energy_x16 =
+                ((self.avg_energy_x16 as u32 * 7 + mean as u32 * 16) / 8) as u16;
         }
         let avg = (self.avg_energy_x16 / 16) as u8;
-        // Soft floor under the average (like dim ambient / ~17% feel)
-        let floor = (avg as u16 * 40 / 100).min(40) as u8;
 
         for i in 0..LED_COUNT {
             let raw = self.music_bands[i];
-            // Excess over average — bass/rises; near-average → near zero
-            let excess = raw.saturating_sub(avg.saturating_add(8));
-            // Map excess to full visual range (small jump above avg → clear LED)
-            let contrasted = if excess == 0 {
-                // Slightly above floor only if clearly above silence
-                if raw > floor.saturating_add(12) {
-                    ((raw as u16 * 35) / 100).min(50) as u8
-                } else {
-                    0
-                }
+            // Base: always reflect the band (so voice/instrument motion is visible)
+            let base = (raw as u16 * 70 / 100) as u8;
+            // Bonus: anything clearly above running average jumps harder
+            let excess = raw.saturating_sub(avg.saturating_add(4));
+            let bonus = if excess > 0 {
+                ((excess as u16 * 140) / 100).min(180) as u8
             } else {
-                // Expand excess: 1..120 → punchy 60..255
-                let e = excess as u16;
-                (50 + e * 205 / 120).min(255) as u8
+                0
             };
+            // Bass LEDs get a bit more absolute weight
+            let bass_bias = if i < 3 { raw / 5 } else { 0 };
+            let target = base
+                .saturating_add(bonus)
+                .saturating_add(bass_bias)
+                .min(255);
 
             let cur = self.display[i];
-            if contrasted >= cur {
-                self.display[i] = contrasted;
+            if target >= cur {
+                self.display[i] = target; // instant attack
             } else {
-                let drop = ((cur - contrasted) / 2).max(6);
+                let drop = ((cur - target) / 2).max(8);
                 self.display[i] = cur.saturating_sub(drop);
             }
         }
@@ -490,14 +488,15 @@ impl IdleAnimator {
 
         // Sparse mask: never fill all 12 — leave gaps so the strip "breathes" with the beat.
         // Density scales with energy; phase rotates so dark slots move (rhythmic, not static).
-        let step = if peak > 200 || self.beat_flash > 100 {
-            2u32 // every other LED lit (6 on / 6 off)
-        } else if avg > 90 {
+        // Still leave gaps, but denser when the mix is active (don't hide hits)
+        let step = if peak > 120 || self.beat_flash > 60 {
+            2u32 // every other
+        } else if avg > 50 {
             2
-        } else if avg > 40 {
-            3 // every 3rd (4 on)
+        } else if avg > 20 {
+            3
         } else {
-            4 // sparse (3 on)
+            3 // quiet: still a few dots, not a solid bar
         };
         // On hard kick, briefly allow a second phase offset (two sparse sets) without solid fill
         let phase = (anim
@@ -519,10 +518,10 @@ impl IdleAnimator {
             let sp = self.spark[i];
             // Slot is "on" if it matches the rotating sparse grid, or has a spark, or strong solo peak
             let in_pattern = ((i as u32).wrapping_sub(phase) % step) == 0;
-            let strong_solo = lvl > 200 && (i as u32 + anim) % 2 == 0;
-            let active = in_pattern || sp > 20 || strong_solo;
+            let strong_solo = lvl > 140;
+            let active = in_pattern || sp > 12 || strong_solo;
 
-            if !active || lvl < 10 {
+            if !active || lvl < 6 {
                 frame[i] = RGB8::new(0, 0, 0);
                 continue;
             }
