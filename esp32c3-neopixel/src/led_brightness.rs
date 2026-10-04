@@ -7,7 +7,7 @@ use crate::constants::USB_SAFE_MAX_BRIGHTNESS;
 pub const BRIGHTNESS_MAX: u8 = 100;
 pub const DEFAULT_IDLE_BRIGHTNESS: u8 = 30;
 pub const DEFAULT_FX_BRIGHTNESS: u8 = 100;
-pub const DEFAULT_MUSIC_BRIGHTNESS: u8 = 17;
+pub const DEFAULT_MUSIC_BRIGHTNESS: u8 = 70;
 
 static IDLE_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_IDLE_BRIGHTNESS);
 static FX_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_FX_BRIGHTNESS);
@@ -90,9 +90,7 @@ fn brightness_cap_from_percent(p: u8) -> u8 {
     if p >= 50 {
         return USB_SAFE_MAX_BRIGHTNESS;
     }
-    let t = effect_strength(p);
-    if t <= 1 {
-        return 0;
-    }
-    ((USB_SAFE_MAX_BRIGHTNESS as u32 * t as u32) / 100) as u8
+    let t = effect_strength(p).max(2);
+    let cap = ((USB_SAFE_MAX_BRIGHTNESS as u32 * t as u32) / 100) as u8;
+    cap.max(20) // low Bm still visible on VU
 }

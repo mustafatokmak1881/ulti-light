@@ -50,10 +50,15 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    let b = music_safe(level);
+    use crate::led_brightness::music_level;
+    let mut b = music_safe(level);
+    // Bm==0 → user muted. Otherwise never fully black (low % was collapsing to 0).
     if b == 0 {
-        clear_leds(led);
-        return;
+        if music_level() == 0 {
+            clear_leds(led);
+            return;
+        }
+        b = 24;
     }
     if led.write(brightness(frame.iter().cloned(), b)).is_err() {
         log_write_err("write_music_frame");
