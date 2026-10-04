@@ -19,7 +19,7 @@ use ulti_light::games::cs2::{
 use ulti_light::games::cs2::install_gsi_cfg;
 use ulti_light::idle_theme::{self, IDLE_THEMES};
 use ulti_light::{set_led_mode, LedMode};
-use ulti_light::led_brightness::{self, DEFAULT_FX_BRIGHTNESS, DEFAULT_IDLE_BRIGHTNESS, DEFAULT_MUSIC_BRIGHTNESS};
+use ulti_light::led_brightness;
 use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
 use ulti_light::link_hub::{BlePhaseDto, DeviceLinkStatus, LinkHub, TransportKind};
 use ulti_light::{

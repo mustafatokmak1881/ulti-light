@@ -147,15 +147,27 @@ impl IdleAnimator {
                 let led = 8 + (self.next_rng() as usize % (LED_COUNT - 8).max(1));
                 let led = led.min(LED_COUNT - 1);
                 self.spark[led] = if treble > 200 { 255 } else { 200 };
-                // Saturated only — no white / pastel
+                // Sparks from current idle theme high/mid stops (vivid)
+                let (_d, m, h) = Self::palette_stops(self.theme);
                 let palette = [
-                    [0, 200, 255],   // electric cyan
-                    [40, 80, 255],   // royal blue
-                    [220, 0, 180],   // hot magenta
-                    [0, 255, 120],   // neon green
+                    [h.0, h.1, h.2],
+                    [m.0, m.1, m.2],
+                    [h.0.max(m.0), h.1 / 2, h.2.max(m.2)],
+                    [m.0.max(h.0 / 2), m.1.max(h.1), m.2 / 2],
                 ];
                 let ci = (self.next_rng() as usize) % palette.len();
-                self.spark_rgb[led] = palette[ci];
+                let (sr, sg, sb) = (
+                    palette[ci][0],
+                    palette[ci][1],
+                    palette[ci][2],
+                );
+                // Normalize toward vivid without going white
+                let mx = (sr as u16).max(sg as u16).max(sb as u16).max(1);
+                self.spark_rgb[led] = [
+                    ((sr as u16 * 220) / mx).min(255) as u8,
+                    ((sg as u16 * 220) / mx).min(255) as u8,
+                    ((sb as u16 * 220) / mx).min(255) as u8,
+                ];
             }
         }
 
@@ -262,56 +274,93 @@ impl IdleAnimator {
         }
     }
 
-    /// Bass LEDs: pure crimson → blood-orange (never white).
-    fn bass_color(level: u8, bloom: u8) -> RGB8 {
-        let e = level.saturating_add(bloom / 2).min(255) as u16;
+    /// Boost chroma of a theme sample so music stays vivid (no pastel/white).
+    fn vivid_rgb(r: u8, g: u8, b: u8, level: u8) -> RGB8 {
+        if level < 10 {
+            return RGB8::new(0, 0, 0);
+        }
+        let mut r = r as u16;
+        let mut g = g as u16;
+        let mut b = b as u16;
+        // Lift dark theme stops so peaks read clearly
+        let mx = r.max(g).max(b).max(1);
+        let lift = 220u16;
+        r = r * lift / mx;
+        g = g * lift / mx;
+        b = b * lift / mx;
+        // Crush the weakest channel a bit → more saturated
+        let mn = r.min(g).min(b);
+        r = r.saturating_sub(mn / 3);
+        g = g.saturating_sub(mn / 3);
+        b = b.saturating_sub(mn / 3);
+        let br = level as u16;
+        RGB8::new(
+            (r * br / 255).min(255) as u8,
+            (g * br / 255).min(255) as u8,
+            (b * br / 255).min(255) as u8,
+        )
+    }
+
+    /// Bass: theme dark → mid stops (weight of the selected idle theme).
+    fn bass_color(theme: u8, level: u8, bloom: u8) -> RGB8 {
+        let e = level.saturating_add(bloom / 2).min(255);
         if e < 12 {
             return RGB8::new(0, 0, 0);
         }
-        // Keep G low so mix stays red, not pink/white
-        let r = (50 + e * 205 / 255).min(255) as u8;
-        let g = if e > 100 {
-            ((e - 100) * 55 / 155).min(70) as u8
-        } else {
-            0
-        };
-        let b = (e * 8 / 255) as u8; // tiny residual, not blue-white
-        RGB8::new(r, g, b)
+        let (d, m, _h) = Self::palette_stops(theme);
+        let t = e as u16;
+        let r = Self::lerp(d.0, m.0, t, 255);
+        let g = Self::lerp(d.1, m.1, t, 255);
+        let b = Self::lerp(d.2, m.2, t, 255);
+        Self::vivid_rgb(r, g, b, e)
     }
 
-    /// Mid LEDs: saturated violet → teal (one channel dominates, no wash-out).
+    /// Mid: walk theme dark → mid → high across mid LEDs.
     fn mid_color(theme: u8, led_i: usize, level: u8) -> RGB8 {
         if level < 10 {
             return RGB8::new(0, 0, 0);
         }
-        let _ = theme;
+        let (d, m, h) = Self::palette_stops(theme);
         let slot = led_i.saturating_sub(3).min(4);
-        // Fixed vivid mids — distinct hues, never near-white
-        let (r0, g0, b0) = match slot {
-            0 => (160u16, 0, 220),   // violet
-            1 => (200, 0, 140),      // magenta
-            2 => (0, 60, 220),       // deep blue
-            3 => (0, 180, 160),      // teal
-            _ => (120, 0, 200),      // purple
+        let t = (slot as u16 * 255) / 4;
+        let (r, g, b) = if t < 128 {
+            (
+                Self::lerp(d.0, m.0, t, 127),
+                Self::lerp(d.1, m.1, t, 127),
+                Self::lerp(d.2, m.2, t, 127),
+            )
+        } else {
+            let k = t - 128;
+            (
+                Self::lerp(m.0, h.0, k, 127),
+                Self::lerp(m.1, h.1, k, 127),
+                Self::lerp(m.2, h.2, k, 127),
+            )
         };
-        let br = (level as u16).min(255);
-        // Scale but keep ratios (saturation)
-        let r = (r0 * br / 255).min(255) as u8;
-        let g = (g0 * br / 255).min(255) as u8;
-        let b = (b0 * br / 255).min(255) as u8;
-        RGB8::new(r, g, b)
+        Self::vivid_rgb(r, g, b, level)
     }
 
-    /// Treble: pure electric blue/cyan (no white lift).
-    fn treble_color(level: u8) -> RGB8 {
+    /// Treble: theme high stop (brightest character of the idle theme).
+    fn treble_color(theme: u8, level: u8) -> RGB8 {
         if level < 14 {
             return RGB8::new(0, 0, 0);
         }
-        let e = level as u16;
-        let r = 0u8;
-        let g = (e * 140 / 255).min(180) as u8;
-        let b = (60 + e * 195 / 255).min(255) as u8;
-        RGB8::new(r, g, b)
+        let (_d, m, h) = Self::palette_stops(theme);
+        let t = level as u16;
+        let r = Self::lerp(m.0, h.0, t, 255);
+        let g = Self::lerp(m.1, h.1, t, 255);
+        let b = Self::lerp(m.2, h.2, t, 255);
+        Self::vivid_rgb(r, g, b, level)
+    }
+
+    fn theme_punch(theme: u8, bass_end: bool) -> RGB8 {
+        let (d, m, h) = Self::palette_stops(theme);
+        let (r, g, b) = if bass_end {
+            (m.0.max(d.0), m.1.max(d.1 / 2), m.2.max(d.2 / 2))
+        } else {
+            (h.0.max(m.0), h.1.max(m.1), h.2.max(m.2))
+        };
+        Self::vivid_rgb(r, g, b, 255)
     }
 
     fn mix(a: RGB8, b: RGB8, b_w: u8) -> RGB8 {
@@ -358,11 +407,11 @@ impl IdleAnimator {
                 } else {
                     lvl.saturating_add(self.bass_bloom / 4)
                 };
-                Self::bass_color(boost.min(255), self.bass_bloom)
+                Self::bass_color(self.theme, boost.min(255), self.bass_bloom)
             } else if i < 8 {
                 Self::mid_color(self.theme, i, lvl)
             } else {
-                Self::treble_color(lvl)
+                Self::treble_color(self.theme, lvl)
             };
 
             // Ice sparks on treble LEDs (and occasional mid on hard hits)
@@ -374,7 +423,7 @@ impl IdleAnimator {
                 col = Self::mix(col, RGB8::new(sr, sg, sb), w);
             }
 
-            // Beat flash: pure hot-magenta / crimson punch (not white)
+            // Beat flash: theme-colored punch (still saturated, not white)
             if self.beat_flash > 10 {
                 let flash_w = if i < 3 {
                     (self.beat_flash as u16 * 200 / 255) as u8
@@ -383,11 +432,7 @@ impl IdleAnimator {
                 } else {
                     self.beat_flash / 6
                 };
-                let punch = if i < 3 {
-                    RGB8::new(255, 20, 40) // hard red
-                } else {
-                    RGB8::new(220, 0, 160) // magenta
-                };
+                let punch = Self::theme_punch(self.theme, i < 3);
                 col = Self::mix(col, punch, flash_w);
             }
 
@@ -398,7 +443,7 @@ impl IdleAnimator {
         if LED_COUNT >= 12 {
             let b0 = self.display[0];
             if b0 > 40 {
-                let mirror = Self::bass_color(b0 / 3, self.bass_bloom / 3);
+                let mirror = Self::bass_color(self.theme, b0 / 3, self.bass_bloom / 3);
                 frame[LED_COUNT - 1] = Self::mix(frame[LED_COUNT - 1], mirror, 90);
             }
         }

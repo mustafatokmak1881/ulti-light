@@ -368,86 +368,59 @@ pub fn spawn(link: LinkHub) {
         .expect("spawn music-react thread");
 }
 
-fn run_loop(link: LinkHub) -> Result<(), String> {
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| "no default output device".to_string())?;
-    let name = device.name().unwrap_or_else(|_| "<unknown>".into());
-    eprintln!("[music] FFT spectrum loopback on: {name}");
 
+fn device_name(dev: &cpal::Device) -> String {
+    dev.name().unwrap_or_else(|_| "<unknown>".into())
+}
+
+fn open_capture_stream(
+    device: &cpal::Device,
+    ring: Arc<Mutex<AudioRing>>,
+) -> Result<(cpal::Stream, u32, String), String> {
+    let name = device_name(device);
     let config = device
         .default_output_config()
-        .map_err(|e| format!("default_output_config: {e}"))?;
+        .map_err(|e| format!("default_output_config ({name}): {e}"))?;
     let sample_rate = config.sample_rate().0;
     let sample_format = config.sample_format();
 
-    // Prefer smaller buffer for lower latency when the host allows it.
     let mut stream_config: cpal::StreamConfig = config.clone().into();
-    // Request ~5–10 ms buffer if possible
-    let target_buf = (sample_rate as u32 / 150).max(128); // ~6.7 ms @ 48k
+    let target_buf = (sample_rate as u32 / 150).max(128);
     stream_config.buffer_size = cpal::BufferSize::Fixed(target_buf);
 
-    let ring_cap = FFT_N * 4;
-    let ring = Arc::new(Mutex::new(AudioRing::new(ring_cap)));
-    let ring_cb = ring.clone();
     let err_fn = |e| eprintln!("[music] stream error: {e}");
 
-    let stream = match sample_format {
-        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
-        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
-        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
-        _other => {
-            // Fallback to default config if Fixed buffer rejected
-            let fallback: cpal::StreamConfig = config.into();
-            return build_and_run_fallback(device, fallback, sample_format, sample_rate, ring, link);
+    let try_build = |cfg: &cpal::StreamConfig| -> Result<cpal::Stream, String> {
+        match sample_format {
+            cpal::SampleFormat::F32 => build_stream::<f32>(device, cfg, ring.clone(), err_fn),
+            cpal::SampleFormat::I16 => build_stream::<i16>(device, cfg, ring.clone(), err_fn),
+            cpal::SampleFormat::U16 => build_stream::<u16>(device, cfg, ring.clone(), err_fn),
+            other => Err(format!("unsupported sample format: {other:?}")),
         }
     };
 
-    if let Err(e) = stream.play() {
-        eprintln!("[music] Fixed buffer play failed ({e}), falling back to default");
-        let fallback: cpal::StreamConfig = config.into();
-        return build_and_run_fallback(device, fallback, sample_format, sample_rate, ring, link);
-    }
-
-    eprintln!(
-        "[music] FFT running @ {sample_rate} Hz | hop={HOP_SAMPLES} fft={FFT_N} tick=usb/{TICK_MS_USB}ms ble/{TICK_MS_BLE}ms | binary 4-bit (8 B)"
-    );
-    analyze_loop(link, ring, sample_rate)
-}
-
-fn build_and_run_fallback(
-    device: cpal::Device,
-    stream_config: cpal::StreamConfig,
-    sample_format: cpal::SampleFormat,
-    sample_rate: u32,
-    ring: Arc<Mutex<AudioRing>>,
-    link: LinkHub,
-) -> Result<(), String> {
-    let ring_cb = ring.clone();
-    let err_fn = |e| eprintln!("[music] stream error: {e}");
-    let stream = match sample_format {
-        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
-        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
-        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
-        other => return Err(format!("unsupported sample format: {other:?}")),
+    let stream = match try_build(&stream_config) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[music] Fixed buffer failed ({e}), using default buffer");
+            let fallback: cpal::StreamConfig = config.into();
+            try_build(&fallback)?
+        }
     };
-    stream.play().map_err(|e| format!("play: {e}"))?;
-    eprintln!("[music] FFT running (default buffer) @ {sample_rate} Hz | binary 4-bit");
-    analyze_loop(link, ring, sample_rate)
+    stream.play().map_err(|e| format!("play ({name}): {e}"))?;
+    Ok((stream, sample_rate, name))
 }
 
-fn analyze_loop(
-    link: LinkHub,
-    ring: Arc<Mutex<AudioRing>>,
-    sample_rate: u32,
-) -> Result<(), String> {
+fn run_loop(link: LinkHub) -> Result<(), String> {
+    let host = cpal::default_host();
+    let ring_cap = FFT_N * 4;
+    let ring = Arc::new(Mutex::new(AudioRing::new(ring_cap)));
+
     let mut planner = RealFftPlanner::<f32>::new();
     let r2c = planner.plan_fft_forward(FFT_N);
     let mut indata = r2c.make_input_vec();
     let mut spectrum = r2c.make_output_vec();
     let mut window = [0.0f32; FFT_N];
-    // Hann window
     for i in 0..FFT_N {
         window[i] = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_N as f32).cos();
     }
@@ -459,83 +432,126 @@ fn analyze_loop(
     let silence = [0u8; LED_BANDS];
     let mut time_samples = [0.0f32; FFT_N];
 
+    // Outer loop: reopen capture whenever the Windows default output changes
+    // (speakers ↔ headphones, USB headset, etc.).
     loop {
-        let on_ble = link.transport() == TransportKind::Ble;
-        let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
-        let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
-        // BLE: ignore near-duplicate frames (4-bit × 12 → sum of abs diffs).
-        let min_delta = if on_ble { 8 } else { 3 };
-        // BLE hard rate cap so the radio never backlogs (keeps "now" not "2s ago").
-        let min_interval_ms = if on_ble { 30 } else { 0 };
-
-        thread::sleep(Duration::from_millis(tick_ms));
-
-        let allowed = music_allowed();
-        if !allowed {
-            if was_allowed || last_sent != silence {
-                let frame = encode_binary_frame(&silence);
-                if link.send_raw(&frame) {
-                    emit_music_mirror_levels(&silence, true);
+        let device = loop {
+            match host.default_output_device() {
+                Some(d) => break d,
+                None => {
+                    eprintln!("[music] no default output device — retry in 2s");
+                    thread::sleep(Duration::from_secs(2));
                 }
-                last_sent = silence;
-                smoothed = silence;
-                last_send = Instant::now();
             }
-            was_allowed = false;
-            continue;
-        }
-        was_allowed = true;
+        };
 
-        {
-            let g = ring.lock();
-            if !g.snapshot(&mut time_samples) {
+        let (stream, sample_rate, name) = match open_capture_stream(&device, ring.clone()) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("[music] open failed: {e} — retry in 2s");
+                thread::sleep(Duration::from_secs(2));
                 continue;
             }
+        };
+
+        eprintln!(
+            "[music] loopback on \"{name}\" @ {sample_rate} Hz | tick usb/{}ms ble/{}ms",
+            TICK_MS_USB, TICK_MS_BLE
+        );
+
+        let mut last_device_check = Instant::now();
+        // Keep stream alive for this device until default output changes.
+        loop {
+            let on_ble = link.transport() == TransportKind::Ble;
+            let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
+            let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
+            let min_delta = if on_ble { 8 } else { 3 };
+            let min_interval_ms = if on_ble { 30 } else { 0 };
+
+            thread::sleep(Duration::from_millis(tick_ms));
+
+            // Hot-switch: default output name changed → rebuild stream.
+            if last_device_check.elapsed() >= Duration::from_millis(800) {
+                last_device_check = Instant::now();
+                let changed = match host.default_output_device() {
+                    None => true,
+                    Some(cur) => device_name(&cur) != name,
+                };
+                if changed {
+                    eprintln!("[music] default output changed — switching capture");
+                    break;
+                }
+            }
+
+            let allowed = music_allowed();
+            if !allowed {
+                if was_allowed || last_sent != silence {
+                    let frame = encode_binary_frame(&silence);
+                    if link.send_raw(&frame) {
+                        emit_music_mirror_levels(&silence, true);
+                    }
+                    last_sent = silence;
+                    smoothed = silence;
+                    last_send = Instant::now();
+                }
+                was_allowed = false;
+                continue;
+            }
+            was_allowed = true;
+
+            {
+                let g = ring.lock();
+                if !g.snapshot(&mut time_samples) {
+                    continue;
+                }
+            }
+
+            for i in 0..FFT_N {
+                indata[i] = time_samples[i] * window[i];
+            }
+            if r2c.process(&mut indata, &mut spectrum).is_err() {
+                continue;
+            }
+
+            let bands = spectrum_from_fft(&spectrum, sample_rate);
+            let raw4 = bands_to_levels4(&bands);
+            smooth_levels(&mut smoothed, &raw4);
+
+            let delta = levels_delta4(&smoothed, &last_sent);
+            let mut bass_delta = 0u32;
+            for i in 0..3.min(LED_BANDS) {
+                bass_delta += (smoothed[i] as i16 - last_sent[i] as i16).unsigned_abs() as u32;
+            }
+            let bass_hit = on_ble && bass_delta >= 3;
+            let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
+            let all_quiet = smoothed.iter().all(|&l| l == 0);
+
+            if all_quiet && last_sent.iter().all(|&l| l == 0) {
+                continue;
+            }
+            if delta < min_delta && !bass_hit && !keepalive && !all_quiet {
+                continue;
+            }
+            if min_interval_ms > 0
+                && !bass_hit
+                && last_send.elapsed() < Duration::from_millis(min_interval_ms)
+            {
+                continue;
+            }
+
+            let frame = encode_binary_frame(&smoothed);
+            if link.send_raw(&frame) {
+                emit_music_mirror_levels(&smoothed, true);
+                last_sent = smoothed;
+                last_send = Instant::now();
+            }
         }
 
-        // Window + FFT
-        for i in 0..FFT_N {
-            indata[i] = time_samples[i] * window[i];
-        }
-        if r2c.process(&mut indata, &mut spectrum).is_err() {
-            continue;
-        }
-
-        let bands = spectrum_from_fft(&spectrum, sample_rate);
-        let raw4 = bands_to_levels4(&bands);
-        smooth_levels(&mut smoothed, &raw4);
-
-        let delta = levels_delta4(&smoothed, &last_sent);
-        // Bass-weighted change (LEDs 0–2) — kicks must still feel realtime on BLE.
-        let mut bass_delta = 0u32;
-        for i in 0..3.min(LED_BANDS) {
-            bass_delta += (smoothed[i] as i16 - last_sent[i] as i16).unsigned_abs() as u32;
-        }
-        let bass_hit = on_ble && bass_delta >= 3;
-        let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
-        let all_quiet = smoothed.iter().all(|&l| l == 0);
-
-        if all_quiet && last_sent.iter().all(|&l| l == 0) {
-            continue;
-        }
-        // Drop near-identical frames (relaxes BLE airtime).
-        if delta < min_delta && !bass_hit && !keepalive && !all_quiet {
-            continue;
-        }
-        // BLE: never faster than min_interval unless a clear kick onset.
-        if min_interval_ms > 0
-            && !bass_hit
-            && last_send.elapsed() < Duration::from_millis(min_interval_ms)
+        drop(stream);
+        // Clear ring so the new device does not analyze stale samples.
         {
-            continue;
-        }
-
-        let frame = encode_binary_frame(&smoothed);
-        // Queue full → skip; next tick sends freshest (no stale pile-up).
-        if link.send_raw(&frame) {
-            emit_music_mirror_levels(&smoothed, true);
-            last_sent = smoothed;
-            last_send = Instant::now();
+            let mut g = ring.lock();
+            *g = AudioRing::new(ring_cap);
         }
     }
 }
