@@ -1,11 +1,9 @@
-//! Idle ambient + professional music visualizer.
+//! Idle ambient + independent music spectrum visualizer.
 //!
-//! Music is **theme-independent** (fixed spectrum palette, full 12-LED bars):
-//!   LED 0–2   → Bass / kick  (warm crimson–amber)
-//!   LED 3–7   → Mids         (violet–teal)
-//!   LED 8–11  → Treble       (ice / white sparks)
+//! Restored from early good version (≈5b329084): full 12-LED Discord-style bars,
+//! theme-independent fixed palette, no sparse mask / over-processed FX.
 //!
-//! Onset detection adds kick bloom + treble sparks; idle theme is not used while music is active.
+//! Music layout: LED 0–2 bass, 3–7 mids, 8–11 treble.
 
 use crate::constants::LED_COUNT;
 use crate::led_brightness::music_level;
@@ -17,7 +15,7 @@ pub const IDLE_THEME_COUNT: u8 = 16;
 pub const IDLE_TICK_MS: u32 = 70;
 const PULSE_PERIOD: u32 = 50;
 /// Hold after last spectrum packet (desktop ~8–24 ms).
-const MUSIC_HOLD_MS: u64 = 140;
+const MUSIC_HOLD_MS: u64 = 280;
 
 pub struct IdleAnimator {
     color_phase: u32,
@@ -270,182 +268,6 @@ impl IdleAnimator {
         self.music_active
     }
 
-    /// Hybrid: show real spectrum (Windows-bar style) + extra punch when above average.
-    fn smooth_display(&mut self) {
-        let mean = {
-            let s: u32 = self.music_bands.iter().map(|&x| x as u32).sum();
-            (s / LED_COUNT as u32) as u16
-        };
-
-        // Medium EMA — tracks song level without erasing short hits
-        if self.avg_energy_x16 == 0 {
-            self.avg_energy_x16 = mean.saturating_mul(16);
-        } else {
-            self.avg_energy_x16 =
-                ((self.avg_energy_x16 as u32 * 7 + mean as u32 * 16) / 8) as u16;
-        }
-        let avg = (self.avg_energy_x16 / 16) as u8;
-
-        for i in 0..LED_COUNT {
-            let raw = self.music_bands[i];
-            // Base: always reflect the band (so voice/instrument motion is visible)
-            let base = (raw as u16 * 70 / 100) as u8;
-            // Bonus: anything clearly above running average jumps harder
-            let excess = raw.saturating_sub(avg.saturating_add(4));
-            let bonus = if excess > 0 {
-                ((excess as u16 * 140) / 100).min(180) as u8
-            } else {
-                0
-            };
-            // Bass LEDs get a bit more absolute weight
-            let bass_bias = if i < 3 { raw / 5 } else { 0 };
-            let target = base
-                .saturating_add(bonus)
-                .saturating_add(bass_bias)
-                .min(255);
-
-            let cur = self.display[i];
-            if target >= cur {
-                self.display[i] = target; // instant attack
-            } else {
-                let drop = ((cur - target) / 2).max(8);
-                self.display[i] = cur.saturating_sub(drop);
-            }
-        }
-    }
-
-    /// Boost chroma — never pastel/white.
-    fn vivid_rgb(r: u8, g: u8, b: u8, level: u8) -> RGB8 {
-        if level < 8 {
-            return RGB8::new(0, 0, 0);
-        }
-        let mut r = r as u16;
-        let mut g = g as u16;
-        let mut b = b as u16;
-        let mx = r.max(g).max(b).max(1);
-        let lift = 235u16;
-        r = r * lift / mx;
-        g = g * lift / mx;
-        b = b * lift / mx;
-        let mn = r.min(g).min(b);
-        r = r.saturating_sub(mn / 2);
-        g = g.saturating_sub(mn / 2);
-        b = b.saturating_sub(mn / 2);
-        let br = level as u16;
-        RGB8::new(
-            (r * br / 255).min(255) as u8,
-            (g * br / 255).min(255) as u8,
-            (b * br / 255).min(255) as u8,
-        )
-    }
-
-    /// Sample theme path at t (0..255): d → m → h → m → d (rich loop).
-    fn theme_sample(theme: u8, t: u16) -> (u8, u8, u8) {
-        let (d, m, h) = Self::palette_stops(theme);
-        let t = t & 255;
-        if t < 64 {
-            let k = t;
-            (
-                Self::lerp(d.0, m.0, k, 63),
-                Self::lerp(d.1, m.1, k, 63),
-                Self::lerp(d.2, m.2, k, 63),
-            )
-        } else if t < 128 {
-            let k = t - 64;
-            (
-                Self::lerp(m.0, h.0, k, 63),
-                Self::lerp(m.1, h.1, k, 63),
-                Self::lerp(m.2, h.2, k, 63),
-            )
-        } else if t < 192 {
-            let k = t - 128;
-            (
-                Self::lerp(h.0, m.0, k, 63),
-                Self::lerp(h.1, m.1, k, 63),
-                Self::lerp(h.2, m.2, k, 63),
-            )
-        } else {
-            let k = t - 192;
-            (
-                Self::lerp(m.0, d.0, k, 63),
-                Self::lerp(m.1, d.1, k, 63),
-                Self::lerp(m.2, d.2, k, 63),
-            )
-        }
-    }
-
-    /// Colorful (theme 0): fixed vivid spectrum — the independent look you liked.
-    fn colorful_led_color(led_i: usize, level: u8, anim: u32) -> RGB8 {
-        // 12 hard-distinct saturated colors (no white)
-        const RGB: [[u8; 3]; 12] = [
-            [255, 24, 48],   // crimson
-            [255, 90, 0],    // orange
-            [255, 170, 0],   // gold-orange
-            [220, 0, 160],   // magenta
-            [140, 0, 255],   // violet
-            [60, 40, 255],   // indigo
-            [0, 90, 255],    // blue
-            [0, 200, 210],   // teal
-            [0, 220, 100],   // spring green
-            [0, 180, 255],   // cyan
-            [255, 0, 100],   // hot pink
-            [180, 0, 255],   // electric purple
-        ];
-        let idx = (led_i + ((anim / 8) as usize % 12)) % 12;
-        let [r, g, b] = RGB[idx];
-        let lvl = if led_i < 3 {
-            level.saturating_add(level / 4).min(255)
-        } else {
-            level
-        };
-        Self::vivid_rgb(r, g, b, lvl)
-    }
-
-    /// One distinct color per LED from the idle theme (Colorful = fixed rainbow set).
-    fn led_theme_color(theme: u8, led_i: usize, level: u8, anim: u32) -> RGB8 {
-        if theme == 10 {
-            return Self::colorful_led_color(led_i, level, anim);
-        }
-
-        let spread = [0u16, 28, 55, 85, 110, 140, 165, 190, 210, 230, 245, 18];
-        let base = spread[led_i % 12];
-        let anim_shift = ((anim / 3) % 48) as u16;
-        let t = (base + anim_shift + (led_i as u16 * 5)) & 255;
-        let (mut r, mut g, mut b) = Self::theme_sample(theme, t);
-
-        match led_i % 4 {
-            0 => {
-                r = r.saturating_add(r / 3).min(255);
-                g = g / 2;
-            }
-            1 => {
-                g = g.saturating_add(g / 3).min(255);
-                b = b / 2;
-            }
-            2 => {
-                b = b.saturating_add(b / 3).min(255);
-                r = r / 2;
-            }
-            _ => {
-                r = r.saturating_add(r / 5).min(255);
-                b = b.saturating_add(b / 5).min(255);
-                g = g / 2;
-            }
-        }
-
-        let lvl = if led_i < 3 {
-            level.saturating_add(level / 5).min(255)
-        } else {
-            level
-        };
-        Self::vivid_rgb(r, g, b, lvl)
-    }
-
-    fn theme_punch(theme: u8, led_i: usize) -> RGB8 {
-        // Punch uses the same per-LED identity at peak level
-        Self::led_theme_color(theme, led_i, 255, 0)
-    }
-
     fn mix(a: RGB8, b: RGB8, b_w: u8) -> RGB8 {
         if b_w == 0 {
             return a;
@@ -462,37 +284,39 @@ impl IdleAnimator {
         )
     }
 
-    /// Fixed palette — independent of idle theme (classic spectrum bars).
-    fn music_band_rgb(led_i: usize, level: u8) -> RGB8 {
-        if level < 6 {
+    /// First good spectrum style (commit 5b329084): full 12 bars, no sparse mask.
+    /// Colors are fixed (theme-independent) — bass warm → mid violet → treble ice.
+    fn music_band_color(led_i: usize, level: u8) -> RGB8 {
+        if level < 8 {
             return RGB8::new(0, 0, 0);
         }
-        // Bass 0–2 warm crimson→amber, mids 3–7 violet→teal, treble 8–11 ice.
-        let (r, g, b): (u16, u16, u16) = match led_i {
-            0 => (255, 20, 30),
-            1 => (255, 60, 10),
-            2 => (255, 120, 0),
-            3 => (200, 30, 220),
-            4 => (140, 40, 255),
-            5 => (60, 80, 255),
-            6 => (20, 160, 220),
-            7 => (0, 220, 180),
-            8 => (80, 200, 255),
-            9 => (140, 230, 255),
-            10 => (200, 245, 255),
-            _ => (255, 255, 255),
-        };
+        // Fixed stops across the strip (Discord-style multi-color bars).
+        let stops: [(u8, u8, u8); 12] = [
+            (255, 24, 32),   // 0 bass
+            (255, 70, 12),
+            (255, 140, 0),
+            (210, 36, 220),  // 3 mid
+            (150, 48, 255),
+            (70, 90, 255),
+            (24, 170, 230),
+            (0, 230, 190),
+            (90, 210, 255),  // 8 treble
+            (150, 235, 255),
+            (210, 248, 255),
+            (255, 255, 255),
+        ];
+        let (r, g, b) = stops[led_i.min(11)];
         let br = level as u16;
-        // Slight gamma so quiet bands stay visible without washing out peaks
-        let br = if br < 40 {
-            br / 2 + 8
+        // Keep quiet bands readable; peaks stay strong
+        let br = if br < 48 {
+            (br * 3 / 4).max(12)
         } else {
-            28 + (br - 40) * 227 / 215
+            36 + (br - 48) * 219 / 207
         };
         RGB8::new(
-            (r * br / 255).min(255) as u8,
-            (g * br / 255).min(255) as u8,
-            (b * br / 255).min(255) as u8,
+            (r as u16 * br / 255).min(255) as u8,
+            (g as u16 * br / 255).min(255) as u8,
+            (b as u16 * br / 255).min(255) as u8,
         )
     }
 
@@ -501,77 +325,50 @@ impl IdleAnimator {
         W: SmartLedsWrite,
         W::Color: From<RGB8>,
     {
-        self.smooth_display();
-
-        // Decay FX residuals
-        self.beat_flash = self.beat_flash.saturating_sub(18);
-        self.bass_bloom = self.bass_bloom.saturating_sub(14);
+        // Light smoothing only (instant attack, quick release) — same spirit as early spectrum.
         for i in 0..LED_COUNT {
-            self.spark[i] = self.spark[i].saturating_sub(28);
+            let raw = self.music_bands[i];
+            let cur = self.display[i];
+            if raw >= cur {
+                self.display[i] = raw;
+            } else {
+                let drop = ((cur - raw) / 2).max(10);
+                self.display[i] = cur.saturating_sub(drop);
+            }
+        }
+
+        // Soft decay of optional onset FX if still present from set_music_* path
+        self.beat_flash = self.beat_flash.saturating_sub(22);
+        self.bass_bloom = self.bass_bloom.saturating_sub(16);
+        for i in 0..LED_COUNT {
+            self.spark[i] = self.spark[i].saturating_sub(30);
         }
 
         let pct = music_level();
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
+        let mut peak = 0u8;
 
-        let peak = {
-            let mut p = 0u8;
-            for &v in &self.display {
-                p = p.max(v);
-            }
-            p
-        };
-
-        // Full spectrum bars — every LED reflects its band (theme-independent).
         for i in 0..LED_COUNT {
-            let mut lvl = self.display[i];
-            if i < 3 {
-                let add = match i {
-                    0 => self.bass_bloom / 2,
-                    1 => self.bass_bloom / 3,
-                    _ => self.bass_bloom / 4,
-                };
-                lvl = lvl.saturating_add(add);
+            let mut raw = self.display[i];
+            if i < 3 && self.bass_bloom > 0 {
+                raw = raw.saturating_add(self.bass_bloom / 4);
             }
-
-            let sp = self.spark[i];
-            if lvl < 6 && sp < 8 {
-                frame[i] = RGB8::new(0, 0, 0);
-                continue;
+            peak = peak.max(raw);
+            let scaled = ((raw as u16 * pct as u16) / 100).min(255) as u8;
+            let mut col = Self::music_band_color(i, scaled);
+            if self.spark[i] > 10 {
+                col = Self::mix(col, RGB8::new(230, 248, 255), self.spark[i] / 2);
             }
-
-            let mut col = Self::music_band_rgb(i, lvl);
-
-            // Treble sparkle overlay (ice white)
-            if sp > 8 {
-                let w = (sp as u16 * 180 / 255).min(180) as u8;
-                col = Self::mix(col, RGB8::new(220, 245, 255), w);
+            if self.beat_flash > 20 && i < 3 {
+                col = Self::mix(col, RGB8::new(255, 90, 24), self.beat_flash / 3);
             }
-
-            // Kick punch: brief warm lift on bass LEDs
-            if self.beat_flash > 12 && i < 3 {
-                let flash_w = (self.beat_flash as u16 * 160 / 255) as u8;
-                col = Self::mix(col, RGB8::new(255, 80, 20), flash_w);
-            }
-
             frame[i] = col;
         }
 
-        // Global intensity from peak + user Music brightness slider
-        let mut global = ((peak as u16 * pct as u16) / 100).min(255) as u8;
-        if global < 30 {
-            global = global / 2;
-        } else {
-            global = 16 + ((global as u16 - 30) * 239 / 225) as u8;
-        }
-        if self.beat_flash > 40 {
-            global = global.saturating_add(self.beat_flash / 5).min(255);
-        }
-
-        write_music_frame(
-            led,
-            &frame,
-            global.max(if peak > 0 { 8 } else { 0 }),
-        );
+        // Early version used level.max(40) so the strip always had presence while music active
+        let level = ((peak as u16 * pct as u16) / 100).min(255) as u8;
+        let level = level.max(if peak > 0 { 40 } else { 0 }).min(255);
+        write_music_frame(led, &frame, level);
         self.pulse_tick = self.pulse_tick.wrapping_add(1);
     }
 
