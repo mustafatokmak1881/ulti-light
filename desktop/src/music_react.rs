@@ -58,8 +58,6 @@ fn emit_music_mirror_levels(levels4: &[u8; LED_BANDS], sent: bool) {
 const LED_BANDS: usize = 12;
 const GAME_HOLD_SECS: u64 = 18;
 
-/// Analysis hop — lower = lower latency, higher CPU.
-const HOP_SAMPLES: usize = 256;
 /// FFT size (power of two).
 const FFT_N: usize = 512;
 /// USB analysis period (ms) — near real-time.
