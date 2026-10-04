@@ -563,9 +563,10 @@ fn reset_brightness_defaults(
     db: State<'_, AppDb>,
     link: State<'_, AppLink>,
 ) -> Result<BrightnessStatus, String> {
-    let idle = save_brightness(&db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS)?;
-    let fx = save_brightness(&db, "fx_brightness", DEFAULT_FX_BRIGHTNESS)?;
-    let music = save_brightness(&db, "music_brightness", DEFAULT_MUSIC_BRIGHTNESS)?;
+    // Explicit product defaults: Idle 30% / Game 100% / Music 17%
+    let idle = save_brightness(&db, "idle_brightness", 30)?;
+    let fx = save_brightness(&db, "fx_brightness", 100)?;
+    let music = save_brightness(&db, "music_brightness", 17)?;
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
     led_brightness::set_music_level(music);

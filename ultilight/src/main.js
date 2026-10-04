@@ -40,6 +40,10 @@ let selectedTheme = 0;
 let idleBrightness = 30;
 let fxBrightness = 100;
 let musicBrightness = 17;
+/** Canonical defaults — Idle 30 / Game 100 / Music 17 */
+const BRIGHTNESS_DEFAULTS = Object.freeze({ idle: 30, fx: 100, music: 17 });
+/** Clears slider debounce so Default is not overwritten by a pending drag. */
+let clearBrightnessPending = () => {};
 let cs2GunshotColorHex = "#FFB43C";
 let cs2GunshotRandomEnabled = true;
 let cs2GunshotRandomVividEnabled = true;
@@ -379,6 +383,13 @@ function bindBrightnessSliders() {
   const timers = { idle: null, fx: null, music: null };
   const pending = { idle: null, fx: null, music: null };
   const DEBOUNCE_MS = 80;
+  clearBrightnessPending = () => {
+    for (const k of Object.keys(timers)) {
+      if (timers[k]) clearTimeout(timers[k]);
+      timers[k] = null;
+      pending[k] = null;
+    }
+  };
 
   function flush(kind) {
     const level = pending[kind];
@@ -434,16 +445,31 @@ async function applyMusicBrightness(level, persist) {
 
 async function resetBrightnessDefaults() {
   errorEl.classList.add("hidden");
+  // Cancel any in-flight slider debounce (otherwise old Music 100% can overwrite Default).
+  clearBrightnessPending();
   try {
     if (setupDone) {
       const status = await invoke("reset_brightness_defaults");
-      idleBrightness = status.idle;
-      fxBrightness = status.fx;
-      musicBrightness = status.music ?? 17;
+      idleBrightness = status.idle ?? BRIGHTNESS_DEFAULTS.idle;
+      fxBrightness = status.fx ?? BRIGHTNESS_DEFAULTS.fx;
+      musicBrightness = status.music ?? BRIGHTNESS_DEFAULTS.music;
+      // Stale backend binary may still return music=100 — force the real defaults.
+      if (
+        idleBrightness !== BRIGHTNESS_DEFAULTS.idle ||
+        fxBrightness !== BRIGHTNESS_DEFAULTS.fx ||
+        musicBrightness !== BRIGHTNESS_DEFAULTS.music
+      ) {
+        idleBrightness = BRIGHTNESS_DEFAULTS.idle;
+        fxBrightness = BRIGHTNESS_DEFAULTS.fx;
+        musicBrightness = BRIGHTNESS_DEFAULTS.music;
+        await invoke("set_idle_brightness", { level: idleBrightness });
+        await invoke("set_fx_brightness", { level: fxBrightness });
+        await invoke("set_music_brightness", { level: musicBrightness });
+      }
     } else {
-      idleBrightness = 30;
-      fxBrightness = 100;
-      musicBrightness = 17;
+      idleBrightness = BRIGHTNESS_DEFAULTS.idle;
+      fxBrightness = BRIGHTNESS_DEFAULTS.fx;
+      musicBrightness = BRIGHTNESS_DEFAULTS.music;
     }
     syncBrightnessUi();
   } catch (e) {
@@ -737,9 +763,9 @@ async function refresh() {
     const status = await invoke("get_setup_status");
     setupDone = status.setup_done;
     selectedTheme = status.idle_theme ?? 0;
-    idleBrightness = status.idle_brightness ?? 30;
-    fxBrightness = status.fx_brightness ?? 100;
-    musicBrightness = status.music_brightness ?? 17;
+    idleBrightness = status.idle_brightness ?? BRIGHTNESS_DEFAULTS.idle;
+    fxBrightness = status.fx_brightness ?? BRIGHTNESS_DEFAULTS.fx;
+    musicBrightness = status.music_brightness ?? BRIGHTNESS_DEFAULTS.music;
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
     cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
