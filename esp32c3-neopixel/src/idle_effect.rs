@@ -337,48 +337,31 @@ impl IdleAnimator {
         let energy = raw;
         self.avg_energy_x16 = (energy as u16) * 16;
 
-        // Quadratic fill 0..12 (12 is hard). Use 8.8 fixed-point for smooth partial tip LED.
+        // Classic fixed VU bar: level → how many LEDs on. No per-LED shimmer/random.
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         if energy >= 6 {
             let e = energy as u32;
-            // level_x256: 0 .. 12*256 — fractional VU position
             let level_x256 = (e * e * (LED_COUNT as u32) * 256) / (255 * 255);
-            let lit_full = (level_x256 / 256) as usize; // fully-on LEDs
-            let frac = (level_x256 % 256) as u16; // 0..255 partial on next LED
-            let lit_full = lit_full.min(LED_COUNT);
+            let lit_full = (level_x256 / 256).min(LED_COUNT as u32) as usize;
+            let frac = (level_x256 % 256) as u16;
 
             let pct = music_level().max(1) as u16;
-            // Global brightness tracks energy (dim when quiet, bright on peaks)
-            let body = (40u16 + (energy as u16 * 200) / 255).min(255);
+            // Uniform brightness for all lit LEDs (stable, not eye-straining).
+            let body = (80u16 + (energy as u16 * 175) / 255).min(255);
             let body = (body * pct / 100).min(255);
 
             for i in 0..LED_COUNT {
-                // How "on" is this slot? 0 = off, 255 = full
                 let slot: u16 = if i < lit_full {
                     255
                 } else if i == lit_full && lit_full < LED_COUNT && frac > 0 {
-                    frac.max(24) // partial tip — still visible
+                    frac.max(32)
                 } else {
                     0
                 };
                 if slot == 0 {
                     continue;
                 }
-
-                // Per-LED variation from spectrum band (adds shimmer / dynamics)
-                let band = self.music_bands[i] as u16;
-                let band_mod = 180 + band * 75 / 255; // 180..255
-
-                // Base LEDs slightly softer than the tip region for depth
-                let pos_mod = if i + 1 < lit_full {
-                    200u16 + (i as u16 * 40 / LED_COUNT as u16)
-                } else {
-                    255
-                };
-
-                let br = (body * slot / 255 * band_mod / 255 * pos_mod / 255).min(255) as u8;
-                let br = br.max(if slot > 0 { 20 } else { 0 });
-
+                let br = (body * slot / 255).min(255) as u8;
                 let (r, g, b) = COLORS[i];
                 frame[i] = RGB8::new(
                     (r as u16 * br as u16 / 255) as u8,
