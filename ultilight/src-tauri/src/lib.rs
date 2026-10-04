@@ -17,7 +17,7 @@ use ulti_light::games::cs2::{
     DEFAULT_RANDOM_VIVID,
 };
 use ulti_light::games::cs2::install_gsi_cfg;
-use ulti_light::idle_theme::{self, IDLE_THEMES};
+use ulti_light::idle_theme::{self, DEFAULT_IDLE_THEME, IDLE_THEMES};
 use ulti_light::{set_led_mode, LedMode};
 use ulti_light::led_brightness;
 use ulti_light::led_mirror::{mirror_event, mirror_gunshot_event, LedMirrorEvent};
@@ -109,7 +109,7 @@ fn load_idle_theme(db: &AppDb) -> u8 {
         .ok()
         .flatten()
         .and_then(|s| s.parse::<u8>().ok())
-        .unwrap_or(0);
+        .unwrap_or(DEFAULT_IDLE_THEME);
     let t = idle_theme::clamp_theme(t);
     idle_theme::set(t);
     t
