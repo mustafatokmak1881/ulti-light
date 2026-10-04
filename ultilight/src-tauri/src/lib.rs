@@ -183,6 +183,24 @@ fn ensure_brightness_migrated(db: &AppDb) -> Result<(), String> {
     db.set("brightness_scale", "100")
 }
 
+/// One-shot: legacy factory was Idle 50 / Music 100 — upgrade DB to 30 / 17.
+fn ensure_v2_brightness_defaults(db: &AppDb) -> Result<(), String> {
+    if db.get("brightness_defaults_v2")?.is_some() {
+        return Ok(());
+    }
+    let idle = load_brightness(db, "idle_brightness", 30);
+    let music = load_brightness(db, "music_brightness", 17);
+    // Only rewrite classic legacy factory pair so user-chosen values are kept.
+    if idle == 50 {
+        save_brightness(db, "idle_brightness", 30)?;
+    }
+    if music == 100 {
+        save_brightness(db, "music_brightness", 17)?;
+    }
+    db.set("brightness_defaults_v2", "1")?;
+    Ok(())
+}
+
 fn load_brightness(db: &AppDb, key: &str, default: u8) -> u8 {
     ensure_brightness_migrated(db).ok();
     db.get(key)
@@ -201,9 +219,10 @@ fn save_brightness(db: &AppDb, key: &str, level: u8) -> Result<u8, String> {
 }
 
 fn load_all_brightness(db: &AppDb) -> (u8, u8, u8) {
-    let idle = load_brightness(db, "idle_brightness", DEFAULT_IDLE_BRIGHTNESS);
-    let fx = load_brightness(db, "fx_brightness", DEFAULT_FX_BRIGHTNESS);
-    let music = load_brightness(db, "music_brightness", DEFAULT_MUSIC_BRIGHTNESS);
+    let _ = ensure_v2_brightness_defaults(db);
+    let idle = load_brightness(db, "idle_brightness", 30);
+    let fx = load_brightness(db, "fx_brightness", 100);
+    let music = load_brightness(db, "music_brightness", 17);
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
     led_brightness::set_music_level(music);

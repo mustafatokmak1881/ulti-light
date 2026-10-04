@@ -445,35 +445,45 @@ async function applyMusicBrightness(level, persist) {
 
 async function resetBrightnessDefaults() {
   errorEl.classList.add("hidden");
-  // Cancel any in-flight slider debounce (otherwise old Music 100% can overwrite Default).
+  // Cancel slider debounce so a pending drag cannot overwrite defaults.
   clearBrightnessPending();
+
+  // Always show product defaults immediately (do not trust backend response).
+  idleBrightness = BRIGHTNESS_DEFAULTS.idle;   // 30
+  fxBrightness = BRIGHTNESS_DEFAULTS.fx;       // 100
+  musicBrightness = BRIGHTNESS_DEFAULTS.music; // 17
+  syncBrightnessUi();
+
+  if (!setupDone) return;
+
   try {
-    if (setupDone) {
-      const status = await invoke("reset_brightness_defaults");
-      idleBrightness = status.idle ?? BRIGHTNESS_DEFAULTS.idle;
-      fxBrightness = status.fx ?? BRIGHTNESS_DEFAULTS.fx;
-      musicBrightness = status.music ?? BRIGHTNESS_DEFAULTS.music;
-      // Stale backend binary may still return music=100 — force the real defaults.
-      if (
-        idleBrightness !== BRIGHTNESS_DEFAULTS.idle ||
-        fxBrightness !== BRIGHTNESS_DEFAULTS.fx ||
-        musicBrightness !== BRIGHTNESS_DEFAULTS.music
-      ) {
-        idleBrightness = BRIGHTNESS_DEFAULTS.idle;
-        fxBrightness = BRIGHTNESS_DEFAULTS.fx;
-        musicBrightness = BRIGHTNESS_DEFAULTS.music;
-        await invoke("set_idle_brightness", { level: idleBrightness });
-        await invoke("set_fx_brightness", { level: fxBrightness });
-        await invoke("set_music_brightness", { level: musicBrightness });
-      }
-    } else {
-      idleBrightness = BRIGHTNESS_DEFAULTS.idle;
-      fxBrightness = BRIGHTNESS_DEFAULTS.fx;
-      musicBrightness = BRIGHTNESS_DEFAULTS.music;
-    }
+    // Legacy reset command (may still write 50/100/100 on old binaries).
+    try {
+      await invoke("reset_brightness_defaults");
+    } catch (_) {}
+
+    // Force SQLite + ESP to the real product defaults every time.
+    idleBrightness = await invoke("set_idle_brightness", {
+      level: BRIGHTNESS_DEFAULTS.idle,
+    });
+    fxBrightness = await invoke("set_fx_brightness", {
+      level: BRIGHTNESS_DEFAULTS.fx,
+    });
+    musicBrightness = await invoke("set_music_brightness", {
+      level: BRIGHTNESS_DEFAULTS.music,
+    });
+
+    // Final lock — never leave UI on stale 50/100/100.
+    idleBrightness = BRIGHTNESS_DEFAULTS.idle;
+    fxBrightness = BRIGHTNESS_DEFAULTS.fx;
+    musicBrightness = BRIGHTNESS_DEFAULTS.music;
     syncBrightnessUi();
   } catch (e) {
     showError(String(e));
+    idleBrightness = BRIGHTNESS_DEFAULTS.idle;
+    fxBrightness = BRIGHTNESS_DEFAULTS.fx;
+    musicBrightness = BRIGHTNESS_DEFAULTS.music;
+    syncBrightnessUi();
   }
 }
 
