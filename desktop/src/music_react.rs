@@ -62,11 +62,11 @@ const GAME_HOLD_SECS: u64 = 18;
 const FFT_N: usize = 512;
 /// USB analysis period (ms) — near real-time.
 const TICK_MS_USB: u64 = 8;
-/// BLE analysis period — BLE cannot sustain 125 Hz writes; coalesce harder.
-const TICK_MS_BLE: u64 = 20;
-/// Keepalive so ESP music window does not expire on quiet passages.
+/// BLE: as fast as practical; latest-wins on the wire prevents backlog.
+const TICK_MS_BLE: u64 = 12;
+/// Keepalive only while music is actually present (silence ends immediately).
 const KEEPALIVE_MS_USB: u64 = 50;
-const KEEPALIVE_MS_BLE: u64 = 75;
+const KEEPALIVE_MS_BLE: u64 = 55;
 const SILENCE_FLOOR: f32 = 0.006;
 
 /// Binary frame markers.
@@ -368,15 +368,15 @@ fn levels_delta4(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
     d
 }
 
-/// Fast attack / slower release smoothing on 4-bit levels.
+/// Near-instant levels for realtime follow (attack + release).
 fn smooth_levels(prev: &mut [u8; LED_BANDS], next: &[u8; LED_BANDS]) {
     for i in 0..LED_BANDS {
+        // One-step lag max on release softens ADC noise without trailing the song.
         if next[i] >= prev[i] {
-            prev[i] = next[i]; // instant attack — don't miss hits
+            prev[i] = next[i];
         } else {
-            // Fast release so the next hit reads as a new event
-            let drop = ((prev[i] - next[i]) * 2 / 3).max(1);
-            prev[i] = prev[i].saturating_sub(drop);
+            let gap = prev[i] - next[i];
+            prev[i] = if gap <= 1 { next[i] } else { prev[i] - (gap + 1) / 2 };
         }
     }
 }
@@ -489,11 +489,16 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         let mut last_device_check = Instant::now();
         // Keep stream alive for this device until default output changes.
         loop {
-            let on_ble = matches!(link.transport(), TransportKind::Ble); // USB rates when Usb/Both
+            // BLE (or mixed USB+BLE fleet): use slower coalescing so every unit keeps up.
+            // Pure USB can stay near real-time.
+            let on_ble = matches!(
+                link.transport(),
+                TransportKind::Ble | TransportKind::Both
+            );
             let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
             let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
-            let min_delta = if on_ble { 4 } else { 2 };
-            let min_interval_ms = if on_ble { 18 } else { 0 };
+            let min_delta = if on_ble { 2 } else { 2 };
+            let min_interval_ms = if on_ble { 8 } else { 0 };
 
             thread::sleep(Duration::from_millis(tick_ms));
 
@@ -550,14 +555,27 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             for i in 0..3.min(LED_BANDS) {
                 bass_delta += (smoothed[i] as i16 - last_sent[i] as i16).unsigned_abs() as u32;
             }
-            let bass_hit = on_ble && bass_delta >= 3;
-            let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
+            let bass_hit = on_ble && bass_delta >= 2;
             let all_quiet = smoothed.iter().all(|&l| l == 0);
+            // Keepalive only while there is audible energy — silence must cut immediately.
+            let keepalive = !all_quiet
+                && last_send.elapsed() >= Duration::from_millis(keepalive_ms);
 
             if all_quiet && last_sent.iter().all(|&l| l == 0) {
                 continue;
             }
-            if delta < min_delta && !bass_hit && !keepalive && !all_quiet {
+            // Music stopped → force zero frame now (clears ESP hold / UI lag tail).
+            if all_quiet {
+                let frame = encode_binary_frame(&silence);
+                if link.send_raw(&frame) {
+                    emit_music_mirror_levels(&silence, true);
+                    last_sent = silence;
+                    smoothed = silence;
+                    last_send = Instant::now();
+                }
+                continue;
+            }
+            if delta < min_delta && !bass_hit && !keepalive {
                 continue;
             }
             if min_interval_ms > 0

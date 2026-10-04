@@ -22,6 +22,7 @@ const deviceBanner = document.getElementById("device-banner");
 const usbBanner = deviceBanner;
 const usbConnectionState = document.getElementById("usb-connection-state");
 const bleConnectionState = document.getElementById("ble-connection-state");
+const bleConnectBtn = document.getElementById("ble-connect-btn");
 const statusDot = document.getElementById("status-dot");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
@@ -55,24 +56,25 @@ let lastTransport = "none";
 let diagBootstrapped = false;
 
 const DEVICE_MSG_WAITING =
-  "Looking for Ulti Light — Bluetooth first, USB used as fallback.";
+  "Press Connect for Bluetooth, or plug in USB — both can stay linked together.";
 const DEVICE_MSG_DISCONNECTED =
-  "Device disconnected — reconnecting Bluetooth or check the USB fallback.";
+  "Device disconnected — press Connect for Bluetooth, or check USB.";
 const BLE_MSG = {
-  scanning: "Scanning Bluetooth — looking for the Ulti Light device…",
+  scanning: "Scanning Bluetooth — looking for Ulti Light devices…",
   connecting: "Ulti Light found — establishing Bluetooth connection…",
-  not_found: "Bluetooth scan finished — Ulti Light not found. USB can be used as fallback.",
-  failed: "Bluetooth scan or connection failed — retrying…",
-  unavailable: "Bluetooth is off or no adapter is available — turn on Bluetooth in Windows Settings.",
-  idle: "Preparing Bluetooth scan…",
+  not_found: "No Ulti Light on Bluetooth. Press Connect to try again.",
+  failed: "Bluetooth connection failed. Press Connect to try again.",
+  unavailable: "Bluetooth is off or no adapter — turn on Bluetooth in Windows Settings.",
+  idle: "Bluetooth idle — press Connect to scan and link.",
 };
 const USB_MSG = {
-  fallback: "USB fallback — used if Bluetooth is not found.",
+  parallel: "USB auto-detects when plugged in. Bluetooth only links after Connect.",
 };
 
 const TRANSPORT_LABEL = {
   usb: "USB",
   ble: "Bluetooth",
+  both: "USB + Bluetooth",
   none: "",
 };
 
@@ -121,7 +123,7 @@ function deviceBannerMessage(status) {
   }
   if (blePhase === "not_found") {
     if (usbConnected) {
-      return { text: `${BLE_MSG.not_found} USB connected — being used as fallback.`, tone: "info" };
+      return { text: `${BLE_MSG.not_found} USB is active in parallel.`, tone: "info" };
     }
     return { text: BLE_MSG.not_found, tone: "warn" };
   }
@@ -130,7 +132,7 @@ function deviceBannerMessage(status) {
       return { text: DEVICE_MSG_DISCONNECTED, tone: "warn" };
     }
     if (usbConnected) {
-      return { text: `${BLE_MSG.idle} ${USB_MSG.fallback}`, tone: "info" };
+      return { text: `${BLE_MSG.idle} ${USB_MSG.parallel}`, tone: "info" };
     }
     return { text: `${BLE_MSG.idle} ${DEVICE_MSG_WAITING}`, tone: "warn" };
   }
@@ -165,7 +167,7 @@ function subtitleLabel(status) {
   if (blePhase === "connecting") return "Connecting Bluetooth";
   if (blePhase === "failed") return "Retrying Bluetooth";
   if (blePhase === "unavailable") return "Bluetooth off";
-  if (blePhase === "not_found" && usbConnected) return "USB fallback connection";
+  if (blePhase === "not_found" && usbConnected) return "USB active (BLE not found)";
   if (blePhase === "not_found") return "Looking for device";
   if (usbConnected) return "Waiting for Bluetooth";
   return "Waiting for Bluetooth or USB";
@@ -179,13 +181,13 @@ function usbConnectionLabel(status) {
   } = status ?? {};
 
   if (usbConnected && transport === "usb" && connected) {
-    return { text: "Connected (fallback)", tone: "ok" };
+    return { text: "Connected (USB)", tone: "ok" };
   }
   if (usbConnected && transport === "ble") {
     return { text: "Connected — not in use", tone: "idle" };
   }
   if (usbConnected) {
-    return { text: "Connected — waiting for Bluetooth", tone: "info" };
+    return { text: "USB connected — Bluetooth still linking", tone: "info" };
   }
   return { text: "Fallback — not plugged in", tone: "idle" };
 }
@@ -260,6 +262,35 @@ function syncDeviceUi(status) {
   }
 
   syncConnectionPanel(status);
+
+  if (bleConnectBtn) {
+    const phase = status?.ble_phase ?? "idle";
+    const busy = phase === "scanning" || phase === "connecting";
+    const linked = Boolean(status?.ble_count > 0) || status?.transport === "ble" || status?.transport === "both";
+    bleConnectBtn.disabled = busy || linked;
+    if (busy) bleConnectBtn.textContent = "Connecting…";
+    else if (linked) bleConnectBtn.textContent = "Linked";
+    else bleConnectBtn.textContent = "Connect";
+  }
+}
+
+
+async function connectBluetooth() {
+  if (bleConnectBtn) {
+    bleConnectBtn.disabled = true;
+    bleConnectBtn.textContent = "Connecting…";
+  }
+  try {
+    await invoke("connect_bluetooth");
+  } catch (e) {
+    showError(e);
+  }
+  setTimeout(() => {
+    refreshSerialStatus().finally(() => {
+      if (!bleConnectBtn) return;
+      // keep disabled while scanning/connecting — syncDeviceUi will restore
+    });
+  }, 400);
 }
 
 async function refreshSerialStatus() {
@@ -843,3 +874,5 @@ try { bindDiagPanel(); } catch (_) {}
 listen("settings-opened", () => refresh());
 refresh();
 setInterval(refreshSerialStatus, 800);
+
+if (bleConnectBtn) bleConnectBtn.addEventListener("click", () => { connectBluetooth(); });

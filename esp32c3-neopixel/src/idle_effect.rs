@@ -16,7 +16,7 @@ pub const IDLE_THEME_COUNT: u8 = 16;
 pub const IDLE_TICK_MS: u32 = 70;
 const PULSE_PERIOD: u32 = 50;
 /// Hold after last spectrum packet (desktop ~8–24 ms).
-const MUSIC_HOLD_MS: u64 = 280;
+const MUSIC_HOLD_MS: u64 = 90; // short hold; silence packets clear mode immediately
 
 /// When true (Game only / Music only), skip idle ambient — LEDs stay off between FX/music.
 static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
@@ -103,12 +103,20 @@ impl IdleAnimator {
 
     pub fn set_music_spectrum(&mut self, bands: &[u8; LED_COUNT]) {
         self.music_bands = *bands;
-        // Non-zero packet → enter/refresh VU mode. Zero packets only update levels
-        // (quiet passage) without killing the mode; hold timeout returns to idle.
-        if bands.iter().any(|&b| b > 0) {
+        if bands.iter().any(|&b| b > 8) {
+            // Audible energy → refresh VU window.
             self.music_until = Instant::now() + Duration::from_millis(MUSIC_HOLD_MS);
             self.music_active = true;
             self.detect_onset_and_fx();
+        } else {
+            // Near-silence / explicit zero → drop music mode immediately (no lag tail).
+            self.music_bands = [0; LED_COUNT];
+            self.display = [0; LED_COUNT];
+            self.music_active = false;
+            self.beat_flash = 0;
+            self.bass_bloom = 0;
+            self.spark = [0; LED_COUNT];
+            self.music_until = Instant::from_ticks(0);
         }
     }
 

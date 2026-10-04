@@ -71,6 +71,11 @@ impl LinkHub {
         }
     }
 
+    /// Manual Bluetooth connect — one scan cycle, then hold links (no auto-rescan).
+    pub fn connect_ble(&self) {
+        self.ble.request_connect();
+    }
+
     pub fn status(&self) -> DeviceLinkStatus {
         DeviceLinkStatus {
             connected: self.is_connected(),

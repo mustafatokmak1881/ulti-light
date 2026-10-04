@@ -13,16 +13,15 @@ use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, Scan
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures::future::join_all;
 use futures::StreamExt;
+use parking_lot::Mutex;
 use uuid::{uuid, Uuid};
 
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
-const BLE_TX_QUEUE_CAP: usize = 512;
+const BLE_TX_QUEUE_CAP: usize = 64; // non-music; music uses latest-wins slot
 const DEVICE_NAME: &str = "ULTI-LIGHT";
-/// How long to hold an active multi-session before a background rescan for new units.
-const RESCAN_HOLD: Duration = Duration::from_secs(45);
-/// Consecutive write failures before dropping a peer.
-const WRITE_FAIL_LIMIT: u8 = 4;
+/// Consecutive write failures before dropping a peer (Windows BLE can flake).
+const WRITE_FAIL_LIMIT: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -72,9 +71,13 @@ struct BlePeer {
 pub struct BleLink {
     tx: SyncSender<Vec<u8>>,
     prio_tx: SyncSender<Vec<u8>>,
+    /// Music frames (0x02 0x4D…) — single slot, always overwrite. Prevents backlog lag.
+    latest_music: Arc<Mutex<Option<Vec<u8>>>>,
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
     count: Arc<AtomicUsize>,
+    /// Manual connect: set true to run one scan+connect cycle. Never auto-scans.
+    scan_req: Arc<AtomicBool>,
     /// Kept for API compatibility; LinkHub no longer pauses BLE when USB is up.
     paused: Arc<AtomicBool>,
 }
@@ -85,6 +88,9 @@ impl BleLink {
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
         let count = Arc::new(AtomicUsize::new(0));
         let paused = Arc::new(AtomicBool::new(false));
+        // One automatic scan on process start; afterwards only request_connect() (Connect button).
+        let scan_req = Arc::new(AtomicBool::new(true));
+        let latest_music = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
@@ -92,14 +98,18 @@ impl BleLink {
             let phase = phase.clone();
             let count = count.clone();
             let paused = paused.clone();
-            move || ble_runtime(connected, phase, count, paused, rx, prio_rx)
+            let scan_req = scan_req.clone();
+            let latest_music = latest_music.clone();
+            move || ble_runtime(connected, phase, count, paused, scan_req, rx, prio_rx, latest_music)
         });
         Self {
             tx,
             prio_tx,
+            latest_music,
             connected,
             phase,
             count,
+            scan_req,
             paused,
         }
     }
@@ -110,6 +120,17 @@ impl BleLink {
 
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
+    }
+
+    /// User pressed Connect — run one scan and attach all ULTI-LIGHT units found.
+    /// Does nothing if a fleet is already linked (session stays up for months).
+    pub fn request_connect(&self) {
+        if self.connected.load(Ordering::Relaxed) {
+            eprintln!("[ble] request_connect ignored — already linked");
+            return;
+        }
+        eprintln!("[ble] connect requested — will scan once");
+        self.scan_req.store(true, Ordering::Relaxed);
     }
 
     pub fn is_connected(&self) -> bool {
@@ -133,6 +154,11 @@ impl BleLink {
     }
 
     pub fn send_raw(&self, data: &[u8]) -> bool {
+        // Music: latest-wins only — never enqueue historical frames (kills lag tail).
+        if data.len() >= 2 && data[0] == 0x02 && data[1] == 0x4D {
+            *self.latest_music.lock() = Some(data.to_vec());
+            return true;
+        }
         self.tx.try_send(data.to_vec()).is_ok()
     }
 
@@ -190,8 +216,10 @@ fn ble_runtime(
     phase: Arc<AtomicU8>,
     count: Arc<AtomicUsize>,
     paused: Arc<AtomicBool>,
+    scan_req: Arc<AtomicBool>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
+    latest_music: Arc<Mutex<Option<Vec<u8>>>>,
 ) {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -206,8 +234,9 @@ fn ble_runtime(
 
     rt.block_on(async move {
         BLE_RUNTIME_LOG.call_once(|| {
-            eprintln!("[ble] Bluetooth multi-device task started — scanning for all ULTI-LIGHT units.");
+            eprintln!("[ble] Bluetooth task started — initial Connect scan, then manual only.");
         });
+        BlePhase::Idle.store(&phase);
 
         let mut peers: Vec<BlePeer> = Vec::new();
 
@@ -228,7 +257,7 @@ fn ble_runtime(
                 connected.store(true, Ordering::Relaxed);
                 count.store(peers.len(), Ordering::Relaxed);
                 BlePhase::Connected.store(&phase);
-                if multi_session_loop(&mut peers, &rx, &prio_rx, &paused, &count)
+                if multi_session_loop(&mut peers, &rx, &prio_rx, &paused, &count, &latest_music)
                     .await
                     .is_err()
                 {
@@ -237,7 +266,9 @@ fn ble_runtime(
                     }
                     connected.store(false, Ordering::Relaxed);
                     count.store(0, Ordering::Relaxed);
-                    break;
+                    BlePhase::Idle.store(&phase);
+                    eprintln!("[ble] session channel closed — idle until Connect");
+                    continue;
                 }
                 count.store(peers.len(), Ordering::Relaxed);
                 if peers.is_empty() {
@@ -247,15 +278,24 @@ fn ble_runtime(
                 continue;
             }
 
-            // Not connected → scan and connect once (all ULTI-LIGHT units found).
+            // Not linked — idle until user presses Connect (scan_req).
+            BlePhase::Idle.store(&phase);
+            connected.store(false, Ordering::Relaxed);
+            count.store(0, Ordering::Relaxed);
+            if !scan_req.swap(false, Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
+
             BlePhase::Scanning.store(&phase);
+            eprintln!("[ble] Connect pressed — scanning once for ULTI-LIGHT…");
             match scan_all_ulti(false).await {
                 ScanOutcome::Found(_adapter, found) => {
                     BlePhase::Connecting.store(&phase);
                     for peripheral in found {
                         let id = format!("{:?}", peripheral.id());
                         if peers.iter().any(|p| p.id == id) {
-                            continue; // already linked this cycle
+                            continue;
                         }
                         if connect_and_handshake(&peripheral).await {
                             if let Some((rx_char, _)) = nus_characteristics(&peripheral) {
@@ -278,17 +318,26 @@ fn ble_runtime(
                             let _ = peripheral.disconnect().await;
                         }
                     }
+                    if peers.is_empty() {
+                        eprintln!("[ble] scan found candidates but none completed handshake");
+                        BlePhase::Failed.store(&phase);
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                        BlePhase::Idle.store(&phase);
+                        continue;
+                    }
                 }
                 ScanOutcome::Unavailable => {
+                    eprintln!("[ble] Bluetooth unavailable");
                     BlePhase::Unavailable.store(&phase);
-                    connected.store(false, Ordering::Relaxed);
-                    count.store(0, Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_millis(5_000)).await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    BlePhase::Idle.store(&phase);
                     continue;
                 }
                 ScanOutcome::ScanFailed => {
+                    eprintln!("[ble] scan failed");
                     BlePhase::Failed.store(&phase);
-                    tokio::time::sleep(Duration::from_millis(3_000)).await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    BlePhase::Idle.store(&phase);
                     continue;
                 }
                 ScanOutcome::NotFound { devices_seen } => {
@@ -296,25 +345,24 @@ fn ble_runtime(
                         "[ble] Scan complete — {devices_seen} BLE devices seen, no ULTI-LIGHT."
                     );
                     BlePhase::NotFound.store(&phase);
-                    connected.store(false, Ordering::Relaxed);
-                    count.store(0, Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_millis(2_000)).await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    BlePhase::Idle.store(&phase);
                     continue;
                 }
             }
 
             if peers.is_empty() {
-                connected.store(false, Ordering::Relaxed);
-                count.store(0, Ordering::Relaxed);
                 BlePhase::Idle.store(&phase);
-                tokio::time::sleep(Duration::from_millis(800)).await;
                 continue;
             }
 
             connected.store(true, Ordering::Relaxed);
             count.store(peers.len(), Ordering::Relaxed);
             BlePhase::Connected.store(&phase);
-            eprintln!("[ble] fleet connected: {} unit(s) — holding without rescan", peers.len());
+            eprintln!(
+                "[ble] fleet connected: {} ULTI-LIGHT unit(s) — holding until links die (no auto-rescan)",
+                peers.len()
+            );
         }
     });
 }
@@ -476,18 +524,19 @@ async fn connect_and_handshake(peripheral: &Peripheral) -> bool {
     false
 }
 
-/// Fan-out TX to every peer until RESCAN_HOLD elapses or all peers die.
+/// Fan-out TX to every connected ULTI-LIGHT peer until the fleet dies or pause.
+/// Same name on every unit; unique BLE MACs; host treats the fleet as one pipe.
 async fn multi_session_loop(
     peers: &mut Vec<BlePeer>,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
     paused: &AtomicBool,
     count: &AtomicUsize,
+    latest_music: &Mutex<Option<Vec<u8>>>,
 ) -> Result<(), ()> {
     const NORMAL_BURST: usize = 2;
-    let until = tokio::time::Instant::now() + RESCAN_HOLD;
 
-    while tokio::time::Instant::now() < until {
+    loop {
         if paused.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -499,17 +548,18 @@ async fn multi_session_loop(
         while let Ok(payload) = prio_rx.try_recv() {
             batch.push(payload);
         }
-        let mut latest_music: Option<Vec<u8>> = None;
-        let mut normal: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST + 4);
+        // Realtime music: at most one newest frame. Never replay history.
+        if let Some(m) = latest_music.lock().take() {
+            batch.push(m);
+        }
+        let mut normal: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST);
         loop {
             match rx.try_recv() {
                 Ok(payload) => {
                     if payload.len() >= 2 && payload[0] == 0x02 && payload[1] == 0x4D {
-                        latest_music = Some(payload);
-                    } else {
-                        if let Some(m) = latest_music.take() {
-                            normal.push(m);
-                        }
+                        continue; // stale; live path is latest_music slot
+                    }
+                    if normal.len() < NORMAL_BURST {
                         normal.push(payload);
                     }
                 }
@@ -517,15 +567,7 @@ async fn multi_session_loop(
                 Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
         }
-        if let Some(m) = latest_music {
-            normal.push(m);
-        }
-        for (i, payload) in normal.into_iter().enumerate() {
-            if i >= NORMAL_BURST {
-                break;
-            }
-            batch.push(payload);
-        }
+        batch.extend(normal);
 
         if !batch.is_empty() {
             // Parallel fan-out; tolerate transient BLE write errors (Windows stack).
@@ -565,9 +607,9 @@ async fn multi_session_loop(
         }
 
         let wait = if batch.is_empty() {
-            Duration::from_millis(12)
+            Duration::from_millis(4)
         } else {
-            Duration::from_millis(2)
+            Duration::from_millis(1)
         };
         tokio::time::sleep(wait).await;
     }

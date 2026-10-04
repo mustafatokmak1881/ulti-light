@@ -70,14 +70,27 @@ struct NusService {
 
 type EspController<'d> = ExternalController<BleConnector<'d>, 20>;
 
+/// Per-chip static-random BLE address from eFuse MAC.
+/// Keeps the name "ULTI-LIGHT" shared while every unit is uniquely addressable
+/// so multi-device centrals (Tauri) can hold several links at once.
+fn unique_ble_address() -> Address {
+    let mac = esp_hal::efuse::base_mac_address();
+    let b = mac.as_bytes();
+    let mut addr = [0u8; 6];
+    addr.copy_from_slice(b);
+    // BLE static random: two MSBs of the first octet must be 1.
+    addr[0] |= 0xC0;
+    Address::random(addr)
+}
+
 pub async fn run<'d>(connector: BleConnector<'d>) {
     ble_trace::stage("1/9 run() started");
 
     let controller: EspController<'_> = ExternalController::new(connector);
     ble_trace::ok("2/9 BleConnector -> ExternalController");
 
-    let address = Address::random([0x4c, 0x54, 0x49, 0x55, 0x4c, 0xff]);
-    println!("[ble][stage] 3/9 random BLE address: {:?}", address);
+    let address = unique_ble_address();
+    println!("[ble][stage] 3/9 unique BLE address: {:?}", address);
 
     let mut resources: HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX> =
         HostResources::new();

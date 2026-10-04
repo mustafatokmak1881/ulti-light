@@ -384,6 +384,12 @@ fn test_led_wire_line(
 }
 
 #[tauri::command]
+fn connect_bluetooth(link: State<'_, AppLink>) -> Result<(), String> {
+    link.0.connect_ble();
+    Ok(())
+}
+
+#[tauri::command]
 fn get_device_status(link: State<'_, AppLink>) -> DeviceStatus {
     track_esp_link(&link.0);
     link.0.status().into()
@@ -742,6 +748,7 @@ pub fn run() {
             clear_diag_log_cmd,
             export_diag_log_cmd,
             get_serial_status,
+            connect_bluetooth,
             get_setup_status,
             list_idle_themes,
             get_idle_theme,
