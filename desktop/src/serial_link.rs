@@ -1,11 +1,11 @@
-//! ESP32-C3 (USB-serial) communication: port selection, handshake, line TX.
+//! ESP32-C3 (USB-serial) communication: multi-device port selection, handshake, line TX.
 //!
-//! Fixed port: `ULTI_LIGHT_PORT` or `cargo run -- /dev/cu...`
+//! Connects to **all** Ulti Light USB devices (Espressif VID / handshake OK).
+//! Fixed single port override: `ULTI_LIGHT_PORT` or `cargo run -- COM3`
 //!
-//! All TX goes through a single **queue + writer thread**: even if LCU and in-game
-//! call `send_line` at once, lines are not interleaved on the wire.
+//! All TX goes through a single queue + writer thread that fans out to every open port.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, Once};
 use std::thread;
@@ -18,23 +18,27 @@ const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 const SERIAL_TX_QUEUE_CAP: usize = 512;
 
+struct OpenPort {
+    name: String,
+    port: Box<dyn serialport::SerialPort>,
+}
+
 #[derive(Clone)]
 pub struct AutoSerialPort {
     tx: SyncSender<Vec<u8>>,
-    /// Idle theme (`i0`…`i9`) — jumps ahead of game/LCU traffic.
     prio_tx: SyncSender<Vec<u8>>,
-    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    inner: Arc<Mutex<Vec<OpenPort>>>,
 }
 
 impl AutoSerialPort {
     pub fn start() -> Self {
-        let inner = Arc::new(Mutex::new(None));
+        let inner = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
             let inner = inner.clone();
-            let tx = prio_tx.clone();
-            move || reconnect_loop(inner, tx)
+            let prio = prio_tx.clone();
+            move || reconnect_loop(inner, prio)
         });
         spawn_drain_rx(inner.clone());
         spawn_serial_writer(inner.clone(), rx, prio_rx);
@@ -45,19 +49,20 @@ impl AutoSerialPort {
         }
     }
 
-    /// `true` when ESP32 handshake succeeded and the port is open.
+    /// `true` when at least one ESP32 handshake succeeded.
     pub fn is_connected(&self) -> bool {
-        self.inner
-            .lock()
-            .ok()
-            .is_some_and(|g| g.is_some())
+        self.inner.lock().ok().is_some_and(|g| !g.is_empty())
+    }
+
+    /// How many USB Ulti Light devices are currently open.
+    pub fn connected_count(&self) -> usize {
+        self.inner.lock().ok().map(|g| g.len()).unwrap_or(0)
     }
 
     fn enqueue(&self, payload: Vec<u8>) -> bool {
         self.tx.try_send(payload).is_ok()
     }
 
-    /// Low-volume lines that must not be dropped; uses the priority queue (idle themes).
     pub fn send_line_reliable(&self, line: &str) -> bool {
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
@@ -65,7 +70,6 @@ impl AutoSerialPort {
         self.prio_tx.send(v).is_ok()
     }
 
-    /// Returns `false` when the queue is full (high burst; tune `ULTI_LIGHT_GAME_POLL_MS`).
     pub fn send_line(&self, line: &str) -> bool {
         let mut v = Vec::with_capacity(line.len() + 2);
         v.extend_from_slice(line.as_bytes());
@@ -73,12 +77,10 @@ impl AutoSerialPort {
         self.enqueue(v)
     }
 
-    /// Raw binary payload (no CR/LF). Used for compact music spectrum frames.
     pub fn send_raw(&self, data: &[u8]) -> bool {
         self.enqueue(data.to_vec())
     }
 
-    /// Multiple lines as one USB `write_all` (single queue entry).
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
         if lines.is_empty() {
             return true;
@@ -86,7 +88,6 @@ impl AutoSerialPort {
         self.send_lines_payload(lines, false)
     }
 
-    /// Like [`Self::send_lines_concatenated`] but never dropped (priority queue).
     pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {
         if lines.is_empty() {
             return true;
@@ -116,7 +117,6 @@ fn is_transient_serial_error(e: &io::Error) -> bool {
     )
 }
 
-/// Only drop the open port when the OS reports the device is really gone.
 fn should_drop_serial_port(e: &io::Error) -> bool {
     matches!(
         e.kind(),
@@ -128,53 +128,58 @@ fn should_drop_serial_port(e: &io::Error) -> bool {
     )
 }
 
-fn write_payload(
-    inner: &Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
-    payload: Vec<u8>,
-) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if Instant::now() >= deadline {
-            eprintln!("[serial] dropped TX (port not ready within 30s)");
-            break;
-        }
-        let mut guard = match inner.lock() {
-            Ok(g) => g,
-            Err(_) => break,
-        };
-        let Some(port) = guard.as_mut() else {
-            drop(guard);
-            thread::sleep(Duration::from_millis(50));
-            continue;
-        };
-        match port.write_all(&payload) {
-            Ok(()) => {
-                // Flush can fail while the ESP is busy (e.g. applying idle theme).
-                // Do not close/reopen the port for that — it causes Windows USB reconnect noise.
-                for _ in 0..10 {
-                    if port.flush().is_ok() {
-                        return;
+/// Fan-out one payload to every open Ulti Light USB port.
+fn write_payload(inner: &Arc<Mutex<Vec<OpenPort>>>, payload: Vec<u8>) {
+    let mut guard = match inner.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if guard.is_empty() {
+        return;
+    }
+    let mut dead: Vec<usize> = Vec::new();
+    for (idx, entry) in guard.iter_mut().enumerate() {
+        let mut ok = false;
+        for _ in 0..8 {
+            match entry.port.write_all(&payload) {
+                Ok(()) => {
+                    for _ in 0..6 {
+                        if entry.port.flush().is_ok() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(8));
                     }
-                    thread::sleep(Duration::from_millis(15));
+                    ok = true;
+                    break;
                 }
-                return;
-            }
-            Err(ref e) if is_transient_serial_error(e) => {
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            }
-            Err(ref e) => {
-                if should_drop_serial_port(e) {
-                    *guard = None;
+                Err(ref e) if is_transient_serial_error(e) => {
+                    thread::sleep(Duration::from_millis(12));
+                    continue;
                 }
-                return;
+                Err(ref e) if should_drop_serial_port(e) => {
+                    dead.push(idx);
+                    break;
+                }
+                Err(_) => {
+                    dead.push(idx);
+                    break;
+                }
             }
+        }
+        if !ok && !dead.contains(&idx) {
+            // timed out writes — keep port, skip this frame
+        }
+    }
+    for idx in dead.into_iter().rev() {
+        if idx < guard.len() {
+            eprintln!("[serial] dropped {}", guard[idx].name);
+            guard.remove(idx);
         }
     }
 }
 
 fn spawn_serial_writer(
-    inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    inner: Arc<Mutex<Vec<OpenPort>>>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
 ) {
@@ -218,30 +223,28 @@ fn normalize_serial_path(path: &str) -> String {
     path.to_string()
 }
 
-fn pick_auto_port() -> Option<String> {
-    let ports = available_ports().ok()?;
-    let mut best: Option<(u8, String)> = None;
-
+/// All candidate Ulti Light USB serial paths (Espressif first).
+fn list_candidate_ports() -> Vec<String> {
+    if let Some(forced) = forced_port_from_env_or_argv() {
+        return vec![forced];
+    }
+    let Ok(ports) = available_ports() else {
+        return Vec::new();
+    };
+    let mut scored: Vec<(u8, String)> = Vec::new();
     for p in ports {
         #[cfg(target_os = "macos")]
         if p.port_name.starts_with("/dev/tty.") {
             continue;
         }
-
         let score = port_score(&p.port_name, &p.port_type);
         if score == 0 {
             continue;
         }
-        let replace = best
-            .as_ref()
-            .map(|(s, _)| score > *s)
-            .unwrap_or(true);
-        if replace {
-            best = Some((score, p.port_name));
-        }
+        scored.push((score, p.port_name));
     }
-
-    best.map(|(_, path)| path)
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, n)| n).collect()
 }
 
 fn port_score(port_name: &str, ty: &SerialPortType) -> u8 {
@@ -255,10 +258,7 @@ fn port_score(port_name: &str, ty: &SerialPortType) -> u8 {
             if m.contains("Espressif") || prod.contains("Espressif") {
                 return 90;
             }
-            if prod.contains("JTAG")
-                || prod.contains("Serial")
-                || prod.contains("CDC")
-            {
+            if prod.contains("JTAG") || prod.contains("Serial") || prod.contains("CDC") {
                 return 50;
             }
             10
@@ -288,21 +288,16 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
     if port.write_all(HANDSHAKE_PROBE).is_err() || port.flush().is_err() {
         return false;
     }
-
+    let deadline = Instant::now() + Duration::from_millis(2_500);
     let mut acc = Vec::<u8>::with_capacity(256);
-    let deadline = Instant::now() + Duration::from_millis(1500);
     let mut buf = [0u8; 128];
-
     while Instant::now() < deadline {
         match port.read(&mut buf) {
             Ok(0) => {}
             Ok(n) => {
                 acc.extend_from_slice(&buf[..n]);
-                if acc
-                    .windows(HANDSHAKE_OK.len())
-                    .any(|w| w == HANDSHAKE_OK)
-                {
-                    SERIAL_CONNECTED_LOG.call_once(|| println!("Serial port connected."));
+                if acc.windows(HANDSHAKE_OK.len()).any(|w| w == HANDSHAKE_OK) {
+                    SERIAL_CONNECTED_LOG.call_once(|| println!("Serial Ulti Light connected."));
                     return true;
                 }
                 if acc.len() > 1024 {
@@ -314,71 +309,68 @@ fn handshake_verify(port: &mut dyn serialport::SerialPort) -> bool {
         }
         thread::sleep(Duration::from_millis(10));
     }
-
     false
 }
 
-fn port_still_present(port: &dyn serialport::SerialPort) -> bool {
-    let Some(name) = port.name() else {
-        return false;
-    };
+fn port_still_present(name: &str) -> bool {
     available_ports()
         .ok()
         .is_some_and(|ports| ports.iter().any(|p| p.port_name == name))
 }
 
-fn reconnect_loop(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>, tx: SyncSender<Vec<u8>>) {
-    let forced = forced_port_from_env_or_argv();
-
+fn reconnect_loop(inner: Arc<Mutex<Vec<OpenPort>>>, prio_tx: SyncSender<Vec<u8>>) {
     loop {
         thread::sleep(Duration::from_millis(450));
 
+        // Drop vanished ports
         if let Ok(mut g) = inner.lock() {
-            if let Some(ref port) = *g {
-                if !port_still_present(port.as_ref()) {
-                    *g = None;
+            g.retain(|e| {
+                let ok = port_still_present(&e.name);
+                if !ok {
+                    eprintln!("[serial] unplugged {}", e.name);
                 }
+                ok
+            });
+        }
+
+        let open_names: Vec<String> = inner
+            .lock()
+            .ok()
+            .map(|g| g.iter().map(|e| e.name.clone()).collect())
+            .unwrap_or_default();
+
+        for path in list_candidate_ports() {
+            if open_names.iter().any(|n| n == &path) {
+                continue;
             }
-        }
-
-        let needs_port = match inner.lock() {
-            Ok(g) => g.is_none(),
-            Err(_) => continue,
-        };
-        if !needs_port {
-            continue;
-        }
-
-        let candidate = forced
-            .as_ref()
-            .map(|p| p.clone())
-            .or_else(|| pick_auto_port());
-
-        let Some(path) = candidate else {
-            continue;
-        };
-
-        if let Ok(mut p) = open_and_configure(&path) {
+            let Ok(mut p) = open_and_configure(&path) else {
+                continue;
+            };
             if !handshake_verify(&mut *p) {
                 continue;
             }
             if let Ok(mut g) = inner.lock() {
-                if g.is_none() {
-                    *g = Some(p);
-                    drop(g);
-                    let line = crate::idle_theme::wire_line();
-                    let mut payload = Vec::with_capacity(line.len() + 2);
-                    payload.extend_from_slice(line.as_bytes());
-                    payload.extend_from_slice(b"\r\n");
-                    let _ = tx.send(payload);
+                // Re-check race
+                if g.iter().any(|e| e.name == path) {
+                    continue;
                 }
+                eprintln!("[serial] linked Ulti Light on {path} (total {})", g.len() + 1);
+                g.push(OpenPort {
+                    name: path,
+                    port: p,
+                });
+                drop(g);
+                let line = crate::idle_theme::wire_line();
+                let mut payload = Vec::with_capacity(line.len() + 2);
+                payload.extend_from_slice(line.as_bytes());
+                payload.extend_from_slice(b"\r\n");
+                let _ = prio_tx.send(payload);
             }
         }
     }
 }
 
-/// Continuously drain RX so the buffer cannot fill and block writes.
-fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
+fn spawn_drain_rx(inner: Arc<Mutex<Vec<OpenPort>>>) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];
         loop {
@@ -387,14 +379,19 @@ fn spawn_drain_rx(inner: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>) {
                 Ok(g) => g,
                 Err(_) => continue,
             };
-            let Some(port) = guard.as_mut() else {
-                continue;
-            };
-            match port.read(&mut buf) {
-                Ok(_n) => {}
-                Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
-                Err(ref e) if should_drop_serial_port(e) => *guard = None,
-                Err(_) => *guard = None,
+            let mut dead: Vec<usize> = Vec::new();
+            for (idx, entry) in guard.iter_mut().enumerate() {
+                match entry.port.read(&mut buf) {
+                    Ok(_) => {}
+                    Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
+                    Err(ref e) if should_drop_serial_port(e) => dead.push(idx),
+                    Err(_) => dead.push(idx),
+                }
+            }
+            for idx in dead.into_iter().rev() {
+                if idx < guard.len() {
+                    guard.remove(idx);
+                }
             }
         }
     });

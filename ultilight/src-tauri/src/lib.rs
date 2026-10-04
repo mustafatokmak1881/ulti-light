@@ -52,6 +52,8 @@ struct DeviceStatus {
     connected: bool,
     transport: TransportKind,
     usb_connected: bool,
+    usb_count: u32,
+    ble_count: u32,
     ble_phase: BlePhaseDto,
 }
 
@@ -61,6 +63,8 @@ impl From<DeviceLinkStatus> for DeviceStatus {
             connected: s.connected,
             transport: s.transport,
             usb_connected: s.usb_connected,
+            usb_count: s.usb_count,
+            ble_count: s.ble_count,
             ble_phase: s.ble_phase,
         }
     }
@@ -145,7 +149,9 @@ fn try_send_line(link: &LinkHub, line: &str) -> bool {
 
 fn device_send_err(transport: TransportKind) -> String {
     match transport {
-        TransportKind::Usb => "Could not send to the ESP32. Check the USB connection.".into(),
+        TransportKind::Usb | TransportKind::Both => {
+            "Could not send to the ESP32. Check the USB connection.".into()
+        }
         TransportKind::Ble => "Could not send to the ESP32. Check the Bluetooth connection.".into(),
         TransportKind::None => {
             "Device not connected. Plug in USB or pair Ulti Light over Bluetooth.".into()
@@ -304,6 +310,7 @@ fn transport_label(kind: TransportKind) -> &'static str {
     match kind {
         TransportKind::Usb => "USB",
         TransportKind::Ble => "Bluetooth",
+        TransportKind::Both => "USB+Bluetooth",
         TransportKind::None => "none",
     }
 }

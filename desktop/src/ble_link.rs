@@ -1,6 +1,9 @@
-//! ESP32-C3 BLE (Nordic UART Service): auto-scan, handshake, line TX/RX.
+//! ESP32-C3 BLE (Nordic UART Service): multi-device auto-scan, handshake, line TX/RX.
+//!
+//! Connects to **all** advertising `ULTI-LIGHT` peripherals and fans every TX out to them.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Once};
 use std::thread;
@@ -8,6 +11,7 @@ use std::time::Duration;
 
 use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
 use btleplug::platform::{Adapter, Manager, Peripheral};
+use futures::future::join_all;
 use futures::StreamExt;
 use uuid::{uuid, Uuid};
 
@@ -15,6 +19,10 @@ const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
 const BLE_TX_QUEUE_CAP: usize = 512;
 const DEVICE_NAME: &str = "ULTI-LIGHT";
+/// How long to hold an active multi-session before a background rescan for new units.
+const RESCAN_HOLD: Duration = Duration::from_secs(45);
+/// Consecutive write failures before dropping a peer.
+const WRITE_FAIL_LIMIT: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -48,10 +56,17 @@ impl BlePhase {
     }
 }
 
-/// Nordic UART Service (NUS) — same UUIDs as ESP firmware.
 pub const NUS_SERVICE_UUID: Uuid = uuid!("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
 pub const NUS_RX_CHAR_UUID: Uuid = uuid!("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
 pub const NUS_TX_CHAR_UUID: Uuid = uuid!("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+
+struct BlePeer {
+    peripheral: Peripheral,
+    rx_char: Characteristic,
+    id: String,
+    /// Consecutive TX failures; drop only after WRITE_FAIL_LIMIT.
+    fail_streak: u8,
+}
 
 #[derive(Clone)]
 pub struct BleLink {
@@ -59,7 +74,8 @@ pub struct BleLink {
     prio_tx: SyncSender<Vec<u8>>,
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
-    /// When true (USB is up), BLE must not scan or stay connected.
+    count: Arc<AtomicUsize>,
+    /// Kept for API compatibility; LinkHub no longer pauses BLE when USB is up.
     paused: Arc<AtomicBool>,
 }
 
@@ -67,25 +83,27 @@ impl BleLink {
     pub fn start() -> Self {
         let connected = Arc::new(AtomicBool::new(false));
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
+        let count = Arc::new(AtomicUsize::new(0));
         let paused = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
             let connected = connected.clone();
             let phase = phase.clone();
+            let count = count.clone();
             let paused = paused.clone();
-            move || ble_runtime(connected, phase, paused, rx, prio_rx)
+            move || ble_runtime(connected, phase, count, paused, rx, prio_rx)
         });
         Self {
             tx,
             prio_tx,
             connected,
             phase,
+            count,
             paused,
         }
     }
 
-    /// USB bağlıyken true: tarama/bağlantı yok, mevcut BLE oturumu kapanır.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
@@ -96,6 +114,10 @@ impl BleLink {
 
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Relaxed)
+    }
+
+    pub fn connected_count(&self) -> usize {
+        self.count.load(Ordering::Relaxed)
     }
 
     pub fn phase(&self) -> BlePhase {
@@ -110,7 +132,6 @@ impl BleLink {
         self.send_payload(line.as_bytes(), false)
     }
 
-    /// Raw binary payload (no CR/LF appended).
     pub fn send_raw(&self, data: &[u8]) -> bool {
         self.tx.try_send(data.to_vec()).is_ok()
     }
@@ -155,11 +176,10 @@ impl BleLink {
     }
 }
 
-static BLE_CONNECTED_LOG: Once = Once::new();
 static BLE_RUNTIME_LOG: Once = Once::new();
 
-enum FindOutcome {
-    Found(Adapter, Peripheral),
+enum ScanOutcome {
+    Found(Adapter, Vec<Peripheral>),
     Unavailable,
     ScanFailed,
     NotFound { devices_seen: usize },
@@ -168,6 +188,7 @@ enum FindOutcome {
 fn ble_runtime(
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
+    count: Arc<AtomicUsize>,
     paused: Arc<AtomicBool>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
@@ -185,69 +206,120 @@ fn ble_runtime(
 
     rt.block_on(async move {
         BLE_RUNTIME_LOG.call_once(|| {
-            eprintln!("[ble] Bluetooth background task started — looking for ULTI-LIGHT.");
+            eprintln!("[ble] Bluetooth multi-device task started — scanning for all ULTI-LIGHT units.");
         });
-        loop {
-            connected.store(false, Ordering::Relaxed);
-            BlePhase::Idle.store(&phase);
-            tokio::time::sleep(Duration::from_millis(400)).await;
 
-            // USB tercih: bağlıyken BLE tarama / radyo açma yok.
+        let mut peers: Vec<BlePeer> = Vec::new();
+
+        loop {
             if paused.load(Ordering::Relaxed) {
+                for p in peers.drain(..) {
+                    let _ = p.peripheral.disconnect().await;
+                }
+                connected.store(false, Ordering::Relaxed);
+                count.store(0, Ordering::Relaxed);
+                BlePhase::Idle.store(&phase);
                 tokio::time::sleep(Duration::from_millis(600)).await;
                 continue;
             }
 
+            // Already linked → stay on the session. No rescan, no reconnect, no phase flicker.
+            if !peers.is_empty() {
+                connected.store(true, Ordering::Relaxed);
+                count.store(peers.len(), Ordering::Relaxed);
+                BlePhase::Connected.store(&phase);
+                if multi_session_loop(&mut peers, &rx, &prio_rx, &paused, &count)
+                    .await
+                    .is_err()
+                {
+                    for p in peers.drain(..) {
+                        let _ = p.peripheral.disconnect().await;
+                    }
+                    connected.store(false, Ordering::Relaxed);
+                    count.store(0, Ordering::Relaxed);
+                    break;
+                }
+                count.store(peers.len(), Ordering::Relaxed);
+                if peers.is_empty() {
+                    connected.store(false, Ordering::Relaxed);
+                    BlePhase::Idle.store(&phase);
+                }
+                continue;
+            }
+
+            // Not connected → scan and connect once (all ULTI-LIGHT units found).
             BlePhase::Scanning.store(&phase);
-            match find_device().await {
-                FindOutcome::Found(adapter, peripheral) => {
+            match scan_all_ulti(false).await {
+                ScanOutcome::Found(_adapter, found) => {
                     BlePhase::Connecting.store(&phase);
-                    if connect_and_handshake(&adapter, &peripheral).await {
-                        BLE_CONNECTED_LOG.call_once(|| println!("BLE device connected."));
-                        connected.store(true, Ordering::Relaxed);
-                        BlePhase::Connected.store(&phase);
-                        let idle = crate::idle_theme::wire_line();
-                        let mut payload = Vec::with_capacity(idle.len() + 2);
-                        payload.extend_from_slice(idle.as_bytes());
-                        payload.extend_from_slice(b"\r\n");
-                        let _ = write_nus(&peripheral, &payload).await;
-                        if session_loop(&peripheral, &rx, &prio_rx, &paused).await.is_err() {
+                    for peripheral in found {
+                        let id = format!("{:?}", peripheral.id());
+                        if peers.iter().any(|p| p.id == id) {
+                            continue; // already linked this cycle
+                        }
+                        if connect_and_handshake(&peripheral).await {
+                            if let Some((rx_char, _)) = nus_characteristics(&peripheral) {
+                                eprintln!("[ble] linked ULTI-LIGHT {id}");
+                                let idle = crate::idle_theme::wire_line();
+                                let mut payload = Vec::with_capacity(idle.len() + 2);
+                                payload.extend_from_slice(idle.as_bytes());
+                                payload.extend_from_slice(b"\r\n");
+                                let _ = write_nus_char(&peripheral, &rx_char, &payload).await;
+                                peers.push(BlePeer {
+                                    peripheral,
+                                    rx_char,
+                                    id,
+                                    fail_streak: 0,
+                                });
+                            } else {
+                                let _ = peripheral.disconnect().await;
+                            }
+                        } else {
                             let _ = peripheral.disconnect().await;
                         }
-                    } else {
-                        eprintln!("[ble] Connection or handshake failed.");
-                        BlePhase::Failed.store(&phase);
-                        let _ = peripheral.disconnect().await;
                     }
                 }
-                FindOutcome::Unavailable => {
+                ScanOutcome::Unavailable => {
                     BlePhase::Unavailable.store(&phase);
+                    connected.store(false, Ordering::Relaxed);
+                    count.store(0, Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(5_000)).await;
                     continue;
                 }
-                FindOutcome::ScanFailed => {
+                ScanOutcome::ScanFailed => {
                     BlePhase::Failed.store(&phase);
                     tokio::time::sleep(Duration::from_millis(3_000)).await;
                     continue;
                 }
-                FindOutcome::NotFound { devices_seen } => {
+                ScanOutcome::NotFound { devices_seen } => {
                     eprintln!(
                         "[ble] Scan complete — {devices_seen} BLE devices seen, no ULTI-LIGHT."
                     );
                     BlePhase::NotFound.store(&phase);
+                    connected.store(false, Ordering::Relaxed);
+                    count.store(0, Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(2_000)).await;
                     continue;
                 }
             }
 
-            connected.store(false, Ordering::Relaxed);
-            BlePhase::Idle.store(&phase);
-            tokio::time::sleep(Duration::from_millis(800)).await;
+            if peers.is_empty() {
+                connected.store(false, Ordering::Relaxed);
+                count.store(0, Ordering::Relaxed);
+                BlePhase::Idle.store(&phase);
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                continue;
+            }
+
+            connected.store(true, Ordering::Relaxed);
+            count.store(peers.len(), Ordering::Relaxed);
+            BlePhase::Connected.store(&phase);
+            eprintln!("[ble] fleet connected: {} unit(s) — holding without rescan", peers.len());
         }
     });
 }
 
-async fn find_device() -> FindOutcome {
+async fn scan_all_ulti(already_linked: bool) -> ScanOutcome {
     #[cfg(windows)]
     crate::win_bluetooth::ensure_bluetooth_ready();
 
@@ -257,14 +329,14 @@ async fn find_device() -> FindOutcome {
             eprintln!("[ble] Bluetooth manager failed: {e}");
             #[cfg(windows)]
             crate::win_bluetooth::ensure_bluetooth_ready();
-            return FindOutcome::Unavailable;
+            return ScanOutcome::Unavailable;
         }
     };
     let mut adapters = match manager.adapters().await {
         Ok(a) => a,
         Err(e) => {
             eprintln!("[ble] Bluetooth adapter list failed: {e}");
-            return FindOutcome::Unavailable;
+            return ScanOutcome::Unavailable;
         }
     };
     if adapters.is_empty() {
@@ -285,24 +357,24 @@ async fn find_device() -> FindOutcome {
             eprintln!("[ble] Bluetooth adapter not found — enable Bluetooth in Windows Settings.");
             #[cfg(windows)]
             crate::win_bluetooth::ensure_bluetooth_ready();
-            return FindOutcome::Unavailable;
+            return ScanOutcome::Unavailable;
         }
     };
 
     let adapter_info = adapter.adapter_info().await.unwrap_or_else(|_| "?".into());
-    eprintln!("[ble] Scan starting (adapter: {adapter_info})");
+    eprintln!("[ble] Multi-scan starting (adapter: {adapter_info})");
 
-    // Scan all devices; Windows often omits service UUIDs in advertisements.
     if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
         eprintln!("[ble] Could not start scan: {e}");
-        return FindOutcome::ScanFailed;
+        return ScanOutcome::ScanFailed;
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
-    let mut found: Option<Peripheral> = None;
+    let scan_secs = if already_linked { 3 } else { 10 };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(scan_secs);
+    let mut found: Vec<Peripheral> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
     let mut max_devices = 0usize;
     let mut sample_names: Vec<String> = Vec::new();
-    let mut ticks = 0u32;
 
     while tokio::time::Instant::now() < deadline {
         let peripherals = match adapter.peripherals().await {
@@ -310,7 +382,7 @@ async fn find_device() -> FindOutcome {
             Err(e) => {
                 eprintln!("[ble] Could not read device list: {e}");
                 let _ = adapter.stop_scan().await;
-                return FindOutcome::ScanFailed;
+                return ScanOutcome::ScanFailed;
             }
         };
         max_devices = max_devices.max(peripherals.len());
@@ -320,7 +392,7 @@ async fn find_device() -> FindOutcome {
                 None => continue,
             };
             if let Some(name) = props.local_name.as_deref() {
-                if sample_names.len() < 8 && !sample_names.iter().any(|n| n == name) {
+                if sample_names.len() < 12 && !sample_names.iter().any(|n| n == name) {
                     sample_names.push(name.to_string());
                 }
             }
@@ -329,45 +401,35 @@ async fn find_device() -> FindOutcome {
                 .as_deref()
                 .is_some_and(|n| n.to_ascii_uppercase().contains(DEVICE_NAME));
             let service_match = props.services.iter().any(|u| *u == NUS_SERVICE_UUID);
-            if name_match || service_match {
+            if !(name_match || service_match) {
+                continue;
+            }
+            let id = format!("{:?}", p.id());
+            if seen_ids.insert(id) {
                 eprintln!(
-                    "[ble] ULTI-LIGHT candidate found: {:?}",
+                    "[ble] ULTI-LIGHT candidate: {:?}",
                     props.local_name.as_deref().unwrap_or("(unnamed)")
                 );
-                found = Some(p);
-                break;
+                found.push(p);
             }
-        }
-        if found.is_some() {
-            break;
-        }
-        ticks += 1;
-        if ticks % 5 == 0 {
-            eprintln!(
-                "[ble] Scan in progress… {max_devices} devices so far, sample names: {}",
-                if sample_names.is_empty() {
-                    "(none yet)".into()
-                } else {
-                    sample_names.join(", ")
-                }
-            );
         }
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
 
     let _ = adapter.stop_scan().await;
-    if let Some(p) = found {
-        return FindOutcome::Found(adapter, p);
+    if found.is_empty() {
+        if !sample_names.is_empty() {
+            eprintln!("[ble] Device names seen: {}", sample_names.join(", "));
+        }
+        return ScanOutcome::NotFound {
+            devices_seen: max_devices,
+        };
     }
-    if !sample_names.is_empty() {
-        eprintln!("[ble] Device names seen: {}", sample_names.join(", "));
-    }
-    FindOutcome::NotFound {
-        devices_seen: max_devices,
-    }
+    eprintln!("[ble] scan found {} ULTI-LIGHT unit(s)", found.len());
+    ScanOutcome::Found(adapter, found)
 }
 
-async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bool {
+async fn connect_and_handshake(peripheral: &Peripheral) -> bool {
     if peripheral.connect().await.is_err() {
         return false;
     }
@@ -400,7 +462,6 @@ async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bo
             Ok(Some(n)) if n.uuid == tx_char.uuid => {
                 acc.extend_from_slice(&n.value);
                 if acc.windows(HANDSHAKE_OK.len()).any(|w| w == HANDSHAKE_OK) {
-                    let _ = adapter;
                     return true;
                 }
                 if acc.len() > 1024 {
@@ -415,36 +476,31 @@ async fn connect_and_handshake(adapter: &Adapter, peripheral: &Peripheral) -> bo
     false
 }
 
-async fn session_loop(
-    peripheral: &Peripheral,
+/// Fan-out TX to every peer until RESCAN_HOLD elapses or all peers die.
+async fn multi_session_loop(
+    peers: &mut Vec<BlePeer>,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
     paused: &AtomicBool,
+    count: &AtomicUsize,
 ) -> Result<(), ()> {
-    let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
-        return Err(());
-    };
-
-    let mut notify = peripheral.notifications().await.map_err(|_| ())?;
-    // Cap normal-queue burst so priority (brightness/theme) is not starved.
     const NORMAL_BURST: usize = 2;
-    loop {
-        // USB geldiyse BLE oturumunu bırak.
+    let until = tokio::time::Instant::now() + RESCAN_HOLD;
+
+    while tokio::time::Instant::now() < until {
         if paused.load(Ordering::Relaxed) {
-            eprintln!("[ble] USB connected — disconnecting BLE session.");
-            return Err(());
+            return Ok(());
         }
-        let mut wrote = false;
-        while let Ok(payload) = prio_rx.try_recv() {
-            if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
-                return Err(());
-            }
-            wrote = true;
+        if peers.is_empty() {
+            return Ok(());
         }
 
-        // Coalesce music spectrum frames — only the newest matters (kills multi-second lag).
-        let mut batch: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST + 4);
+        let mut batch: Vec<Vec<u8>> = Vec::new();
+        while let Ok(payload) = prio_rx.try_recv() {
+            batch.push(payload);
+        }
         let mut latest_music: Option<Vec<u8>> = None;
+        let mut normal: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST + 4);
         loop {
             match rx.try_recv() {
                 Ok(payload) => {
@@ -452,9 +508,9 @@ async fn session_loop(
                         latest_music = Some(payload);
                     } else {
                         if let Some(m) = latest_music.take() {
-                            batch.push(m);
+                            normal.push(m);
                         }
-                        batch.push(payload);
+                        normal.push(payload);
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -462,41 +518,60 @@ async fn session_loop(
             }
         }
         if let Some(m) = latest_music {
-            batch.push(m);
+            normal.push(m);
         }
-
-        for (i, payload) in batch.into_iter().enumerate() {
+        for (i, payload) in normal.into_iter().enumerate() {
             if i >= NORMAL_BURST {
                 break;
             }
-            if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
-                return Err(());
-            }
-            wrote = true;
+            batch.push(payload);
         }
 
-        let wait = if wrote {
-            Duration::from_millis(1)
-        } else {
+        if !batch.is_empty() {
+            // Parallel fan-out; tolerate transient BLE write errors (Windows stack).
+            for payload in &batch {
+                let results = join_all(peers.iter().map(|peer| {
+                    let p = &peer.peripheral;
+                    let c = &peer.rx_char;
+                    async move { write_nus_char(p, c, payload).await }
+                }))
+                .await;
+                for (idx, res) in results.into_iter().enumerate() {
+                    if res.is_err() {
+                        peers[idx].fail_streak = peers[idx].fail_streak.saturating_add(1);
+                    } else {
+                        peers[idx].fail_streak = 0;
+                    }
+                }
+            }
+            let mut dead: Vec<usize> = peers
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.fail_streak >= WRITE_FAIL_LIMIT)
+                .map(|(i, _)| i)
+                .collect();
+            dead.sort_unstable();
+            for idx in dead.into_iter().rev() {
+                if idx < peers.len() {
+                    eprintln!(
+                        "[ble] dropped peer {} after {} write failures",
+                        peers[idx].id, WRITE_FAIL_LIMIT
+                    );
+                    let peer = peers.remove(idx);
+                    let _ = peer.peripheral.disconnect().await;
+                }
+            }
+            count.store(peers.len(), Ordering::Relaxed);
+        }
+
+        let wait = if batch.is_empty() {
             Duration::from_millis(12)
+        } else {
+            Duration::from_millis(2)
         };
-        match tokio::time::timeout(wait, notify.next()).await {
-            Ok(Some(n)) if n.uuid == tx_char.uuid => {
-                // Drain device TX notifications so the stack does not stall.
-                let _ = n.value;
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => return Err(()),
-            Err(_) => {}
-        }
+        tokio::time::sleep(wait).await;
     }
-}
-
-async fn write_nus(peripheral: &Peripheral, payload: &[u8]) -> Result<(), ()> {
-    let Some((rx_char, _)) = nus_characteristics(peripheral) else {
-        return Err(());
-    };
-    write_nus_char(peripheral, &rx_char, payload).await
+    Ok(())
 }
 
 async fn write_nus_char(

@@ -489,7 +489,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         let mut last_device_check = Instant::now();
         // Keep stream alive for this device until default output changes.
         loop {
-            let on_ble = link.transport() == TransportKind::Ble;
+            let on_ble = matches!(link.transport(), TransportKind::Ble); // USB rates when Usb/Both
             let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
             let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
             let min_delta = if on_ble { 4 } else { 2 };

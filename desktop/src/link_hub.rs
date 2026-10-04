@@ -1,5 +1,7 @@
-//! USB-serial and BLE transport multiplexer (USB preferred when both are up —
-//! lower latency / fewer drops for dense CS2 fire traffic).
+//! USB-serial (multi-device) and BLE transport hub.
+//!
+//! Broadcasts every TX to **all** connected Ulti Light units (every USB port + BLE
+//! when present). USB and BLE can be up at the same time so mixed fleets work.
 
 use serde::Serialize;
 
@@ -12,6 +14,8 @@ pub enum TransportKind {
     None,
     Usb,
     Ble,
+    /// Both USB (any count) and BLE are connected — TX fans out to all.
+    Both,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -45,6 +49,9 @@ pub struct DeviceLinkStatus {
     pub connected: bool,
     pub transport: TransportKind,
     pub usb_connected: bool,
+    /// Number of USB Ulti Light devices currently open.
+    pub usb_count: u32,
+    pub ble_count: u32,
     pub ble_phase: BlePhaseDto,
 }
 
@@ -56,21 +63,12 @@ pub struct LinkHub {
 
 impl LinkHub {
     pub fn start() -> Self {
-        let usb = AutoSerialPort::start();
-        let ble = BleLink::start();
-        // USB varken BLE taramasın / bağlanmasın (radyo açma, gereksiz bağlantı yok).
-        {
-            let usb = usb.clone();
-            let ble = ble.clone();
-            std::thread::spawn(move || {
-                loop {
-                    let usb_up = usb.is_connected();
-                    ble.set_paused(usb_up);
-                    std::thread::sleep(std::time::Duration::from_millis(400));
-                }
-            });
+        // USB multi-device + BLE stay independent so a BLE-only unit still works
+        // while other units are on USB.
+        Self {
+            usb: AutoSerialPort::start(),
+            ble: BleLink::start(),
         }
-        Self { usb, ble }
     }
 
     pub fn status(&self) -> DeviceLinkStatus {
@@ -78,67 +76,79 @@ impl LinkHub {
             connected: self.is_connected(),
             transport: self.transport(),
             usb_connected: self.usb.is_connected(),
+            usb_count: self.usb.connected_count() as u32,
+            ble_count: self.ble.connected_count() as u32,
             ble_phase: self.ble.phase().into(),
         }
     }
 
     pub fn is_connected(&self) -> bool {
-        self.active_transport() != TransportKind::None
+        self.usb.is_connected() || self.ble.is_connected()
     }
 
     pub fn transport(&self) -> TransportKind {
-        self.active_transport()
-    }
-
-    fn active_transport(&self) -> TransportKind {
-        // Prefer USB when both are up — denser CS2 spray (`F` bursts) drops less than BLE.
-        if self.usb.is_connected() {
-            TransportKind::Usb
-        } else if self.ble.is_connected() {
-            TransportKind::Ble
-        } else {
-            TransportKind::None
+        let u = self.usb.is_connected();
+        let b = self.ble.is_connected();
+        match (u, b) {
+            (true, true) => TransportKind::Both,
+            (true, false) => TransportKind::Usb,
+            (false, true) => TransportKind::Ble,
+            (false, false) => TransportKind::None,
         }
     }
 
     pub fn send_line_reliable(&self, line: &str) -> bool {
-        match self.active_transport() {
-            TransportKind::Usb => self.usb.send_line_reliable(line),
-            TransportKind::Ble => self.ble.send_line_reliable(line),
-            TransportKind::None => false,
+        let mut ok = false;
+        if self.usb.is_connected() {
+            ok |= self.usb.send_line_reliable(line);
         }
+        if self.ble.is_connected() {
+            ok |= self.ble.send_line_reliable(line);
+        }
+        ok
     }
 
     pub fn send_line(&self, line: &str) -> bool {
-        match self.active_transport() {
-            TransportKind::Usb => self.usb.send_line(line),
-            TransportKind::Ble => self.ble.send_line(line),
-            TransportKind::None => false,
+        let mut ok = false;
+        if self.usb.is_connected() {
+            ok |= self.usb.send_line(line);
         }
+        if self.ble.is_connected() {
+            ok |= self.ble.send_line(line);
+        }
+        ok
     }
 
-    /// Raw binary (no CR/LF). Preferred for high-rate music spectrum.
     pub fn send_raw(&self, data: &[u8]) -> bool {
-        match self.active_transport() {
-            TransportKind::Usb => self.usb.send_raw(data),
-            TransportKind::Ble => self.ble.send_raw(data),
-            TransportKind::None => false,
+        let mut ok = false;
+        if self.usb.is_connected() {
+            ok |= self.usb.send_raw(data);
         }
+        if self.ble.is_connected() {
+            ok |= self.ble.send_raw(data);
+        }
+        ok
     }
 
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
-        match self.active_transport() {
-            TransportKind::Usb => self.usb.send_lines_concatenated(lines),
-            TransportKind::Ble => self.ble.send_lines_concatenated(lines),
-            TransportKind::None => false,
+        let mut ok = false;
+        if self.usb.is_connected() {
+            ok |= self.usb.send_lines_concatenated(lines);
         }
+        if self.ble.is_connected() {
+            ok |= self.ble.send_lines_concatenated(lines);
+        }
+        ok
     }
 
     pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {
-        match self.active_transport() {
-            TransportKind::Usb => self.usb.send_lines_reliable(lines),
-            TransportKind::Ble => self.ble.send_lines_reliable(lines),
-            TransportKind::None => false,
+        let mut ok = false;
+        if self.usb.is_connected() {
+            ok |= self.usb.send_lines_reliable(lines);
         }
+        if self.ble.is_connected() {
+            ok |= self.ble.send_lines_reliable(lines);
+        }
+        ok
     }
 }
