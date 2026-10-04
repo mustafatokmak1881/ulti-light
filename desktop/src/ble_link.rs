@@ -292,29 +292,46 @@ fn ble_runtime(
             match scan_all_ulti(false).await {
                 ScanOutcome::Found(_adapter, found) => {
                     BlePhase::Connecting.store(&phase);
-                    for peripheral in found {
+                    eprintln!(
+                        "[ble] connecting to {} ULTI-LIGHT candidate(s)…",
+                        found.len()
+                    );
+                    for (i, peripheral) in found.into_iter().enumerate() {
                         let id = format!("{:?}", peripheral.id());
                         if peers.iter().any(|p| p.id == id) {
                             continue;
                         }
-                        if connect_and_handshake(&peripheral).await {
-                            if let Some((rx_char, _)) = nus_characteristics(&peripheral) {
-                                eprintln!("[ble] linked ULTI-LIGHT {id}");
-                                let idle = crate::idle_theme::wire_line();
-                                let mut payload = Vec::with_capacity(idle.len() + 2);
-                                payload.extend_from_slice(idle.as_bytes());
-                                payload.extend_from_slice(b"\r\n");
-                                let _ = write_nus_char(&peripheral, &rx_char, &payload).await;
-                                peers.push(BlePeer {
-                                    peripheral,
-                                    rx_char,
-                                    id,
-                                    fail_streak: 0,
-                                });
-                            } else {
-                                let _ = peripheral.disconnect().await;
+                        // Windows BLE needs a gap between sequential GATT connects.
+                        if i > 0 {
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                        }
+                        let mut linked = false;
+                        for attempt in 1..=3u8 {
+                            eprintln!("[ble] handshake {id} attempt {attempt}/3");
+                            if connect_and_handshake(&peripheral).await {
+                                if let Some((rx_char, _)) = nus_characteristics(&peripheral) {
+                                    eprintln!("[ble] linked ULTI-LIGHT {id}");
+                                    let idle = crate::idle_theme::wire_line();
+                                    let mut payload = Vec::with_capacity(idle.len() + 2);
+                                    payload.extend_from_slice(idle.as_bytes());
+                                    payload.extend_from_slice(b"\r\n");
+                                    let _ = write_nus_char(&peripheral, &rx_char, &payload).await;
+                                    peers.push(BlePeer {
+                                        peripheral: peripheral.clone(),
+                                        rx_char,
+                                        id: id.clone(),
+                                        fail_streak: 0,
+                                    });
+                                    linked = true;
+                                    break;
+                                }
+                                eprintln!("[ble] {id}: NUS chars missing after handshake");
                             }
-                        } else {
+                            let _ = peripheral.disconnect().await;
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                        if !linked {
+                            eprintln!("[ble] gave up on {id}");
                             let _ = peripheral.disconnect().await;
                         }
                     }
@@ -324,6 +341,11 @@ fn ble_runtime(
                         tokio::time::sleep(Duration::from_millis(800)).await;
                         BlePhase::Idle.store(&phase);
                         continue;
+                    }
+                    if peers.len() == 1 {
+                        eprintln!(
+                            "[ble] only 1 unit linked — ensure both ESP have unique-MAC firmware, then press Connect again"
+                        );
                     }
                 }
                 ScanOutcome::Unavailable => {
@@ -417,7 +439,7 @@ async fn scan_all_ulti(already_linked: bool) -> ScanOutcome {
         return ScanOutcome::ScanFailed;
     }
 
-    let scan_secs = if already_linked { 3 } else { 10 };
+    let scan_secs = if already_linked { 5 } else { 14 };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(scan_secs);
     let mut found: Vec<Peripheral> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -479,9 +501,12 @@ async fn scan_all_ulti(already_linked: bool) -> ScanOutcome {
 
 async fn connect_and_handshake(peripheral: &Peripheral) -> bool {
     if peripheral.connect().await.is_err() {
+        eprintln!("[ble] connect() failed for {:?}", peripheral.id());
         return false;
     }
+    tokio::time::sleep(Duration::from_millis(200)).await;
     if peripheral.discover_services().await.is_err() {
+        eprintln!("[ble] discover_services failed for {:?}", peripheral.id());
         return false;
     }
 
@@ -495,14 +520,17 @@ async fn connect_and_handshake(peripheral: &Peripheral) -> bool {
         Err(_) => return false,
     };
     if peripheral.subscribe(&tx_char).await.is_err() {
+        eprintln!("[ble] subscribe TX failed for {:?}", peripheral.id());
         return false;
     }
 
+    tokio::time::sleep(Duration::from_millis(80)).await;
     if write_nus_char(peripheral, &rx_char, HANDSHAKE_PROBE).await.is_err() {
+        eprintln!("[ble] PROBE write failed for {:?}", peripheral.id());
         return false;
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(2_500);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(4_000);
     let mut acc = Vec::<u8>::with_capacity(256);
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
