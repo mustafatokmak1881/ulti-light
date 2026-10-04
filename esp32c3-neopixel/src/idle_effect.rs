@@ -16,7 +16,7 @@ pub const IDLE_THEME_COUNT: u8 = 16;
 pub const IDLE_TICK_MS: u32 = 70;
 const PULSE_PERIOD: u32 = 50;
 /// Hold after last spectrum packet (desktop ~8–24 ms).
-const MUSIC_HOLD_MS: u64 = 90; // short hold; silence packets clear mode immediately
+const MUSIC_HOLD_MS: u64 = 40; // host silence clears immediately; hold only bridges brief gaps
 
 /// When true (Game only / Music only), skip idle ambient — LEDs stay off between FX/music.
 static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
@@ -103,7 +103,7 @@ impl IdleAnimator {
 
     pub fn set_music_spectrum(&mut self, bands: &[u8; LED_COUNT]) {
         self.music_bands = *bands;
-        if bands.iter().any(|&b| b > 8) {
+        if bands.iter().any(|&b| b > 0) {
             // Audible energy → refresh VU window.
             self.music_until = Instant::now() + Duration::from_millis(MUSIC_HOLD_MS);
             self.music_active = true;
@@ -333,15 +333,8 @@ impl IdleAnimator {
             raw = ((raw as u16 + bass as u16) / 2) as u8;
         }
 
-        // Ballistics: instant rise, quick fall so the meter follows the music
-        let cur = (self.avg_energy_x16 / 16) as u8;
-        let energy = if raw >= cur {
-            raw
-        } else if raw == 0 {
-            0 // hard zero when host says silence
-        } else {
-            cur.saturating_sub(((cur - raw) * 2 / 3).max(8))
-        };
+        // Latest host sample only — no release ballistics (prevents lag after song ends).
+        let energy = raw;
         self.avg_energy_x16 = (energy as u16) * 16;
 
         // Quadratic fill 0..12 (12 is hard). Use 8.8 fixed-point for smooth partial tip LED.

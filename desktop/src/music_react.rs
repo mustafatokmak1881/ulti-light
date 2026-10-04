@@ -368,17 +368,9 @@ fn levels_delta4(a: &[u8; LED_BANDS], b: &[u8; LED_BANDS]) -> u32 {
     d
 }
 
-/// Near-instant levels for realtime follow (attack + release).
+/// Passthrough — any smoothing creates a lag tail after the song ends.
 fn smooth_levels(prev: &mut [u8; LED_BANDS], next: &[u8; LED_BANDS]) {
-    for i in 0..LED_BANDS {
-        // One-step lag max on release softens ADC noise without trailing the song.
-        if next[i] >= prev[i] {
-            prev[i] = next[i];
-        } else {
-            let gap = prev[i] - next[i];
-            prev[i] = if gap <= 1 { next[i] } else { prev[i] - (gap + 1) / 2 };
-        }
-    }
+    prev.copy_from_slice(next);
 }
 
 pub fn spawn(link: LinkHub) {
@@ -497,8 +489,8 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             );
             let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
             let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
-            let min_delta = if on_ble { 2 } else { 2 };
-            let min_interval_ms = if on_ble { 8 } else { 0 };
+            let min_delta = 1u32;
+            let min_interval_ms = if on_ble { 6 } else { 0 };
 
             thread::sleep(Duration::from_millis(tick_ms));
 
@@ -548,7 +540,22 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             let vu = samples_to_vu4(&time_samples);
             let bands = spectrum_from_fft(&spectrum, sample_rate);
             let raw4 = bands_to_levels4(&bands, vu);
-            smooth_levels(&mut smoothed, &raw4);
+            // Always mirror the newest analysis — no release smoothing lag.
+            smoothed = raw4;
+
+            let all_quiet = vu == 0 || smoothed.iter().all(|&l| l == 0);
+
+            if all_quiet {
+                if last_sent.iter().any(|&l| l != 0) {
+                    // Song ended / silence: push zero NOW (latest-wins overwrites any prior).
+                    let frame = encode_binary_frame(&silence);
+                    let _ = link.send_raw(&frame);
+                    emit_music_mirror_levels(&silence, true);
+                    last_sent = silence;
+                    last_send = Instant::now();
+                }
+                continue;
+            }
 
             let delta = levels_delta4(&smoothed, &last_sent);
             let mut bass_delta = 0u32;
@@ -556,28 +563,12 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
                 bass_delta += (smoothed[i] as i16 - last_sent[i] as i16).unsigned_abs() as u32;
             }
             let bass_hit = on_ble && bass_delta >= 2;
-            let all_quiet = smoothed.iter().all(|&l| l == 0);
-            // Keepalive only while there is audible energy — silence must cut immediately.
-            let keepalive = !all_quiet
-                && last_send.elapsed() >= Duration::from_millis(keepalive_ms);
+            let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
 
-            if all_quiet && last_sent.iter().all(|&l| l == 0) {
-                continue;
-            }
-            // Music stopped → force zero frame now (clears ESP hold / UI lag tail).
-            if all_quiet {
-                let frame = encode_binary_frame(&silence);
-                if link.send_raw(&frame) {
-                    emit_music_mirror_levels(&silence, true);
-                    last_sent = silence;
-                    smoothed = silence;
-                    last_send = Instant::now();
-                }
-                continue;
-            }
             if delta < min_delta && !bass_hit && !keepalive {
                 continue;
             }
+            // Never delay silence; for active music allow short coalesce on BLE.
             if min_interval_ms > 0
                 && !bass_hit
                 && last_send.elapsed() < Duration::from_millis(min_interval_ms)

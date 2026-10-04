@@ -576,16 +576,14 @@ async fn multi_session_loop(
         while let Ok(payload) = prio_rx.try_recv() {
             batch.push(payload);
         }
-        // Realtime music: at most one newest frame. Never replay history.
-        if let Some(m) = latest_music.lock().take() {
-            batch.push(m);
-        }
+        // Realtime music: take newest once; if another arrives mid-loop, next iter wins.
+        let music = latest_music.lock().take();
         let mut normal: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST);
         loop {
             match rx.try_recv() {
                 Ok(payload) => {
                     if payload.len() >= 2 && payload[0] == 0x02 && payload[1] == 0x4D {
-                        continue; // stale; live path is latest_music slot
+                        continue;
                     }
                     if normal.len() < NORMAL_BURST {
                         normal.push(payload);
@@ -595,11 +593,19 @@ async fn multi_session_loop(
                 Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
         }
-        batch.extend(normal);
+        // Music always first and alone if present — never behind a backlog of other frames.
+        if let Some(m) = music {
+            batch.push(m);
+        } else {
+            batch.extend(normal);
+        }
 
         if !batch.is_empty() {
-            // Parallel fan-out; tolerate transient BLE write errors (Windows stack).
             for payload in &batch {
+                // If a newer music frame arrived, drop the rest of this batch and loop.
+                if latest_music.lock().is_some() {
+                    break;
+                }
                 let results = join_all(peers.iter().map(|peer| {
                     let p = &peer.peripheral;
                     let c = &peer.rx_char;

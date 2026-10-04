@@ -8,6 +8,7 @@
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, Once};
+use parking_lot::Mutex as PlMutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use serialport::{available_ports, SerialPortType};
 const VID_ESPRESSIF: u16 = 0x303A;
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
-const SERIAL_TX_QUEUE_CAP: usize = 512;
+const SERIAL_TX_QUEUE_CAP: usize = 64;
 
 struct OpenPort {
     name: String,
@@ -27,12 +28,15 @@ struct OpenPort {
 pub struct AutoSerialPort {
     tx: SyncSender<Vec<u8>>,
     prio_tx: SyncSender<Vec<u8>>,
+    /// Music binary frames — latest only, never queued history.
+    latest_music: Arc<PlMutex<Option<Vec<u8>>>>,
     inner: Arc<Mutex<Vec<OpenPort>>>,
 }
 
 impl AutoSerialPort {
     pub fn start() -> Self {
         let inner = Arc::new(Mutex::new(Vec::new()));
+        let latest_music = Arc::new(PlMutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SERIAL_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
@@ -41,10 +45,11 @@ impl AutoSerialPort {
             move || reconnect_loop(inner, prio)
         });
         spawn_drain_rx(inner.clone());
-        spawn_serial_writer(inner.clone(), rx, prio_rx);
+        spawn_serial_writer(inner.clone(), rx, prio_rx, latest_music.clone());
         Self {
             tx,
             prio_tx,
+            latest_music,
             inner,
         }
     }
@@ -78,6 +83,10 @@ impl AutoSerialPort {
     }
 
     pub fn send_raw(&self, data: &[u8]) -> bool {
+        if data.len() >= 2 && data[0] == 0x02 && data[1] == 0x4D {
+            *self.latest_music.lock() = Some(data.to_vec());
+            return true;
+        }
         self.enqueue(data.to_vec())
     }
 
@@ -182,16 +191,30 @@ fn spawn_serial_writer(
     inner: Arc<Mutex<Vec<OpenPort>>>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
+    latest_music: Arc<PlMutex<Option<Vec<u8>>>>,
 ) {
     thread::spawn(move || {
         loop {
+            // 1) Always flush newest music first (latest-wins).
+            if let Some(m) = latest_music.lock().take() {
+                write_payload(&inner, m);
+            }
             while let Ok(payload) = prio_rx.try_recv() {
                 write_payload(&inner, payload);
             }
-            match rx.recv_timeout(Duration::from_millis(2)) {
-                Ok(payload) => write_payload(&inner, payload),
+            match rx.recv_timeout(Duration::from_millis(1)) {
+                Ok(payload) => {
+                    // Drop stale music that still reached the normal queue.
+                    if payload.len() >= 2 && payload[0] == 0x02 && payload[1] == 0x4D {
+                        continue;
+                    }
+                    write_payload(&inner, payload);
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if let Some(m) = latest_music.lock().take() {
+                        write_payload(&inner, m);
+                    }
                     while let Ok(payload) = prio_rx.try_recv() {
                         write_payload(&inner, payload);
                     }
