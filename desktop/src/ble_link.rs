@@ -405,7 +405,7 @@ async fn session_loop(
 
     let mut notify = peripheral.notifications().await.map_err(|_| ())?;
     // Cap normal-queue burst so priority (brightness/theme) is not starved.
-    const NORMAL_BURST: usize = 4;
+    const NORMAL_BURST: usize = 2;
     loop {
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {

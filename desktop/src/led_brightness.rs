@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const BRIGHTNESS_MAX: u8 = 100;
-pub const DEFAULT_IDLE_BRIGHTNESS: u8 = 50;
+pub const DEFAULT_IDLE_BRIGHTNESS: u8 = 30;
 pub const DEFAULT_FX_BRIGHTNESS: u8 = 100;
-pub const DEFAULT_MUSIC_BRIGHTNESS: u8 = 100;
+pub const DEFAULT_MUSIC_BRIGHTNESS: u8 = 17;
 pub const DEFAULT_BRIGHTNESS_LEVEL: u8 = DEFAULT_IDLE_BRIGHTNESS;
 
 static IDLE_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_IDLE_BRIGHTNESS);

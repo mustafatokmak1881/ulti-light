@@ -65,10 +65,10 @@ const FFT_N: usize = 512;
 /// USB analysis period (ms) — near real-time.
 const TICK_MS_USB: u64 = 8;
 /// BLE analysis period — BLE cannot sustain 125 Hz writes; coalesce harder.
-const TICK_MS_BLE: u64 = 24;
+const TICK_MS_BLE: u64 = 32;
 /// Keepalive so ESP music window does not expire on quiet passages.
 const KEEPALIVE_MS_USB: u64 = 50;
-const KEEPALIVE_MS_BLE: u64 = 55;
+const KEEPALIVE_MS_BLE: u64 = 75;
 const SILENCE_FLOOR: f32 = 0.006;
 
 /// Binary frame markers.
@@ -463,8 +463,10 @@ fn analyze_loop(
         let on_ble = link.transport() == TransportKind::Ble;
         let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
         let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
-        // BLE: only send when bands actually move (queue coalescing does the rest).
-        let min_delta = if on_ble { 2 } else { 3 };
+        // BLE: ignore near-duplicate frames (4-bit × 12 → sum of abs diffs).
+        let min_delta = if on_ble { 8 } else { 3 };
+        // BLE hard rate cap so the radio never backlogs (keeps "now" not "2s ago").
+        let min_interval_ms = if on_ble { 30 } else { 0 };
 
         thread::sleep(Duration::from_millis(tick_ms));
 
@@ -504,18 +506,32 @@ fn analyze_loop(
         smooth_levels(&mut smoothed, &raw4);
 
         let delta = levels_delta4(&smoothed, &last_sent);
+        // Bass-weighted change (LEDs 0–2) — kicks must still feel realtime on BLE.
+        let mut bass_delta = 0u32;
+        for i in 0..3.min(LED_BANDS) {
+            bass_delta += (smoothed[i] as i16 - last_sent[i] as i16).unsigned_abs() as u32;
+        }
+        let bass_hit = on_ble && bass_delta >= 3;
         let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
         let all_quiet = smoothed.iter().all(|&l| l == 0);
 
         if all_quiet && last_sent.iter().all(|&l| l == 0) {
             continue;
         }
-        if delta < min_delta && !keepalive && !all_quiet {
+        // Drop near-identical frames (relaxes BLE airtime).
+        if delta < min_delta && !bass_hit && !keepalive && !all_quiet {
+            continue;
+        }
+        // BLE: never faster than min_interval unless a clear kick onset.
+        if min_interval_ms > 0
+            && !bass_hit
+            && last_send.elapsed() < Duration::from_millis(min_interval_ms)
+        {
             continue;
         }
 
         let frame = encode_binary_frame(&smoothed);
-        // If BLE queue is full, skip — next tick sends the freshest frame (no stale backlog).
+        // Queue full → skip; next tick sends freshest (no stale pile-up).
         if link.send_raw(&frame) {
             emit_music_mirror_levels(&smoothed, true);
             last_sent = smoothed;

@@ -37,9 +37,9 @@ const diagExportBtn = document.getElementById("diag-export-btn");
 const diagExportMsg = document.getElementById("diag-export-msg");
 
 let selectedTheme = 0;
-let idleBrightness = 50;
+let idleBrightness = 30;
 let fxBrightness = 100;
-let musicBrightness = 100;
+let musicBrightness = 17;
 let cs2GunshotColorHex = "#FFB43C";
 let cs2GunshotRandomEnabled = true;
 let cs2GunshotRandomVividEnabled = true;
@@ -439,11 +439,11 @@ async function resetBrightnessDefaults() {
       const status = await invoke("reset_brightness_defaults");
       idleBrightness = status.idle;
       fxBrightness = status.fx;
-      musicBrightness = status.music ?? 100;
+      musicBrightness = status.music ?? 17;
     } else {
-      idleBrightness = 50;
+      idleBrightness = 30;
       fxBrightness = 100;
-      musicBrightness = 100;
+      musicBrightness = 17;
     }
     syncBrightnessUi();
   } catch (e) {
@@ -737,9 +737,9 @@ async function refresh() {
     const status = await invoke("get_setup_status");
     setupDone = status.setup_done;
     selectedTheme = status.idle_theme ?? 0;
-    idleBrightness = status.idle_brightness ?? 50;
+    idleBrightness = status.idle_brightness ?? 30;
     fxBrightness = status.fx_brightness ?? 100;
-    musicBrightness = status.music_brightness ?? 100;
+    musicBrightness = status.music_brightness ?? 17;
     cs2GunshotColorHex = status.cs2_gunshot_color ?? "#FFB43C";
     cs2GunshotRandomEnabled = status.cs2_gunshot_random ?? true;
     cs2GunshotRandomVividEnabled = status.cs2_gunshot_random_vivid ?? true;
