@@ -1,9 +1,9 @@
-//! Idle ambient + independent music spectrum visualizer.
+//! Idle ambient + circular volume-arc visualizer on a 12-LED ring.
 //!
-//! Restored from early good version (≈5b329084): full 12-LED Discord-style bars,
-//! theme-independent fixed palette, no sparse mask / over-processed FX.
+//! Sound level decides how many LEDs light around the circle:
+//!   silence → 0 LEDs · rising with level → 1…12 · full → all on.
+//! Each LED has a fixed vivid color (no white). Theme-independent.
 //!
-//! Music layout: LED 0–2 bass, 3–7 mids, 8–11 treble.
 
 use crate::constants::LED_COUNT;
 use crate::led_brightness::music_level;
@@ -268,106 +268,103 @@ impl IdleAnimator {
         self.music_active
     }
 
-    fn mix(a: RGB8, b: RGB8, b_w: u8) -> RGB8 {
-        if b_w == 0 {
-            return a;
-        }
-        if b_w >= 250 {
-            return b;
-        }
-        let w = b_w as u16;
-        let inv = 255 - w;
-        RGB8::new(
-            ((a.r as u16 * inv + b.r as u16 * w) / 255) as u8,
-            ((a.g as u16 * inv + b.g as u16 * w) / 255) as u8,
-            ((a.b as u16 * inv + b.b as u16 * w) / 255) as u8,
-        )
-    }
-
-    /// First good spectrum style (commit 5b329084): full 12 bars, no sparse mask.
-    /// Colors are fixed (theme-independent) — bass warm → mid violet → treble ice.
-    fn music_band_color(led_i: usize, level: u8) -> RGB8 {
-        if level < 8 {
-            return RGB8::new(0, 0, 0);
-        }
-        // Fixed stops across the strip (Discord-style multi-color bars).
-        let stops: [(u8, u8, u8); 12] = [
-            (255, 24, 32),   // 0 bass
-            (255, 70, 12),
-            (255, 140, 0),
-            (210, 36, 220),  // 3 mid
-            (150, 48, 255),
-            (70, 90, 255),
-            (24, 170, 230),
-            (0, 230, 190),
-            (90, 210, 255),  // 8 treble
-            (150, 235, 255),
-            (210, 248, 255),
-            (255, 255, 255),
-        ];
-        let (r, g, b) = stops[led_i.min(11)];
-        let br = level as u16;
-        // Keep quiet bands readable; peaks stay strong
-        let br = if br < 48 {
-            (br * 3 / 4).max(12)
-        } else {
-            36 + (br - 48) * 219 / 207
-        };
-        RGB8::new(
-            (r as u16 * br / 255).min(255) as u8,
-            (g as u16 * br / 255).min(255) as u8,
-            (b as u16 * br / 255).min(255) as u8,
-        )
-    }
+    /// Fixed vivid palette — no white-ish, each LED a distinct strong color.
+    const RING_COLORS: [(u8, u8, u8); LED_COUNT] = [
+        (255, 20, 40),   // crimson
+        (255, 90, 0),    // orange
+        (255, 200, 0),   // gold
+        (80, 255, 20),   // lime
+        (0, 220, 90),    // green
+        (0, 230, 220),   // cyan
+        (20, 120, 255),  // azure
+        (50, 40, 255),   // blue
+        (140, 0, 255),   // violet
+        (220, 0, 200),   // magenta
+        (255, 0, 120),   // hot pink
+        (255, 60, 60),   // coral-red
+    ];
 
     fn render_music<W>(&mut self, led: &mut W)
     where
         W: SmartLedsWrite,
         W::Color: From<RGB8>,
     {
-        // Light smoothing only (instant attack, quick release) — same spirit as early spectrum.
-        for i in 0..LED_COUNT {
-            let raw = self.music_bands[i];
-            let cur = self.display[i];
-            if raw >= cur {
-                self.display[i] = raw;
-            } else {
-                let drop = ((cur - raw) / 2).max(10);
-                self.display[i] = cur.saturating_sub(drop);
-            }
+        // Silence floor: below this the ring is fully off (no residual glow).
+        const SILENCE: u8 = 12;
+
+        let mut sum = 0u32;
+        let mut peak = 0u8;
+        for &v in &self.music_bands {
+            sum += v as u32;
+            peak = peak.max(v);
+        }
+        let mean = (sum / LED_COUNT as u32) as u8;
+        let bass = Self::bass_peak(&self.music_bands);
+        let mut raw_e = peak
+            .max(mean.saturating_add(mean / 3))
+            .max(bass.saturating_add(bass / 5));
+        if raw_e < SILENCE {
+            raw_e = 0;
         }
 
-        // Soft decay of optional onset FX if still present from set_music_* path
-        self.beat_flash = self.beat_flash.saturating_sub(22);
-        self.bass_bloom = self.bass_bloom.saturating_sub(16);
-        for i in 0..LED_COUNT {
-            self.spark[i] = self.spark[i].saturating_sub(30);
-        }
+        // Fast attack, faster release toward zero so silence clears the ring quickly.
+        let cur_e = (self.avg_energy_x16 / 16) as u8;
+        let energy = if raw_e == 0 {
+            0
+        } else if raw_e >= cur_e {
+            raw_e
+        } else {
+            cur_e.saturating_sub(((cur_e - raw_e) / 2).max(6))
+        };
+        self.avg_energy_x16 = (energy as u16).saturating_mul(16);
+
+        self.beat_flash = self.beat_flash.saturating_sub(18);
+        self.bass_bloom = self.bass_bloom.saturating_sub(14);
 
         let pct = music_level();
-        let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
-        let mut peak = 0u8;
 
-        for i in 0..LED_COUNT {
-            let mut raw = self.display[i];
-            if i < 3 && self.bass_bloom > 0 {
-                raw = raw.saturating_add(self.bass_bloom / 4);
+        // VU: 0 (sessiz) … 12 (tam). Zorunlu minimum LED yok.
+        let lit: usize = if energy == 0 {
+            0
+        } else {
+            let mut n = (energy as u16 * LED_COUNT as u16 / 255) as usize;
+            if n == 0 {
+                n = 1;
             }
-            peak = peak.max(raw);
-            let scaled = ((raw as u16 * pct as u16) / 100).min(255) as u8;
-            let mut col = Self::music_band_color(i, scaled);
-            if self.spark[i] > 10 {
-                col = Self::mix(col, RGB8::new(230, 248, 255), self.spark[i] / 2);
+            if self.beat_flash > 50 && n < LED_COUNT {
+                n += 1;
             }
-            if self.beat_flash > 20 && i < 3 {
-                col = Self::mix(col, RGB8::new(255, 90, 24), self.beat_flash / 3);
-            }
-            frame[i] = col;
+            n.min(LED_COUNT)
+        };
+
+        let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
+        if lit == 0 {
+            write_music_frame(led, &frame, 0);
+            self.pulse_tick = self.pulse_tick.wrapping_add(1);
+            return;
         }
 
-        // Early version used level.max(40) so the strip always had presence while music active
-        let level = ((peak as u16 * pct as u16) / 100).min(255) as u8;
-        let level = level.max(if peak > 0 { 40 } else { 0 }).min(255);
+        let start = ((self.pulse_tick / 4) as usize) % LED_COUNT;
+        let body = (160u16 + energy as u16 * 95 / 255).min(255);
+        let body = ((body * pct as u16) / 100).min(255) as u8;
+        let body = body.max(90);
+
+        for k in 0..lit {
+            let i = (start + k) % LED_COUNT;
+            let (r, g, b) = Self::RING_COLORS[i];
+            let br = if k + 1 == lit {
+                body.saturating_add(40).min(255)
+            } else {
+                body
+            };
+            frame[i] = RGB8::new(
+                (r as u16 * br as u16 / 255) as u8,
+                (g as u16 * br as u16 / 255) as u8,
+                (b as u16 * br as u16 / 255) as u8,
+            );
+        }
+
+        let level = ((200u16 * pct as u16) / 100).min(255).max(80) as u8;
         write_music_frame(led, &frame, level);
         self.pulse_tick = self.pulse_tick.wrapping_add(1);
     }
