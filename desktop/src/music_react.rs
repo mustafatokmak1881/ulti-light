@@ -76,10 +76,14 @@ const BIN_M: u8 = 0x4D;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LedMode {
+    /// Music when quiet, game FX when playing, idle theme otherwise.
     Auto,
+    /// Only game FX — no music, no idle ambient (LEDs off between effects).
     Game,
+    /// Only music visualizer — no game FX, no idle ambient.
     Music,
-    Off,
+    /// Only idle theme animation — no music, no game FX.
+    Idle,
 }
 
 impl LedMode {
@@ -88,7 +92,7 @@ impl LedMode {
             Self::Auto => "auto",
             Self::Game => "game",
             Self::Music => "music",
-            Self::Off => "off",
+            Self::Idle => "idle",
         }
     }
 
@@ -96,7 +100,8 @@ impl LedMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "game" => Self::Game,
             "music" => Self::Music,
-            "off" => Self::Off,
+            // legacy "off" → idle only
+            "idle" | "off" => Self::Idle,
             _ => Self::Auto,
         }
     }
@@ -123,7 +128,7 @@ fn mode_from_u8(v: u8) -> LedMode {
     match v {
         1 => LedMode::Game,
         2 => LedMode::Music,
-        3 => LedMode::Off,
+        3 => LedMode::Idle,
         _ => LedMode::Auto,
     }
 }
@@ -133,7 +138,7 @@ fn mode_to_u8(m: LedMode) -> u8 {
         LedMode::Auto => 0,
         LedMode::Game => 1,
         LedMode::Music => 2,
-        LedMode::Off => 3,
+        LedMode::Idle => 3,
     }
 }
 
@@ -159,9 +164,34 @@ fn game_is_active() -> bool {
 
 fn music_allowed() -> bool {
     match get_mode() {
-        LedMode::Off | LedMode::Game => false,
         LedMode::Music => true,
         LedMode::Auto => !game_is_active(),
+        LedMode::Game | LedMode::Idle => false,
+    }
+}
+
+/// Game FX (LoL/CS2) may be sent to the device.
+pub fn game_allowed() -> bool {
+    match get_mode() {
+        LedMode::Game | LedMode::Auto => true,
+        LedMode::Music | LedMode::Idle => false,
+    }
+}
+
+/// Idle ambient on ESP is allowed (Auto + Idle only).
+pub fn idle_ambient_allowed() -> bool {
+    match get_mode() {
+        LedMode::Auto | LedMode::Idle => true,
+        LedMode::Game | LedMode::Music => false,
+    }
+}
+
+/// Wire line for ESP: `Ls0` allow idle ambient, `Ls1` suppress (game/music only).
+pub fn idle_suppress_wire_line() -> &'static str {
+    if idle_ambient_allowed() {
+        "Ls0"
+    } else {
+        "Ls1"
     }
 }
 
@@ -255,10 +285,10 @@ fn samples_to_vu4(samples: &[f32; FFT_N]) -> u8 {
     if rms < SILENCE_FLOOR {
         return 0;
     }
-    // Typical WASAPI loopback music sits ~0.02–0.15 RMS; map with headroom.
-    let n = ((rms - SILENCE_FLOOR) / 0.18).clamp(0.0, 1.0);
-    // Slight curve: quiet still moves a few LEDs, loud reaches 12
-    let n = n.powf(0.65);
+    // Typical WASAPI loopback music sits ~0.02–0.15 RMS.
+    // Wider headroom + gamma > 1 → full scale only on real peaks (hard to pin 12 LEDs).
+    let n = ((rms - SILENCE_FLOOR) / 0.30).clamp(0.0, 1.0);
+    let n = n.powf(1.25);
     (n * 15.0).round().min(15.0) as u8
 }
 

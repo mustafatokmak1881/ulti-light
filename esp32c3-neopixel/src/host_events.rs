@@ -142,6 +142,64 @@ fn hex_nibble(b: u8) -> u8 {
 }
 
 
+/// Idle theme `i0`…`i15` (1 or 2 digit id).
+fn try_idle_theme_command<W>(trimmed: &[u8], led: &mut W, idle: &mut IdleAnimator) -> bool
+where
+    W: SmartLedsWrite,
+    W::Color: From<RGB8>,
+{
+    if trimmed.is_empty() {
+        return false;
+    }
+    if ascii_upper_byte(trimmed[0]) != b'I' {
+        return false;
+    }
+    let rest = &trimmed[1..];
+    if rest.is_empty() || !rest.iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    // Reject leading junk / overflow past u8 theme space
+    let mut id: u16 = 0;
+    for &d in rest {
+        id = id
+            .saturating_mul(10)
+            .saturating_add((d - b'0') as u16);
+        if id >= 256 {
+            return false;
+        }
+    }
+    if id >= IDLE_THEME_COUNT as u16 {
+        return false;
+    }
+    let id = id as u8;
+    idle.apply_theme_now(id, led);
+    crate::settings::note_theme(id);
+    crate::settings::save();
+    true
+}
+
+
+/// `Ls0` = allow idle ambient, `Ls1` = suppress idle (game/music only modes).
+fn try_led_suppress_command(trimmed: &[u8]) -> bool {
+    if trimmed.len() != 3 {
+        return false;
+    }
+    if ascii_upper_byte(trimmed[0]) != b'L' || ascii_upper_byte(trimmed[1]) != b'S' {
+        return false;
+    }
+    match trimmed[2] {
+        b'0' => {
+            crate::idle_effect::set_suppress_idle(false);
+            true
+        }
+        b'1' => {
+            crate::idle_effect::set_suppress_idle(true);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Run generic Q/W/E/R effects with themed palette + log slot timing.
 fn handle_themed_dispatch<W, F>(
     led: &mut W,
@@ -196,6 +254,12 @@ pub fn handle_host_event<W, F, Tx>(
         return;
     }
     if try_music_command(trimmed, idle) {
+        return;
+    }
+    if try_idle_theme_command(trimmed, led, idle) {
+        return;
+    }
+    if try_led_suppress_command(trimmed) {
         return;
     }
     if crate::games::cs2::gunshot_config::try_parse_config_line(trimmed) {
@@ -299,15 +363,6 @@ pub fn handle_host_event<W, F, Tx>(
         let raw = ascii_upper_byte(trimmed[1]);
         if prefix == b'C' {
             crate::games::cs2::dispatch::run_cs2_command(raw, led, delay, rx_drain, acc);
-            return;
-        }
-        if prefix == b'I' && raw.is_ascii_digit() {
-            let digit = raw - b'0';
-            if digit < IDLE_THEME_COUNT {
-                idle.apply_theme_now(digit, led);
-                crate::settings::note_theme(digit);
-                crate::settings::save();
-            }
             return;
         }
         match prefix {

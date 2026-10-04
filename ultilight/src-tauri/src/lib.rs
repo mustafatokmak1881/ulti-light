@@ -467,10 +467,17 @@ fn get_led_mode_cmd(db: State<'_, AppDb>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn set_led_mode_cmd(db: State<'_, AppDb>, mode: String) -> Result<String, String> {
+fn set_led_mode_cmd(
+    db: State<'_, AppDb>,
+    link: State<'_, AppLink>,
+    mode: String,
+) -> Result<String, String> {
     let m = LedMode::from_str(&mode);
     save_led_mode(&db, m)?;
-    log_app(&format!("LED mode → {}", m.as_str()));
+    // Tell ESP whether idle ambient is allowed (Ls0) or suppressed (Ls1).
+    let line = ulti_light::music_react::idle_suppress_wire_line();
+    let _ = try_send_line(&link.0, line);
+    log_app(&format!("LED mode → {} ({})", m.as_str(), line));
     Ok(m.as_str().to_string())
 }
 
@@ -761,6 +768,7 @@ pub fn run() {
             let link = LinkHub::start();
             idle_theme::set(theme);
             let _ = link.send_line_reliable(&idle_theme::wire_line_for(theme));
+            let _ = link.send_line_reliable(ulti_light::music_react::idle_suppress_wire_line());
             let _ = push_brightness_to_esp(&link);
             let db_ref = app.state::<AppDb>();
             let _ = push_cs2_gunshot_to_esp(&link, &db_ref);

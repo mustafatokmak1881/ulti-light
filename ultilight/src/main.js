@@ -318,7 +318,7 @@ function syncBrightnessUi() {
 }
 
 function syncLedModeUi(mode) {
-  selectedLedMode = mode || "auto";
+  selectedLedMode = mode === "off" ? "idle" : (mode || "auto");
   if (ledModeSelect) {
     ledModeSelect.value = selectedLedMode;
   }
