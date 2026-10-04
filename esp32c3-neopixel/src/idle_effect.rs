@@ -1,11 +1,11 @@
 //! Idle ambient + professional music visualizer.
 //!
-//! Music layout (12 NeoPixels):
-//!   LED 0–2   → Bass / kick  (warm crimson–amber, hard attack)
-//!   LED 3–7   → Mids         (violet–teal body)
-//!   LED 8–11  → Treble       (ice sparks on transients)
+//! Music is **theme-independent** (fixed spectrum palette, full 12-LED bars):
+//!   LED 0–2   → Bass / kick  (warm crimson–amber)
+//!   LED 3–7   → Mids         (violet–teal)
+//!   LED 8–11  → Treble       (ice / white sparks)
 //!
-//! Onset detection drives a strip-wide “punch” so the room feels the beat.
+//! Onset detection adds kick bloom + treble sparks; idle theme is not used while music is active.
 
 use crate::constants::LED_COUNT;
 use crate::led_brightness::music_level;
@@ -17,7 +17,7 @@ pub const IDLE_THEME_COUNT: u8 = 16;
 pub const IDLE_TICK_MS: u32 = 70;
 const PULSE_PERIOD: u32 = 50;
 /// Hold after last spectrum packet (desktop ~8–24 ms).
-const MUSIC_HOLD_MS: u64 = 90;
+const MUSIC_HOLD_MS: u64 = 140;
 
 pub struct IdleAnimator {
     color_phase: u32,
@@ -462,6 +462,40 @@ impl IdleAnimator {
         )
     }
 
+    /// Fixed palette — independent of idle theme (classic spectrum bars).
+    fn music_band_rgb(led_i: usize, level: u8) -> RGB8 {
+        if level < 6 {
+            return RGB8::new(0, 0, 0);
+        }
+        // Bass 0–2 warm crimson→amber, mids 3–7 violet→teal, treble 8–11 ice.
+        let (r, g, b): (u16, u16, u16) = match led_i {
+            0 => (255, 20, 30),
+            1 => (255, 60, 10),
+            2 => (255, 120, 0),
+            3 => (200, 30, 220),
+            4 => (140, 40, 255),
+            5 => (60, 80, 255),
+            6 => (20, 160, 220),
+            7 => (0, 220, 180),
+            8 => (80, 200, 255),
+            9 => (140, 230, 255),
+            10 => (200, 245, 255),
+            _ => (255, 255, 255),
+        };
+        let br = level as u16;
+        // Slight gamma so quiet bands stay visible without washing out peaks
+        let br = if br < 40 {
+            br / 2 + 8
+        } else {
+            28 + (br - 40) * 227 / 215
+        };
+        RGB8::new(
+            (r * br / 255).min(255) as u8,
+            (g * br / 255).min(255) as u8,
+            (b * br / 255).min(255) as u8,
+        )
+    }
+
     fn render_music<W>(&mut self, led: &mut W)
     where
         W: SmartLedsWrite,
@@ -469,41 +503,25 @@ impl IdleAnimator {
     {
         self.smooth_display();
 
-        // Decay effects
+        // Decay FX residuals
         self.beat_flash = self.beat_flash.saturating_sub(18);
         self.bass_bloom = self.bass_bloom.saturating_sub(14);
         for i in 0..LED_COUNT {
-            self.spark[i] = self.spark[i].saturating_sub(32);
+            self.spark[i] = self.spark[i].saturating_sub(28);
         }
 
         let pct = music_level();
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
 
-        let anim = self.pulse_tick;
-        let peak = self.display.iter().copied().max().unwrap_or(0);
-        let avg = {
-            let s: u32 = self.display.iter().map(|&x| x as u32).sum();
-            (s / LED_COUNT as u32) as u8
+        let peak = {
+            let mut p = 0u8;
+            for &v in &self.display {
+                p = p.max(v);
+            }
+            p
         };
 
-        // Sparse mask: never fill all 12 — leave gaps so the strip "breathes" with the beat.
-        // Density scales with energy; phase rotates so dark slots move (rhythmic, not static).
-        // Still leave gaps, but denser when the mix is active (don't hide hits)
-        let step = if peak > 120 || self.beat_flash > 60 {
-            2u32 // every other
-        } else if avg > 50 {
-            2
-        } else if avg > 20 {
-            3
-        } else {
-            3 // quiet: still a few dots, not a solid bar
-        };
-        // On hard kick, briefly allow a second phase offset (two sparse sets) without solid fill
-        let phase = (anim
-            .wrapping_add((self.bass_bloom as u32) / 20)
-            .wrapping_add(if self.beat_flash > 60 { 1 } else { 0 }))
-            % step.max(1);
-
+        // Full spectrum bars — every LED reflects its band (theme-independent).
         for i in 0..LED_COUNT {
             let mut lvl = self.display[i];
             if i < 3 {
@@ -516,46 +534,35 @@ impl IdleAnimator {
             }
 
             let sp = self.spark[i];
-            // Slot is "on" if it matches the rotating sparse grid, or has a spark, or strong solo peak
-            let in_pattern = ((i as u32).wrapping_sub(phase) % step) == 0;
-            let strong_solo = lvl > 140;
-            let active = in_pattern || sp > 12 || strong_solo;
-
-            if !active || lvl < 6 {
+            if lvl < 6 && sp < 8 {
                 frame[i] = RGB8::new(0, 0, 0);
                 continue;
             }
 
-            let mut col = Self::led_theme_color(self.theme, i, lvl, anim);
+            let mut col = Self::music_band_rgb(i, lvl);
 
+            // Treble sparkle overlay (ice white)
             if sp > 8 {
-                let [sr, sg, sb] = self.spark_rgb[i];
-                let w = (sp as u16 * 160 / 255).min(160) as u8;
-                col = Self::mix(col, RGB8::new(sr, sg, sb), w);
+                let w = (sp as u16 * 180 / 255).min(180) as u8;
+                col = Self::mix(col, RGB8::new(220, 245, 255), w);
             }
 
-            if self.beat_flash > 10 && in_pattern {
-                let flash_w = if i < 3 {
-                    (self.beat_flash as u16 * 180 / 255) as u8
-                } else {
-                    self.beat_flash / 3
-                };
-                let punch = Self::theme_punch(self.theme, i);
-                col = Self::mix(col, punch, flash_w);
+            // Kick punch: brief warm lift on bass LEDs
+            if self.beat_flash > 12 && i < 3 {
+                let flash_w = (self.beat_flash as u16 * 160 / 255) as u8;
+                col = Self::mix(col, RGB8::new(255, 80, 20), flash_w);
             }
 
             frame[i] = col;
         }
 
-        // Global intensity from peak + user music slider
+        // Global intensity from peak + user Music brightness slider
         let mut global = ((peak as u16 * pct as u16) / 100).min(255) as u8;
-        // Keep quiet passages dim; open up on real energy
-        if global < 35 {
+        if global < 30 {
             global = global / 2;
         } else {
-            global = 18 + ((global as u16 - 35) * 237 / 220) as u8;
+            global = 16 + ((global as u16 - 30) * 239 / 225) as u8;
         }
-        // Beat flash lifts global briefly
         if self.beat_flash > 40 {
             global = global.saturating_add(self.beat_flash / 5).min(255);
         }
@@ -563,7 +570,7 @@ impl IdleAnimator {
         write_music_frame(
             led,
             &frame,
-            global.max(if peak > 0 { 6 } else { 0 }),
+            global.max(if peak > 0 { 8 } else { 0 }),
         );
         self.pulse_tick = self.pulse_tick.wrapping_add(1);
     }

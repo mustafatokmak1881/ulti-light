@@ -56,10 +56,21 @@ pub struct LinkHub {
 
 impl LinkHub {
     pub fn start() -> Self {
-        Self {
-            usb: AutoSerialPort::start(),
-            ble: BleLink::start(),
+        let usb = AutoSerialPort::start();
+        let ble = BleLink::start();
+        // USB varken BLE taramasın / bağlanmasın (radyo açma, gereksiz bağlantı yok).
+        {
+            let usb = usb.clone();
+            let ble = ble.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let usb_up = usb.is_connected();
+                    ble.set_paused(usb_up);
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
+            });
         }
+        Self { usb, ble }
     }
 
     pub fn status(&self) -> DeviceLinkStatus {

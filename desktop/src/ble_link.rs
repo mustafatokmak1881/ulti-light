@@ -59,25 +59,39 @@ pub struct BleLink {
     prio_tx: SyncSender<Vec<u8>>,
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
+    /// When true (USB is up), BLE must not scan or stay connected.
+    paused: Arc<AtomicBool>,
 }
 
 impl BleLink {
     pub fn start() -> Self {
         let connected = Arc::new(AtomicBool::new(false));
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
+        let paused = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         thread::spawn({
             let connected = connected.clone();
             let phase = phase.clone();
-            move || ble_runtime(connected, phase, rx, prio_rx)
+            let paused = paused.clone();
+            move || ble_runtime(connected, phase, paused, rx, prio_rx)
         });
         Self {
             tx,
             prio_tx,
             connected,
             phase,
+            paused,
         }
+    }
+
+    /// USB bağlıyken true: tarama/bağlantı yok, mevcut BLE oturumu kapanır.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
     }
 
     pub fn is_connected(&self) -> bool {
@@ -154,6 +168,7 @@ enum FindOutcome {
 fn ble_runtime(
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
+    paused: Arc<AtomicBool>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
 ) {
@@ -177,6 +192,12 @@ fn ble_runtime(
             BlePhase::Idle.store(&phase);
             tokio::time::sleep(Duration::from_millis(400)).await;
 
+            // USB tercih: bağlıyken BLE tarama / radyo açma yok.
+            if paused.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                continue;
+            }
+
             BlePhase::Scanning.store(&phase);
             match find_device().await {
                 FindOutcome::Found(adapter, peripheral) => {
@@ -190,7 +211,7 @@ fn ble_runtime(
                         payload.extend_from_slice(idle.as_bytes());
                         payload.extend_from_slice(b"\r\n");
                         let _ = write_nus(&peripheral, &payload).await;
-                        if session_loop(&peripheral, &rx, &prio_rx).await.is_err() {
+                        if session_loop(&peripheral, &rx, &prio_rx, &paused).await.is_err() {
                             let _ = peripheral.disconnect().await;
                         }
                     } else {
@@ -398,6 +419,7 @@ async fn session_loop(
     peripheral: &Peripheral,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
+    paused: &AtomicBool,
 ) -> Result<(), ()> {
     let Some((rx_char, tx_char)) = nus_characteristics(peripheral) else {
         return Err(());
@@ -407,6 +429,11 @@ async fn session_loop(
     // Cap normal-queue burst so priority (brightness/theme) is not starved.
     const NORMAL_BURST: usize = 2;
     loop {
+        // USB geldiyse BLE oturumunu bırak.
+        if paused.load(Ordering::Relaxed) {
+            eprintln!("[ble] USB connected — disconnecting BLE session.");
+            return Err(());
+        }
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {
             if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
