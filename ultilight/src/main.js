@@ -309,7 +309,7 @@ function syncBrightnessUi() {
       kind === "idle" ? idleBrightness : kind === "music" ? musicBrightness : fxBrightness;
     slider.value = String(level);
     const label = document.querySelector(`.slider-value[data-kind="${kind}"]`);
-    if (label) label.textContent = `${level}%`;
+    if (label) label.textContent = `%${level}`;
   }
 }
 
@@ -375,17 +375,49 @@ async function applyFxBrightness(level, persist) {
 }
 
 function bindBrightnessSliders() {
+  // Debounce BLE/USB writes while dragging — UI updates instantly, device gets final value.
+  const timers = { idle: null, fx: null, music: null };
+  const pending = { idle: null, fx: null, music: null };
+  const DEBOUNCE_MS = 80;
+
+  function flush(kind) {
+    const level = pending[kind];
+    if (level == null) return;
+    pending[kind] = null;
+    const persist = setupDone;
+    if (kind === "idle") applyIdleBrightness(level, persist);
+    else if (kind === "music") applyMusicBrightness(level, persist);
+    else applyFxBrightness(level, persist);
+  }
+
   for (const slider of document.querySelectorAll(".brightness-slider")) {
+    const kind = slider.dataset.kind;
+    if (!kind) continue;
+
+    // Live UI only while dragging
     slider.addEventListener("input", () => {
       const level = Number(slider.value);
-      const persist = setupDone;
-      if (slider.dataset.kind === "idle") {
-        applyIdleBrightness(level, persist);
-      } else if (slider.dataset.kind === "music") {
-        applyMusicBrightness(level, persist);
+      if (kind === "idle") {
+        idleBrightness = level;
+      } else if (kind === "music") {
+        musicBrightness = level;
       } else {
-        applyFxBrightness(level, persist);
+        fxBrightness = level;
       }
+      syncBrightnessUi();
+      pending[kind] = level;
+      if (timers[kind]) clearTimeout(timers[kind]);
+      timers[kind] = setTimeout(() => flush(kind), DEBOUNCE_MS);
+    });
+
+    // Always commit on release (change) so final value is never skipped
+    slider.addEventListener("change", () => {
+      if (timers[kind]) {
+        clearTimeout(timers[kind]);
+        timers[kind] = null;
+      }
+      pending[kind] = Number(slider.value);
+      flush(kind);
     });
   }
 }

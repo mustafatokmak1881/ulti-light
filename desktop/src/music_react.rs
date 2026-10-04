@@ -26,7 +26,7 @@ use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
-use crate::link_hub::LinkHub;
+use crate::link_hub::{LinkHub, TransportKind};
 use crate::led_mirror::{mirror_event, LedMirrorEvent};
 
 type MirrorHook = std::sync::Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
@@ -62,10 +62,13 @@ const GAME_HOLD_SECS: u64 = 18;
 const HOP_SAMPLES: usize = 256;
 /// FFT size (power of two).
 const FFT_N: usize = 512;
-/// Target analysis period (ms). ~10 ms @ 48 kHz with hop 256.
-const TICK_MS: u64 = 8;
+/// USB analysis period (ms) — near real-time.
+const TICK_MS_USB: u64 = 8;
+/// BLE analysis period — BLE cannot sustain 125 Hz writes; coalesce harder.
+const TICK_MS_BLE: u64 = 24;
 /// Keepalive so ESP music window does not expire on quiet passages.
-const KEEPALIVE_MS: u64 = 50;
+const KEEPALIVE_MS_USB: u64 = 50;
+const KEEPALIVE_MS_BLE: u64 = 55;
 const SILENCE_FLOOR: f32 = 0.006;
 
 /// Binary frame markers.
@@ -408,7 +411,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
     }
 
     eprintln!(
-        "[music] FFT running @ {sample_rate} Hz | hop={HOP_SAMPLES} fft={FFT_N} tick={TICK_MS}ms | binary 4-bit frame (8 B)"
+        "[music] FFT running @ {sample_rate} Hz | hop={HOP_SAMPLES} fft={FFT_N} tick=usb/{TICK_MS_USB}ms ble/{TICK_MS_BLE}ms | binary 4-bit (8 B)"
     );
     analyze_loop(link, ring, sample_rate)
 }
@@ -457,7 +460,13 @@ fn analyze_loop(
     let mut time_samples = [0.0f32; FFT_N];
 
     loop {
-        thread::sleep(Duration::from_millis(TICK_MS));
+        let on_ble = link.transport() == TransportKind::Ble;
+        let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
+        let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
+        // BLE: only send when bands actually move (queue coalescing does the rest).
+        let min_delta = if on_ble { 2 } else { 3 };
+
+        thread::sleep(Duration::from_millis(tick_ms));
 
         let allowed = music_allowed();
         if !allowed {
@@ -495,18 +504,18 @@ fn analyze_loop(
         smooth_levels(&mut smoothed, &raw4);
 
         let delta = levels_delta4(&smoothed, &last_sent);
-        let keepalive = last_send.elapsed() >= Duration::from_millis(KEEPALIVE_MS);
+        let keepalive = last_send.elapsed() >= Duration::from_millis(keepalive_ms);
         let all_quiet = smoothed.iter().all(|&l| l == 0);
 
         if all_quiet && last_sent.iter().all(|&l| l == 0) {
             continue;
         }
-        // 4-bit: small threshold
-        if delta < 3 && !keepalive && !all_quiet {
+        if delta < min_delta && !keepalive && !all_quiet {
             continue;
         }
 
         let frame = encode_binary_frame(&smoothed);
+        // If BLE queue is full, skip — next tick sends the freshest frame (no stale backlog).
         if link.send_raw(&frame) {
             emit_music_mirror_levels(&smoothed, true);
             last_sent = smoothed;

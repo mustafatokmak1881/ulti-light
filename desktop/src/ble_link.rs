@@ -404,6 +404,8 @@ async fn session_loop(
     };
 
     let mut notify = peripheral.notifications().await.map_err(|_| ())?;
+    // Cap normal-queue burst so priority (brightness/theme) is not starved.
+    const NORMAL_BURST: usize = 4;
     loop {
         let mut wrote = false;
         while let Ok(payload) = prio_rx.try_recv() {
@@ -412,24 +414,44 @@ async fn session_loop(
             }
             wrote = true;
         }
-        // Drain the normal queue in a burst so spray batches aren't paced by notify waits.
+
+        // Coalesce music spectrum frames — only the newest matters (kills multi-second lag).
+        let mut batch: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST + 4);
+        let mut latest_music: Option<Vec<u8>> = None;
         loop {
             match rx.try_recv() {
                 Ok(payload) => {
-                    if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
-                        return Err(());
+                    if payload.len() >= 2 && payload[0] == 0x02 && payload[1] == 0x4D {
+                        latest_music = Some(payload);
+                    } else {
+                        if let Some(m) = latest_music.take() {
+                            batch.push(m);
+                        }
+                        batch.push(payload);
                     }
-                    wrote = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
         }
+        if let Some(m) = latest_music {
+            batch.push(m);
+        }
+
+        for (i, payload) in batch.into_iter().enumerate() {
+            if i >= NORMAL_BURST {
+                break;
+            }
+            if write_nus_char(peripheral, &rx_char, &payload).await.is_err() {
+                return Err(());
+            }
+            wrote = true;
+        }
 
         let wait = if wrote {
             Duration::from_millis(1)
         } else {
-            Duration::from_millis(25)
+            Duration::from_millis(12)
         };
         match tokio::time::timeout(wait, notify.next()).await {
             Ok(Some(n)) if n.uuid == tx_char.uuid => {
