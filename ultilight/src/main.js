@@ -407,9 +407,11 @@ async function resetBrightnessDefaults() {
       const status = await invoke("reset_brightness_defaults");
       idleBrightness = status.idle;
       fxBrightness = status.fx;
+      musicBrightness = status.music ?? 100;
     } else {
       idleBrightness = 50;
       fxBrightness = 100;
+      musicBrightness = 100;
     }
     syncBrightnessUi();
   } catch (e) {

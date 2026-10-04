@@ -394,7 +394,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         cpal::SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, ring_cb, err_fn)?,
         cpal::SampleFormat::I16 => build_stream::<i16>(&device, &stream_config, ring_cb, err_fn)?,
         cpal::SampleFormat::U16 => build_stream::<u16>(&device, &stream_config, ring_cb, err_fn)?,
-        other => {
+        _other => {
             // Fallback to default config if Fixed buffer rejected
             let fallback: cpal::StreamConfig = config.into();
             return build_and_run_fallback(device, fallback, sample_format, sample_rate, ring, link);

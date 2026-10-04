@@ -569,7 +569,8 @@ fn reset_brightness_defaults(
     led_brightness::set_idle_level(idle);
     led_brightness::set_fx_level(fx);
     led_brightness::set_music_level(music);
-    push_brightness_to_esp(&link.0)?;
+    // Best-effort: still return defaults even if ESP is offline (same as set_*_brightness).
+    let _ = push_brightness_to_esp(&link.0);
     Ok(BrightnessStatus { idle, fx, music })
 }
 
