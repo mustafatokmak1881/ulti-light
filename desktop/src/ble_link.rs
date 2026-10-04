@@ -613,7 +613,6 @@ async fn multi_session_loop(
         };
         tokio::time::sleep(wait).await;
     }
-    Ok(())
 }
 
 async fn write_nus_char(
