@@ -682,6 +682,18 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Second launch → focus existing window (do not kill the running bridge).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Autostart / --background second launch: stay in tray, do not pop UI.
+            if args.iter().any(|a| a == "--background") {
+                return;
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--background".into()]),
