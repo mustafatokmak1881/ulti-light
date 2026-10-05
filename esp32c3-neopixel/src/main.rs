@@ -157,7 +157,7 @@ async fn main(_spawner: Spawner) {
         crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
     )
     .await;
-}}
+}
 
 async fn boot_led_sanity<W>(led: &mut W)
 where
