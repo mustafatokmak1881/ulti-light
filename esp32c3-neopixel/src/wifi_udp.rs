@@ -2,6 +2,7 @@
 //!
 //! Listens on UDP 42424; announces `ULTI-HERE` on 42425.
 
+use alloc::string::String;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{Config as NetConfig, IpEndpoint, Ipv4Address, StackResources};
 use embassy_time::{Duration, Timer};
@@ -66,7 +67,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
 
         let station_cfg = StationConfig::default()
             .with_ssid(ssid.as_str())
-            .with_password(alloc::string::String::from(pass.as_str()));
+            .with_password(String::from(pass.as_str()));
 
         if let Err(e) = controller.set_config(&WifiConfig::Station(station_cfg)) {
             println!("[wifi] set_config failed: {:?}", e);

@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod ble_nus;
 mod ble_trace;
 mod champion_registry;
