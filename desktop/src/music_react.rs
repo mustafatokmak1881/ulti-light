@@ -62,7 +62,6 @@ const FFT_N: usize = 512;
 const TICK_MS_USB: u64 = 8;
 const TICK_MS_BLE: u64 = 12;
 const KEEPALIVE_MS_USB: u64 = 50;
-const KEEPALIVE_MS_BLE: u64 = 55;
 const SILENCE_FLOOR: f32 = 0.006;
 /// Number of silence frames to burst when music ends or mode changes.
 /// BLE can drop packets; repeating ensures ESP exits music mode promptly.
