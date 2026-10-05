@@ -147,6 +147,10 @@ pub fn load_at_boot() {
 
     let theme = blob.theme.min(IDLE_THEME_COUNT - 1);
     SAVED_THEME.store(theme, Ordering::Relaxed);
+    if blob.idle_br == 0 {
+        // Flash can store intentional mute; log clearly — LEDs stay black until host sends Bi>0.
+        println!("[settings] WARNING: flash Bi=0 → idle LEDs will be BLACK until Bi is raised");
+    }
     led_brightness::set_idle_level(blob.idle_br);
     led_brightness::set_fx_level(blob.fx_br);
     led_brightness::set_music_level(blob.music_br);

@@ -81,7 +81,8 @@ async fn main(_spawner: Spawner) {
     esp_println::logger::init_logger(log::LevelFilter::Info);
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    esp_alloc::heap_allocator!(size: 80 * 1024);
+    esp_alloc::heap_allocator!(size: 160 * 1024);
+    crate::ulti_log::stage("boot", "heap 160 KiB reserved");
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     #[cfg(target_arch = "riscv32")]
@@ -137,6 +138,21 @@ async fn main(_spawner: Spawner) {
     let (mut usb_rx, mut usb_tx) = serial.split();
     crate::ulti_log::ok("boot", "USB ready");
 
+    // WiFi first (needs large heap). BLE after — avoids wifi::new OutOfMemory.
+    crate::ulti_log::stage("wifi", "esp_radio::wifi::new … (if silent after this → panic/reboot)");
+    let wifi_part = match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
+        Ok(x) => {
+            crate::ulti_log::ok("wifi", "wifi::new ok — controller + station iface");
+            Some(x)
+        }
+        Err(e) => {
+            crate::ulti_log::fail("wifi", "wifi::new failed — will run BLE+USB only");
+            println!("[wifi] wifi::new error: {:?}", e);
+            crate::wifi_status::signal_fail();
+            None
+        }
+    };
+
     ble_trace::stage("main: starting BLE connector");
     crate::ulti_log::stage("ble", "BleConnector::new …");
     let bluetooth = peripherals.BT;
@@ -150,44 +166,45 @@ async fn main(_spawner: Spawner) {
             ble_trace::fail("main: BleConnector::new FAILED — BLE will not work");
             crate::ulti_log::fail("ble", "BleConnector failed — USB-only loop");
             println!("[ble][fail] BleConnector error: {:?}", e);
-            loop {
-                idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
+            // Still try WiFi-only if available
+            if let Some((wifi_controller, wifi_interfaces)) = wifi_part {
+                use esp_hal::rng::Rng;
+                let rng = Rng::new();
+                let seed = (rng.random() as u64) << 32 | rng.random() as u64;
+                crate::ulti_log::stage("run", "join(device_loop + WiFi) without BLE");
+                join(
+                    device_loop(&mut led, &mut usb_rx, &mut usb_tx),
+                    crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
+                )
+                .await;
+            } else {
+                loop {
+                    idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
+                }
             }
+            return;
         }
     };
-
-    // Critical: WiFi init often crashes if radio coex is unhappy — log both sides.
-    crate::ulti_log::stage("wifi", "esp_radio::wifi::new … (if silent after this → panic/reboot)");
-    let (wifi_controller, wifi_interfaces) =
-        match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
-            Ok(x) => {
-                crate::ulti_log::ok("wifi", "wifi::new ok — controller + station iface");
-                x
-            }
-            Err(e) => {
-                crate::ulti_log::fail("wifi", "wifi::new failed — BLE+USB only");
-                println!("[wifi] wifi::new error: {:?}", e);
-                crate::wifi_status::signal_fail();
-                crate::ulti_log::stage("run", "join(device_loop, ble) without WiFi");
-                join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
-                return;
-            }
-        };
 
     use esp_hal::rng::Rng;
     let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    crate::ulti_log::stage("run", "join(device_loop + BLE + WiFi UDP+HTTP)");
-    crate::wifi_status::signal_connecting();
 
-    join(
+    if let Some((wifi_controller, wifi_interfaces)) = wifi_part {
+        crate::ulti_log::stage("run", "join(device_loop + BLE + WiFi UDP+HTTP)");
+        crate::wifi_status::signal_connecting();
         join(
-            device_loop(&mut led, &mut usb_rx, &mut usb_tx),
-            ble_nus::run(connector),
-        ),
-        crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
-    )
-    .await;
+            join(
+                device_loop(&mut led, &mut usb_rx, &mut usb_tx),
+                ble_nus::run(connector),
+            ),
+            crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
+        )
+        .await;
+    } else {
+        crate::ulti_log::stage("run", "join(device_loop + BLE) without WiFi");
+        join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
+    }
     crate::ulti_log::warn("run", "join returned (unexpected)");
 }
 
