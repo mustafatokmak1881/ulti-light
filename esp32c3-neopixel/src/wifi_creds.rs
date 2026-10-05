@@ -79,6 +79,7 @@ pub fn request_apply() {
 }
 
 /// Returns true once when the host asked to reconnect with the latest credentials.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn take_apply() -> bool {
     if APPLY_REQ.load(Ordering::SeqCst) {
         APPLY_REQ.store(false, Ordering::SeqCst);
@@ -89,6 +90,7 @@ pub fn take_apply() -> bool {
 }
 
 /// Copy current SSID/password into the provided buffers (UTF-8, truncated).
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn copy_creds(ssid_out: &mut String<SSID_CAP>, pass_out: &mut String<PASS_CAP>) {
     ensure_defaults();
     critical_section::with(|cs| {
