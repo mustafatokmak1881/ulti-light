@@ -41,6 +41,8 @@ static RX_BUF: StaticCell<[u8; UDP_RX_BUF]> = StaticCell::new();
 static TX_META: StaticCell<[PacketMetadata; 4]> = StaticCell::new();
 static TX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
 static RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
+// Stack must live for 'static — held in StaticCell after init.
+static STACK: StaticCell<Stack<WifiDevice<'static, WifiStaDevice>>> = StaticCell::new();
 
 /// Initialize the WiFi stack and run the UDP listener.
 /// This function never returns under normal operation.
@@ -54,12 +56,13 @@ pub async fn run_wifi_udp(
     let config = Config::dhcpv4(Default::default());
     let seed = rng_seed;
 
-    let stack: &Stack<WifiDevice<'_, WifiStaDevice>> = Stack::new(
+    // SAFETY: run_wifi_udp is only called once; StaticCell is initialized once.
+    let stack = STACK.init(Stack::new(
         device,
         config,
         RESOURCES.init(StackResources::new()),
         seed,
-    );
+    ));
 
     // Spawn the WiFi controller task
     let controller_task = wifi_controller_task(controller);
@@ -78,6 +81,7 @@ pub async fn run_wifi_udp(
                         config.address.address().octets()[2],
                         config.address.address().octets()[3]
                     );
+                    crate::wifi_status::signal_ok();
                     break;
                 }
             }
@@ -166,6 +170,7 @@ async fn wifi_controller_task(mut controller: WifiController<'_>) {
         let mut pass: heapless::String<64> = heapless::String::new();
         crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
         println!("[wifi] connecting to SSID: {}", ssid.as_str());
+        crate::wifi_status::signal_connecting();
 
         let client_config = Configuration::Client(ClientConfiguration {
             ssid: ssid.clone(),
@@ -175,6 +180,7 @@ async fn wifi_controller_task(mut controller: WifiController<'_>) {
 
         if let Err(e) = controller.set_configuration(&client_config).await {
             println!("[wifi] set_configuration failed: {:?}", e);
+            crate::wifi_status::signal_fail();
             Timer::after(Duration::from_secs(2)).await;
             continue;
         }
@@ -183,15 +189,21 @@ async fn wifi_controller_task(mut controller: WifiController<'_>) {
             Ok(_) => println!("[wifi] WiFi started"),
             Err(e) => {
                 println!("[wifi] WiFi start failed: {:?}", e);
+                crate::wifi_status::signal_fail();
                 Timer::after(Duration::from_secs(2)).await;
                 continue;
             }
         }
 
         match controller.connect().await {
-            Ok(_) => println!("[wifi] connected to {}", ssid.as_str()),
+            Ok(_) => {
+                println!("[wifi] connected to {}", ssid.as_str());
+                // Green briefly; IP acquisition will refresh Ok again.
+                crate::wifi_status::signal_ok();
+            }
             Err(e) => {
                 println!("[wifi] connect failed: {:?}", e);
+                crate::wifi_status::signal_fail();
                 Timer::after(Duration::from_secs(3)).await;
             }
         }

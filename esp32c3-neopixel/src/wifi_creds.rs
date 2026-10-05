@@ -51,6 +51,7 @@ pub fn set_ssid(raw: &[u8]) {
         let _ = g.ssid.push_str(s);
     });
     println!("[wifi-cred] SSID set ({} bytes)", s.len());
+    crate::wifi_status::signal_cred_rx();
 }
 
 pub fn set_pass(raw: &[u8]) {
@@ -66,12 +67,15 @@ pub fn set_pass(raw: &[u8]) {
         let _ = g.pass.push_str(s);
     });
     println!("[wifi-cred] password set ({} bytes)", s.len());
+    crate::wifi_status::signal_cred_rx();
 }
 
 pub fn request_apply() {
     ensure_defaults();
     APPLY_REQ.store(true, Ordering::SeqCst);
     println!("[wifi-cred] apply requested");
+    crate::wifi_status::signal_cred_rx();
+    // Connecting LED is driven by wifi_udp when the STA actually joins.
 }
 
 /// Returns true once when the host asked to reconnect with the latest credentials.

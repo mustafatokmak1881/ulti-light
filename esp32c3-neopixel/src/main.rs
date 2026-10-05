@@ -23,6 +23,7 @@ mod rng_rain;
 mod timing;
 mod usb_tx;
 mod wifi_creds;
+mod wifi_status;
 mod ws2812_rmt;
 #[cfg(feature = "wifi")]
 mod wifi_udp;
@@ -127,6 +128,48 @@ async fn main(_spawner: Spawner) {
     };
 
     ble_trace::stage("main: join(device_loop, ble_nus::run) starting");
+
+    // WiFi STA + UDP (optional feature). Runs alongside BLE when the radio stack allows it.
+    // Credentials: defaults in wifi_creds, or pushed over BLE/USB (WSSID/WPASS/WAPPLY).
+    #[cfg(feature = "wifi")]
+    {
+        use esp_hal::rng::Rng;
+        println!("[wifi] feature enabled — initializing STA");
+        // TIMG0 is used by esp_rtos; TIMG1 drives esp-wifi.
+        let timg1 = TimerGroup::new(peripherals.TIMG1);
+        let rng = Rng::new(peripherals.RNG);
+        let seed = (rng.random() as u64) << 32 | rng.random() as u64;
+
+        match esp_wifi::init(timg1.timer0, rng, peripherals.RADIO_CLK) {
+            Ok(init) => {
+                match esp_wifi::wifi::new(&init, peripherals.WIFI) {
+                    Ok((controller, interfaces)) => {
+                        println!("[wifi] stack created — spawning UDP listener");
+                        crate::wifi_status::signal_connecting();
+                        join(
+                            join(
+                                device_loop(&mut led, &mut usb_rx, &mut usb_tx),
+                                ble_nus::run(connector),
+                            ),
+                            crate::wifi_udp::run_wifi_udp(controller, interfaces.sta, seed),
+                        )
+                        .await;
+                        return;
+                    }
+                    Err(e) => {
+                        println!("[wifi] wifi::new failed: {:?}", e);
+                        crate::wifi_status::signal_fail();
+                    }
+                }
+            }
+            Err(e) => {
+                println!("[wifi] esp_wifi::init failed: {:?}", e);
+                crate::wifi_status::signal_fail();
+            }
+        }
+        println!("[wifi] falling back to USB+BLE only");
+    }
+
     join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
 }
 
@@ -239,7 +282,10 @@ where
             );
         }
 
-        idle.render(led);
+        // WiFi / provision status overrides idle so the user can "read" the device.
+        if !crate::wifi_status::render_overlay(led) {
+            idle.render(led);
+        }
         // Dynamic tick: faster when music is active (near-realtime VU), slower otherwise
         let tick_ms = if idle.is_music_active() {
             MUSIC_ACTIVE_TICK_MS
