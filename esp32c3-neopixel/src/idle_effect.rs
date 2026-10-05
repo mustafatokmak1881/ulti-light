@@ -13,12 +13,15 @@ use embassy_time::{Duration, Instant};
 use smart_leds::{RGB8, SmartLedsWrite};
 
 pub const IDLE_THEME_COUNT: u8 = 16;
+/// Main loop tick when music is quiet — slow for power/heat.
 pub const IDLE_TICK_MS: u32 = 70;
+/// Main loop tick when music is active — near real-time VU (~50 fps).
+pub const MUSIC_ACTIVE_TICK_MS: u32 = 18;
 const PULSE_PERIOD: u32 = 50;
-/// Hold after last spectrum packet (desktop ~8–24 ms).
-const MUSIC_HOLD_MS: u64 = 40; // host silence clears immediately; hold only bridges brief gaps
+/// Hold after last spectrum packet. Desktop bursts 3× silence on end,
+/// so this only bridges brief BLE gaps without creating a "lag tail".
+const MUSIC_HOLD_MS: u64 = 22;
 
-/// When true (Game only / Music only), skip idle ambient — LEDs stay off between FX/music.
 static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_suppress_idle(on: bool) {
@@ -34,21 +37,15 @@ pub struct IdleAnimator {
     pulse_tick: u32,
     theme: u8,
     music_bands: [u8; LED_COUNT],
-    /// Smoothed display levels (attack fast / release slow).
     display: [u8; LED_COUNT],
     music_until: Instant,
     music_active: bool,
     rng: u32,
-    /// Previous bass peak for onset detection.
     prev_bass: u8,
-    /// Beat flash residual 0–255 (whole-strip energy).
     beat_flash: u8,
-    /// Per-LED spark residual (treble hits).
     spark: [u8; LED_COUNT],
     spark_rgb: [[u8; 3]; LED_COUNT],
-    /// Bass “bloom” residual on LEDs 0–2 (+ mirror ends).
     bass_bloom: u8,
-    /// Slow EMA of mean spectrum (0..255×16 fixed-point) — ambient floor.
     avg_energy_x16: u16,
 }
 
@@ -104,12 +101,12 @@ impl IdleAnimator {
     pub fn set_music_spectrum(&mut self, bands: &[u8; LED_COUNT]) {
         self.music_bands = *bands;
         if bands.iter().any(|&b| b > 0) {
-            // Audible energy → refresh VU window.
             self.music_until = Instant::now() + Duration::from_millis(MUSIC_HOLD_MS);
             self.music_active = true;
             self.detect_onset_and_fx();
         } else {
-            // Near-silence / explicit zero → drop music mode immediately (no lag tail).
+            // Explicit silence → drop music mode immediately. Desktop sends
+            // a burst of silence frames so we exit promptly over lossy BLE.
             self.music_bands = [0; LED_COUNT];
             self.display = [0; LED_COUNT];
             self.music_active = false;
@@ -118,6 +115,12 @@ impl IdleAnimator {
             self.spark = [0; LED_COUNT];
             self.music_until = Instant::from_ticks(0);
         }
+    }
+
+    /// Fast path used by the main loop to pick a tick interval (music active → fast).
+    #[inline]
+    pub fn is_music_active(&self) -> bool {
+        self.music_active && Instant::now() < self.music_until
     }
 
     #[inline]
@@ -145,14 +148,12 @@ impl IdleAnimator {
         t
     }
 
-    /// Onset = sudden bass rise → bloom + flash. Treble spikes → ice sparks.
     fn detect_onset_and_fx(&mut self) {
         let bass = Self::bass_peak(&self.music_bands);
         let mid = Self::mid_peak(&self.music_bands);
         let treble = Self::treble_peak(&self.music_bands);
         let rise = bass.saturating_sub(self.prev_bass);
 
-        // Kick / sub onset
         if rise > 18 && bass > 50 {
             let strength = (rise as u16)
                 .saturating_add(bass as u16 / 2)
@@ -160,19 +161,16 @@ impl IdleAnimator {
             self.beat_flash = self.beat_flash.max(strength);
             self.bass_bloom = self.bass_bloom.max((strength / 2 + 80).min(255));
         } else if bass > 140 && rise > 8 {
-            // Sustained hard bass
             self.bass_bloom = self.bass_bloom.max(180);
             self.beat_flash = self.beat_flash.max(140);
         }
 
-        // Hi-hat / sparkle on treble transients
         if treble > 90 && treble > mid.saturating_add(10) {
             let n_sparks = if treble > 200 { 3 } else { 1 };
             for _ in 0..n_sparks {
                 let led = 8 + (self.next_rng() as usize % (LED_COUNT - 8).max(1));
                 let led = led.min(LED_COUNT - 1);
                 self.spark[led] = if treble > 200 { 255 } else { 200 };
-                // Sparks from current idle theme high/mid stops (vivid)
                 let (_d, m, h) = Self::palette_stops(self.theme);
                 let palette = [
                     [h.0, h.1, h.2],
@@ -186,7 +184,6 @@ impl IdleAnimator {
                     palette[ci][1],
                     palette[ci][2],
                 );
-                // Normalize toward vivid without going white
                 let mx = (sr as u16).max(sg as u16).max(sb as u16).max(1);
                 self.spark_rgb[led] = [
                     ((sr as u16 * 220) / mx).min(255) as u8,
@@ -215,23 +212,22 @@ impl IdleAnimator {
 
     fn palette_stops(theme: u8) -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)) {
         match theme {
-            0 => ((8, 16, 48), (20, 60, 90), (30, 90, 110)),      // Twilight
-            1 => ((40, 12, 0), (100, 40, 4), (140, 55, 8)),       // Amber
-            2 => ((48, 6, 4), (110, 28, 10), (150, 35, 12)),      // Sunset
-            3 => ((40, 28, 4), (110, 80, 10), (140, 100, 14)),    // Honey
-            4 => ((6, 28, 8), (20, 80, 28), (30, 110, 40)),       // Moss
-            5 => ((32, 6, 40), (70, 20, 90), (100, 30, 120)),     // Orchid
-            6 => ((40, 6, 16), (100, 24, 45), (130, 30, 55)),     // Rose
-            7 => ((8, 24, 40), (30, 70, 100), (40, 90, 120)),     // Ice
-            8 => ((20, 12, 48), (55, 35, 100), (70, 45, 120)),    // Lavender
-            9 => ((48, 10, 8), (110, 40, 28), (140, 50, 30)),     // Coral
-            // Colorful — rainbow anchors for idle; music uses fixed per-LED set
+            0 => ((8, 16, 48), (20, 60, 90), (30, 90, 110)),
+            1 => ((40, 12, 0), (100, 40, 4), (140, 55, 8)),
+            2 => ((48, 6, 4), (110, 28, 10), (150, 35, 12)),
+            3 => ((40, 28, 4), (110, 80, 10), (140, 100, 14)),
+            4 => ((6, 28, 8), (20, 80, 28), (30, 110, 40)),
+            5 => ((32, 6, 40), (70, 20, 90), (100, 30, 120)),
+            6 => ((40, 6, 16), (100, 24, 45), (130, 30, 55)),
+            7 => ((8, 24, 40), (30, 70, 100), (40, 90, 120)),
+            8 => ((20, 12, 48), (55, 35, 100), (70, 45, 120)),
+            9 => ((48, 10, 8), (110, 40, 28), (140, 50, 30)),
             10 => ((180, 20, 60), (40, 80, 200), (0, 200, 160)),
-            11 => ((80, 0, 50), (255, 0, 160), (0, 255, 120)),    // Neon Pulse
-            12 => ((4, 20, 48), (10, 70, 100), (20, 140, 130)),   // Ocean Drift
-            13 => ((40, 4, 0), (160, 20, 8), (220, 60, 10)),      // Ember Storm
-            14 => ((10, 40, 30), (40, 100, 80), (80, 60, 120)),   // Aurora Soft
-            15 => ((0, 40, 80), (0, 180, 220), (200, 0, 255)),    // Voltage
+            11 => ((80, 0, 50), (255, 0, 160), (0, 255, 120)),
+            12 => ((4, 20, 48), (10, 70, 100), (20, 140, 130)),
+            13 => ((40, 4, 0), (160, 20, 8), (220, 60, 10)),
+            14 => ((10, 40, 30), (40, 100, 80), (80, 60, 120)),
+            15 => ((0, 40, 80), (0, 180, 220), (200, 0, 255)),
             _ => ((180, 20, 60), (40, 80, 200), (0, 200, 160)),
         }
     }
@@ -297,10 +293,6 @@ impl IdleAnimator {
         W: SmartLedsWrite,
         W::Color: From<RGB8>,
     {
-        // --- Classic 12-LED circular VU meter ---
-        // Sound level → how many LEDs from index 0 are ON (0…12).
-        // Vivid fixed colors per LED. Silence → all off.
-
         const COLORS: [(u8, u8, u8); 12] = [
             (255, 20, 40),
             (255, 90, 0),
@@ -324,7 +316,6 @@ impl IdleAnimator {
         }
         let mean = (sum / LED_COUNT as u32) as u8;
         let bass = Self::bass_peak(&self.music_bands);
-        // Single VU level: peak dominates, mean + bass help
         let mut raw = peak;
         if mean > raw / 2 {
             raw = raw.max(mean);
@@ -333,11 +324,9 @@ impl IdleAnimator {
             raw = ((raw as u16 + bass as u16) / 2) as u8;
         }
 
-        // Latest host sample only — no release ballistics (prevents lag after song ends).
         let energy = raw;
         self.avg_energy_x16 = (energy as u16) * 16;
 
-        // Classic fixed VU bar: level → how many LEDs on. No per-LED shimmer/random.
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         if energy >= 6 {
             let e = energy as u32;
@@ -346,7 +335,6 @@ impl IdleAnimator {
             let frac = (level_x256 % 256) as u16;
 
             let pct = music_level().max(1) as u16;
-            // Uniform brightness for all lit LEDs (stable, not eye-straining).
             let body = (80u16 + (energy as u16 * 175) / 255).min(255);
             let body = (body * pct / 100).min(255);
 
@@ -401,7 +389,6 @@ impl IdleAnimator {
             return;
         }
 
-        // Game only / Music only: no idle ambient between effects
         if suppress_idle() {
             crate::led_io::clear_leds(led);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);

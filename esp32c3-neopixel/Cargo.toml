@@ -3,6 +3,11 @@ name = "esp32c3-serial"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = []
+# Enable WiFi UDP transport alongside BLE. Requires WiFi credentials in wifi_udp.rs.
+wifi = ["dep:esp-wifi", "dep:embassy-net", "dep:smoltcp"]
+
 [dependencies]
 esp-hal = { version = "1.1.0", features = ["esp32c3", "unstable"] }
 esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3"] }
@@ -27,6 +32,10 @@ nb = "1.1.0"
 log = "0.4"
 esp-storage = { version = "0.5.0", features = ["esp32c3", "storage", "nor-flash"] }
 embedded-storage = "0.3"
+# WiFi deps — only pulled when `wifi` feature is enabled
+esp-wifi = { version = "0.13.0", features = ["esp32c3", "wifi", "phy-enable-us"], optional = true }
+embassy-net = { version = "0.7.0", features = ["udp", "dhcpv4"], optional = true }
+smoltcp = { version = "0.12", default-features = false, features = ["socket-udp", "proto-ipv4"], optional = true }
 
 [profile.dev]
 opt-level = "s"

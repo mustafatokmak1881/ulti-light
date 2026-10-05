@@ -18,9 +18,8 @@ use uuid::{uuid, Uuid};
 
 const HANDSHAKE_PROBE: &[u8] = b"ULTI-LIGHT:PROBE\r\n";
 const HANDSHAKE_OK: &[u8] = b"ULTI-LIGHT:OK";
-const BLE_TX_QUEUE_CAP: usize = 64; // non-music; music uses latest-wins slot
+const BLE_TX_QUEUE_CAP: usize = 64;
 const DEVICE_NAME: &str = "ULTI-LIGHT";
-/// Consecutive write failures before dropping a peer (Windows BLE can flake).
 const WRITE_FAIL_LIMIT: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,22 +62,26 @@ struct BlePeer {
     peripheral: Peripheral,
     rx_char: Characteristic,
     id: String,
-    /// Consecutive TX failures; drop only after WRITE_FAIL_LIMIT.
     fail_streak: u8,
+}
+
+/// Holds the latest music frame plus its sequence number.
+/// Only frames with a strictly newer sequence (wrapping-aware) replace the slot.
+/// This kills the "lag tail" from backlog when BLE throughput briefly dips.
+struct MusicSlot {
+    seq: u16,
+    frame: Vec<u8>,
 }
 
 #[derive(Clone)]
 pub struct BleLink {
     tx: SyncSender<Vec<u8>>,
     prio_tx: SyncSender<Vec<u8>>,
-    /// Music frames (0x02 0x4D…) — single slot, always overwrite. Prevents backlog lag.
-    latest_music: Arc<Mutex<Option<Vec<u8>>>>,
+    latest_music: Arc<Mutex<Option<MusicSlot>>>,
     connected: Arc<AtomicBool>,
     phase: Arc<AtomicU8>,
     count: Arc<AtomicUsize>,
-    /// Manual connect: set true to run one scan+connect cycle. Never auto-scans.
     scan_req: Arc<AtomicBool>,
-    /// Kept for API compatibility; LinkHub no longer pauses BLE when USB is up.
     paused: Arc<AtomicBool>,
 }
 
@@ -88,7 +91,6 @@ impl BleLink {
         let phase = Arc::new(AtomicU8::new(BlePhase::Idle as u8));
         let count = Arc::new(AtomicUsize::new(0));
         let paused = Arc::new(AtomicBool::new(false));
-        // One automatic scan on process start; afterwards only request_connect() (Connect button).
         let scan_req = Arc::new(AtomicBool::new(true));
         let latest_music = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
@@ -122,8 +124,6 @@ impl BleLink {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// User pressed Connect — run one scan and attach all ULTI-LIGHT units found.
-    /// Does nothing if a fleet is already linked (session stays up for months).
     pub fn request_connect(&self) {
         if self.connected.load(Ordering::Relaxed) {
             eprintln!("[ble] request_connect ignored — already linked");
@@ -153,10 +153,27 @@ impl BleLink {
         self.send_payload(line.as_bytes(), false)
     }
 
+    /// Dispatch a raw payload. Music frames (0x02 0x4D [seq_hi] [seq_lo] + 6 bytes)
+    /// are routed into the single-slot, sequence-checked buffer. Everything else goes
+    /// into the normal FIFO.
     pub fn send_raw(&self, data: &[u8]) -> bool {
-        // Music: latest-wins only — never enqueue historical frames (kills lag tail).
-        if data.len() >= 2 && data[0] == 0x02 && data[1] == 0x4D {
-            *self.latest_music.lock() = Some(data.to_vec());
+        if data.len() >= 4 && data[0] == 0x02 && data[1] == 0x4D {
+            let seq = ((data[2] as u16) << 8) | (data[3] as u16);
+            let mut slot = self.latest_music.lock();
+            let should_replace = match slot.as_ref() {
+                Some(old) => {
+                    let diff = seq.wrapping_sub(old.seq);
+                    // Wrapping greater-than: accept only if diff is in [1, 32767]
+                    diff > 0 && diff < 0x8000
+                }
+                None => true,
+            };
+            if should_replace {
+                *slot = Some(MusicSlot {
+                    seq,
+                    frame: data.to_vec(),
+                });
+            }
             return true;
         }
         self.tx.try_send(data.to_vec()).is_ok()
@@ -219,7 +236,7 @@ fn ble_runtime(
     scan_req: Arc<AtomicBool>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
-    latest_music: Arc<Mutex<Option<Vec<u8>>>>,
+    latest_music: Arc<Mutex<Option<MusicSlot>>>,
 ) {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -252,7 +269,6 @@ fn ble_runtime(
                 continue;
             }
 
-            // Already linked → stay on the session. No rescan, no reconnect, no phase flicker.
             if !peers.is_empty() {
                 connected.store(true, Ordering::Relaxed);
                 count.store(peers.len(), Ordering::Relaxed);
@@ -278,7 +294,6 @@ fn ble_runtime(
                 continue;
             }
 
-            // Not linked — idle until user presses Connect (scan_req).
             BlePhase::Idle.store(&phase);
             connected.store(false, Ordering::Relaxed);
             count.store(0, Ordering::Relaxed);
@@ -301,7 +316,6 @@ fn ble_runtime(
                         if peers.iter().any(|p| p.id == id) {
                             continue;
                         }
-                        // Windows BLE needs a gap between sequential GATT connects.
                         if i > 0 {
                             tokio::time::sleep(Duration::from_millis(450)).await;
                         }
@@ -553,14 +567,13 @@ async fn connect_and_handshake(peripheral: &Peripheral) -> bool {
 }
 
 /// Fan-out TX to every connected ULTI-LIGHT peer until the fleet dies or pause.
-/// Same name on every unit; unique BLE MACs; host treats the fleet as one pipe.
 async fn multi_session_loop(
     peers: &mut Vec<BlePeer>,
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
     paused: &AtomicBool,
     count: &AtomicUsize,
-    latest_music: &Mutex<Option<Vec<u8>>>,
+    latest_music: &Mutex<Option<MusicSlot>>,
 ) -> Result<(), ()> {
     const NORMAL_BURST: usize = 2;
 
@@ -572,12 +585,13 @@ async fn multi_session_loop(
             return Ok(());
         }
 
-        let mut batch: Vec<Vec<u8>> = Vec::new();
+        // Priority (brightness / theme / game FX) always flushes first.
+        let mut prio_batch: Vec<Vec<u8>> = Vec::new();
         while let Ok(payload) = prio_rx.try_recv() {
-            batch.push(payload);
+            prio_batch.push(payload);
         }
-        // Realtime music: take newest once; if another arrives mid-loop, next iter wins.
-        let music = latest_music.lock().take();
+        // Realtime music: single newest frame only (sequence already checked at insert).
+        let music = latest_music.lock().take().map(|s| s.frame);
         let mut normal: Vec<Vec<u8>> = Vec::with_capacity(NORMAL_BURST);
         loop {
             match rx.try_recv() {
@@ -593,7 +607,9 @@ async fn multi_session_loop(
                 Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
         }
-        // Music always first and alone if present — never behind a backlog of other frames.
+
+        let mut batch: Vec<Vec<u8>> = Vec::new();
+        batch.extend(prio_batch);
         if let Some(m) = music {
             batch.push(m);
         } else {
@@ -602,10 +618,6 @@ async fn multi_session_loop(
 
         if !batch.is_empty() {
             for payload in &batch {
-                // If a newer music frame arrived, drop the rest of this batch and loop.
-                if latest_music.lock().is_some() {
-                    break;
-                }
                 let results = join_all(peers.iter().map(|peer| {
                     let p = &peer.peripheral;
                     let c = &peer.rx_char;

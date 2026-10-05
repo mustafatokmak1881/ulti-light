@@ -14,6 +14,7 @@ pub mod link_hub;
 pub mod serial_link;
 pub mod services;
 pub mod music_react;
+pub mod wifi_link;
 #[cfg(windows)]
 mod win_bluetooth;
 

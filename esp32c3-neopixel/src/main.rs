@@ -23,6 +23,8 @@ mod rng_rain;
 mod timing;
 mod usb_tx;
 mod ws2812_rmt;
+#[cfg(feature = "wifi")]
+mod wifi_udp;
 
 use dispatch::dispatch_line;
 use embassy_executor::Spawner;
@@ -40,7 +42,7 @@ use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
 use host_mux::MuxTx;
 use host_protocol::{trim_ascii_ws, LineAccumulator, LINE_CAP};
-use idle_effect::{IdleAnimator, IDLE_TICK_MS};
+use idle_effect::{IdleAnimator, IDLE_TICK_MS, MUSIC_ACTIVE_TICK_MS};
 use led_io::{clear_leds, write_frame};
 use smart_leds::{RGB8, SmartLedsWrite};
 use ws2812_rmt::{buffer_size, Ws2812Strip};
@@ -67,7 +69,7 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE | ws2812 v1-timing | tag=2026-07-13-usb-noblock");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE + WiFi-seq | ws2812 v1-timing | tag=2026-10-06-ble-hardened");
 
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)
@@ -78,17 +80,13 @@ async fn main(_spawner: Spawner) {
     clear_leds(&mut led);
     boot_led_sanity(&mut led).await;
 
-    // Restore last UI settings from flash (theme, brightness, gunshot) — no Tauri required.
     crate::settings::load_at_boot();
 
-    // v1-publish: idle.render() runs here, before USB/BLE — keeps strip off twilight, not garbage.
     let mut boot_idle = IdleAnimator::new();
     boot_idle.set_theme(crate::settings::saved_theme());
     boot_idle.render(&mut led);
 
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    // Never use blocking write/flush_tx here: with a wall adapter (5V only, no USB host)
-    // those spin forever and BLE never starts — LEDs still work, which looks "weird".
     usb_tx::write_boot_banner(&mut serial);
     let (mut usb_rx, mut usb_tx) = serial.split();
 
@@ -112,7 +110,6 @@ async fn main(_spawner: Spawner) {
     join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
 }
 
-/// Quick R/G/B/off so a bad RMT config shows up in serial before BLE starts.
 async fn boot_led_sanity<W>(led: &mut W)
 where
     W: SmartLedsWrite,
@@ -132,7 +129,6 @@ where
     println!("[neopixel] boot LED test done (red->green->blue->off)");
 }
 
-/// Blocking `embedded_io::Read::read` on USB-JTAG spins forever when the FIFO is empty.
 fn read_usb_nonblocking(usb_rx: &mut UsbSerialJtagRx<'_, Blocking>, chunk: &mut [u8]) -> usize {
     let mut n = 0;
     while n < chunk.len() {
@@ -223,10 +219,14 @@ where
             );
         }
 
-        // Always paint idle/overlay and yield — skipping this left LEDs stuck on
-        // garbage/white when BLE runner starved the loop or RMT writes failed silently.
         idle.render(led);
-        Timer::after_millis(IDLE_TICK_MS as u64).await;
+        // Dynamic tick: faster when music is active (near-realtime VU), slower otherwise
+        let tick_ms = if idle.is_music_active() {
+            MUSIC_ACTIVE_TICK_MS
+        } else {
+            IDLE_TICK_MS
+        };
+        Timer::after_millis(tick_ms as u64).await;
     }
 }
 
@@ -245,10 +245,10 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    // ── Binary music frame state (0x02 0x4D + 6 packed nibbles) ──────────
-    // Static state kept across calls; reset on any text path.
+    // Binary music frame: [0x02] [0x4D] [seq_hi] [seq_lo] [6 packed bytes] = 10 bytes
     static mut BIN_POS: u8 = 0;
-    static mut BIN_BUF: [u8; 6] = [0; 6];
+    static mut BIN_BUF: [u8; 8] = [0; 8]; // 2 seq + 6 payload
+    static mut LAST_SEQ: u16 = 0xFFFF; // invalid initial, first frame always accepted
 
     unsafe {
         if BIN_POS == 0 {
@@ -261,22 +261,29 @@ where
                 BIN_POS = 2;
                 return false;
             } else {
-                BIN_POS = 0; // false start
+                BIN_POS = 0;
             }
         } else {
-            // collecting 6 payload bytes
             let idx = (BIN_POS - 2) as usize;
-            BIN_BUF[idx] = byte;
+            if idx < 8 {
+                BIN_BUF[idx] = byte;
+            }
             BIN_POS += 1;
-            if BIN_POS >= 8 {
-                // complete frame → unpack 12 × 4-bit
+            if BIN_POS >= 10 {
+                let seq = ((BIN_BUF[0] as u16) << 8) | (BIN_BUF[1] as u16);
                 let mut bands = [0u8; crate::constants::LED_COUNT];
                 for i in 0..6 {
-                    let b = BIN_BUF[i];
-                    bands[i * 2] = (b >> 4) * 17;     // 0..15 → 0..255
+                    let b = BIN_BUF[i + 2];
+                    bands[i * 2] = (b >> 4) * 17;
                     bands[i * 2 + 1] = (b & 0x0F) * 17;
                 }
-                idle.set_music_spectrum(&bands);
+
+                // Sequence check: accept first frame or only if strictly newer (wrapping-aware)
+                let diff = seq.wrapping_sub(LAST_SEQ);
+                if LAST_SEQ == 0xFFFF || (diff > 0 && diff < 0x8000) {
+                    LAST_SEQ = seq;
+                    idle.set_music_spectrum(&bands);
+                }
                 BIN_POS = 0;
                 return true;
             }
@@ -322,4 +329,3 @@ where
     }
     false
 }
-

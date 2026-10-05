@@ -3,10 +3,11 @@
 //! Real FFT spectrum → 12 LED bands, packed as **4-bit** binary frame
 //! for minimal wire traffic and near-zero latency.
 //!
-//! Wire format (binary, 8 bytes total, no CR/LF):
-//!   [0x02] [0x4D] [6 bytes packed 4-bit levels]
+//! Wire format (binary, 10 bytes total, no CR/LF):
+//!   [0x02] [0x4D] [seq_hi] [seq_lo] [6 bytes packed 4-bit levels]
 //!
 //! Each nibble = 0..15 intensity (ESP expands ×17 → 0..255).
+//! Sequence number allows ESP to drop stale frames on BLE/WiFi reordering.
 //!
 //! Modes:
 //! - **Auto**  — spectrum only when no recent LoL/CS2 activity
@@ -42,7 +43,6 @@ fn emit_music_mirror_levels(levels4: &[u8; LED_BANDS], sent: bool) {
     if !sent {
         return;
     }
-    // Expand for UI preview (same scale ESP uses)
     let mut full = [0u8; LED_BANDS];
     for i in 0..LED_BANDS {
         full[i] = levels4[i].saturating_mul(17);
@@ -58,31 +58,25 @@ fn emit_music_mirror_levels(levels4: &[u8; LED_BANDS], sent: bool) {
 const LED_BANDS: usize = 12;
 const GAME_HOLD_SECS: u64 = 18;
 
-/// FFT size (power of two).
 const FFT_N: usize = 512;
-/// USB analysis period (ms) — near real-time.
 const TICK_MS_USB: u64 = 8;
-/// BLE: as fast as practical; latest-wins on the wire prevents backlog.
 const TICK_MS_BLE: u64 = 12;
-/// Keepalive only while music is actually present (silence ends immediately).
 const KEEPALIVE_MS_USB: u64 = 50;
 const KEEPALIVE_MS_BLE: u64 = 55;
 const SILENCE_FLOOR: f32 = 0.006;
+/// Number of silence frames to burst when music ends or mode changes.
+/// BLE can drop packets; repeating ensures ESP exits music mode promptly.
+const SILENCE_BURST_COUNT: usize = 3;
 
-/// Binary frame markers.
 const BIN_STX: u8 = 0x02;
 const BIN_M: u8 = 0x4D;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LedMode {
-    /// Music when quiet, game FX when playing, idle theme otherwise.
     Auto,
-    /// Only game FX — no music, no idle ambient (LEDs off between effects).
     Game,
-    /// Only music visualizer — no game FX, no idle ambient.
     Music,
-    /// Only idle theme animation — no music, no game FX.
     Idle,
 }
 
@@ -100,7 +94,6 @@ impl LedMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "game" => Self::Game,
             "music" => Self::Music,
-            // legacy "off" → idle only
             "idle" | "off" => Self::Idle,
             _ => Self::Auto,
         }
@@ -170,7 +163,6 @@ fn music_allowed() -> bool {
     }
 }
 
-/// Game FX (LoL/CS2) may be sent to the device.
 pub fn game_allowed() -> bool {
     match get_mode() {
         LedMode::Game | LedMode::Auto => true,
@@ -178,7 +170,6 @@ pub fn game_allowed() -> bool {
     }
 }
 
-/// Idle ambient on ESP is allowed (Auto + Idle only).
 pub fn idle_ambient_allowed() -> bool {
     match get_mode() {
         LedMode::Auto | LedMode::Idle => true,
@@ -186,7 +177,6 @@ pub fn idle_ambient_allowed() -> bool {
     }
 }
 
-/// Wire line for ESP: `Ls0` allow idle ambient, `Ls1` suppress (game/music only).
 pub fn idle_suppress_wire_line() -> &'static str {
     if idle_ambient_allowed() {
         "Ls0"
@@ -195,7 +185,6 @@ pub fn idle_suppress_wire_line() -> &'static str {
     }
 }
 
-/// Lock-free-ish mono ring (parking_lot mutex, very short critical section).
 struct AudioRing {
     buf: Vec<f32>,
     write: usize,
@@ -224,7 +213,6 @@ impl AudioRing {
         }
     }
 
-    /// Snapshot last `FFT_N` samples in chronological order.
     fn snapshot(&self, out: &mut [f32; FFT_N]) -> bool {
         if !self.filled && self.write < FFT_N {
             return false;
@@ -242,7 +230,6 @@ impl AudioRing {
     }
 }
 
-/// Log-spaced center frequencies for 12 bands (bass → treble).
 const BAND_FREQS: [f32; LED_BANDS] = [
     60.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0, 10000.0,
 ];
@@ -259,7 +246,6 @@ fn spectrum_from_fft(
     for (bi, &freq) in BAND_FREQS.iter().enumerate() {
         let k = (freq * n / sr).round() as usize;
         let k = k.clamp(1, half.saturating_sub(1));
-        // Wider bins on bass so kicks aren't missed
         let radius = if bi < 3 { 3usize } else if bi < 8 { 2 } else { 1 };
         let lo = k.saturating_sub(radius);
         let hi = (k + radius).min(half - 1);
@@ -275,7 +261,6 @@ fn spectrum_from_fft(
     bands
 }
 
-/// Time-domain RMS → 0..15 for classic VU (absolute loudness, not AGC-flattened spectrum).
 fn samples_to_vu4(samples: &[f32; FFT_N]) -> u8 {
     let mut e = 0.0f32;
     for &s in samples {
@@ -285,15 +270,11 @@ fn samples_to_vu4(samples: &[f32; FFT_N]) -> u8 {
     if rms < SILENCE_FLOOR {
         return 0;
     }
-    // Typical WASAPI loopback music sits ~0.02–0.15 RMS.
-    // Wider headroom + gamma > 1 → full scale only on real peaks (hard to pin 12 LEDs).
     let n = ((rms - SILENCE_FLOOR) / 0.30).clamp(0.0, 1.0);
     let n = n.powf(1.25);
     (n * 15.0).round().min(15.0) as u8
 }
 
-/// Spectrum bands kept absolute (no per-frame AGC) — scaled by overall VU so the
-/// strip tracks real volume instead of always looking "full".
 fn bands_to_levels4(bands: &[f32; LED_BANDS], vu: u8) -> [u8; LED_BANDS] {
     if vu == 0 {
         return [0u8; LED_BANDS];
@@ -305,26 +286,22 @@ fn bands_to_levels4(bands: &[f32; LED_BANDS], vu: u8) -> [u8; LED_BANDS] {
         }
     }
     if peak < SILENCE_FLOOR {
-        // No spectral content — still drive all bands from VU (pure meter)
         return [vu; LED_BANDS];
     }
 
     let mut levels = [0u8; LED_BANDS];
     for (i, &b) in bands.iter().enumerate() {
-        // Absolute-ish weight within this frame, then scale by VU so loudness rules
         let rel = (b / peak).clamp(0.0, 1.0);
-        let shape = 0.35 + 0.65 * rel; // never fully kill a band when music is on
+        let shape = 0.35 + 0.65 * rel;
         let v = (vu as f32 * shape).round().min(15.0) as u8;
         levels[i] = if v == 0 && vu > 0 { 1 } else { v };
     }
-    // Ensure peak band reflects VU exactly (meter tip)
     if let Some(m) = levels.iter_mut().max() {
         *m = (*m).max(vu);
     }
     levels
 }
 
-/// Pack 12 × 4-bit into 6 bytes (high nibble = even index).
 fn pack_4bit(levels: &[u8; LED_BANDS]) -> [u8; 6] {
     let mut out = [0u8; 6];
     for i in 0..6 {
@@ -335,12 +312,14 @@ fn pack_4bit(levels: &[u8; LED_BANDS]) -> [u8; 6] {
     out
 }
 
-/// Full 8-byte binary frame.
-fn encode_binary_frame(levels4: &[u8; LED_BANDS]) -> [u8; 8] {
+/// 10-byte binary frame: [STX] [M] [seq_hi] [seq_lo] [6 × 4-bit packed]
+fn encode_binary_frame(levels4: &[u8; LED_BANDS], seq: u16) -> [u8; 10] {
     let packed = pack_4bit(levels4);
     [
         BIN_STX,
         BIN_M,
+        (seq >> 8) as u8,
+        (seq & 0xFF) as u8,
         packed[0],
         packed[1],
         packed[2],
@@ -444,9 +423,8 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
     let mut was_allowed = true;
     let silence = [0u8; LED_BANDS];
     let mut time_samples = [0.0f32; FFT_N];
+    let mut music_seq: u16 = 0;
 
-    // Outer loop: reopen capture whenever the Windows default output changes
-    // (speakers ↔ headphones, USB headset, etc.).
     loop {
         let device = loop {
             match host.default_output_device() {
@@ -473,14 +451,10 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         );
 
         let mut last_device_check = Instant::now();
-        // Keep stream alive for this device until default output changes.
         loop {
-            // BLE (or mixed USB+BLE fleet): use slower coalescing so every unit keeps up.
-            // Pure USB can stay near real-time.
-            let on_ble = matches!(
-                link.transport(),
-                TransportKind::Ble | TransportKind::Both
-            );
+            // BLE-only fleets need coalescing; USB and WiFi are near-realtime.
+            let on_ble = link.transport() == TransportKind::Ble
+                || (link.transport() == TransportKind::Both && link.ble_count() > 0);
             let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
             let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
             let min_delta = 1u32;
@@ -488,7 +462,6 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
             thread::sleep(Duration::from_millis(tick_ms));
 
-            // Hot-switch: default output name changed → rebuild stream.
             if last_device_check.elapsed() >= Duration::from_millis(800) {
                 last_device_check = Instant::now();
                 let changed = match host.default_output_device() {
@@ -504,9 +477,13 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             let allowed = music_allowed();
             if !allowed {
                 if was_allowed || last_sent != silence {
-                    let frame = encode_binary_frame(&silence);
-                    if link.send_raw(&frame) {
-                        emit_music_mirror_levels(&silence, true);
+                    // Burst silence frames to ensure ESP exits music mode over lossy BLE
+                    for _ in 0..SILENCE_BURST_COUNT {
+                        let frame = encode_binary_frame(&silence, music_seq);
+                        music_seq = music_seq.wrapping_add(1);
+                        if link.send_raw(&frame) {
+                            emit_music_mirror_levels(&silence, true);
+                        }
                     }
                     last_sent = silence;
                     last_send = Instant::now();
@@ -532,16 +509,19 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
             let vu = samples_to_vu4(&time_samples);
             let bands = spectrum_from_fft(&spectrum, sample_rate);
-            // Newest analysis only — no smoothing / lag tail.
             let levels = bands_to_levels4(&bands, vu);
 
             let all_quiet = vu == 0 || levels.iter().all(|&l| l == 0);
 
             if all_quiet {
                 if last_sent.iter().any(|&l| l != 0) {
-                    let frame = encode_binary_frame(&silence);
-                    let _ = link.send_raw(&frame);
-                    emit_music_mirror_levels(&silence, true);
+                    // Burst silence to confirm music ended
+                    for _ in 0..SILENCE_BURST_COUNT {
+                        let frame = encode_binary_frame(&silence, music_seq);
+                        music_seq = music_seq.wrapping_add(1);
+                        let _ = link.send_raw(&frame);
+                        emit_music_mirror_levels(&silence, true);
+                    }
                     last_sent = silence;
                     last_send = Instant::now();
                 }
@@ -566,7 +546,8 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
                 continue;
             }
 
-            let frame = encode_binary_frame(&levels);
+            let frame = encode_binary_frame(&levels, music_seq);
+            music_seq = music_seq.wrapping_add(1);
             if link.send_raw(&frame) {
                 emit_music_mirror_levels(&levels, true);
                 last_sent = levels;
@@ -575,7 +556,6 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         }
 
         drop(stream);
-        // Clear ring so the new device does not analyze stale samples.
         {
             let mut g = ring.lock();
             *g = AudioRing::new(ring_cap);

@@ -195,12 +195,13 @@ fn spawn_serial_writer(
 ) {
     thread::spawn(move || {
         loop {
-            // 1) Always flush newest music first (latest-wins).
-            if let Some(m) = latest_music.lock().take() {
-                write_payload(&inner, m);
-            }
+            // 1) Priority commands first (brightness / theme / FX) — never starved by music.
             while let Ok(payload) = prio_rx.try_recv() {
                 write_payload(&inner, payload);
+            }
+            // 2) Newest music frame only (latest-wins).
+            if let Some(m) = latest_music.lock().take() {
+                write_payload(&inner, m);
             }
             match rx.recv_timeout(Duration::from_millis(1)) {
                 Ok(payload) => {
