@@ -21,13 +21,29 @@
 
       <section class="connection-panel compact" id="connection-panel" aria-label="Connection">
         <div class="connection-row">
-          <span class="connection-label">BT</span>
-          <span class="connection-state" id="ble-connection-state">…</span>
-          <button type="button" class="link-btn" id="ble-connect-btn">Connect</button>
-        </div>
-        <div class="connection-row">
           <span class="connection-label">USB</span>
           <span class="connection-state" id="usb-connection-state">…</span>
+        </div>
+        <div class="connection-row">
+          <span class="connection-label">WiFi</span>
+          <span class="connection-state" id="wifi-connection-state">…</span>
+        </div>
+        <div class="connection-row">
+          <span class="connection-label">BT</span>
+          <span class="connection-state" id="ble-connection-state">…</span>
+          <button type="button" class="link-btn" id="ble-connect-btn">Scan</button>
+        </div>
+        <div class="wifi-provision" id="wifi-provision">
+          <label class="field-row" for="wifi-ssid">
+            <span class="section-label">WiFi SSID</span>
+            <input type="text" id="wifi-ssid" class="theme-select" maxlength="32" placeholder="GS5" autocomplete="off" />
+          </label>
+          <label class="field-row" for="wifi-pass">
+            <span class="section-label">Password</span>
+            <input type="password" id="wifi-pass" class="theme-select" maxlength="63" placeholder="••••••••" autocomplete="off" />
+          </label>
+          <button type="button" class="link-btn" id="wifi-provision-btn">Push WiFi to devices (BT)</button>
+          <p class="hint" id="wifi-provision-msg"></p>
         </div>
       </section>
 

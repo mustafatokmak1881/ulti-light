@@ -22,6 +22,7 @@ mod settings;
 mod rng_rain;
 mod timing;
 mod usb_tx;
+mod wifi_creds;
 mod ws2812_rmt;
 #[cfg(feature = "wifi")]
 mod wifi_udp;

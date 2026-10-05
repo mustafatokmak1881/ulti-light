@@ -20,10 +20,7 @@ use static_cell::StaticCell;
 
 use crate::ble_nus::BLE_RX;
 
-/// WiFi AP credentials — change per venue before flashing.
-/// Example café: edit SSID/PASS then rebuild with `--features wifi`.
-const WIFI_SSID: &str = "GS5";
-const WIFI_PASS: &str = "Evci1881?";
+/// Credentials live in `wifi_creds` (defaults GS5 / Evci1881?, overridable via BLE/USB).
 
 /// Port the desktop broadcasts to and the ESP listens on.
 pub const ULTI_LIGHT_PORT: u16 = 42424;
@@ -135,25 +132,44 @@ pub async fn run_wifi_udp(
 
 async fn wifi_controller_task(mut controller: WifiController<'_>) {
     loop {
+        // Host pushed new credentials → force reconnect.
+        if crate::wifi_creds::take_apply() {
+            println!("[wifi] credentials updated — disconnecting to rejoin");
+            let _ = controller.disconnect().await;
+            Timer::after(Duration::from_millis(300)).await;
+        }
+
         if esp_wifi::wifi::wifi_state() == esp_wifi::wifi::WifiState::StaConnected {
-            // Wait for disconnect
-            match controller.wait_for_event(WifiEvent::StaDisconnected).await {
-                Ok(_) => {
+            // Stay connected; poll apply flag periodically.
+            match embassy_futures::select::select(
+                controller.wait_for_event(WifiEvent::StaDisconnected),
+                Timer::after(Duration::from_secs(1)),
+            )
+            .await
+            {
+                embassy_futures::select::Either::First(Ok(_)) => {
                     println!("[wifi] disconnected, reconnecting…");
                     Timer::after(Duration::from_millis(500)).await;
                 }
-                Err(e) => {
+                embassy_futures::select::Either::First(Err(e)) => {
                     println!("[wifi] wait_for_event error: {:?}", e);
                     Timer::after(Duration::from_secs(1)).await;
+                }
+                embassy_futures::select::Either::Second(_) => {
+                    // timer — loop back to check take_apply
+                    continue;
                 }
             }
         }
 
-        // Scan + connect
-        println!("[wifi] connecting to SSID: {}", WIFI_SSID);
+        let mut ssid: heapless::String<32> = heapless::String::new();
+        let mut pass: heapless::String<64> = heapless::String::new();
+        crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
+        println!("[wifi] connecting to SSID: {}", ssid.as_str());
+
         let client_config = Configuration::Client(ClientConfiguration {
-            ssid: heapless::String::try_from(WIFI_SSID).unwrap_or_default(),
-            password: heapless::String::try_from(WIFI_PASS).unwrap_or_default(),
+            ssid: ssid.clone(),
+            password: pass,
             ..Default::default()
         });
 
@@ -173,7 +189,7 @@ async fn wifi_controller_task(mut controller: WifiController<'_>) {
         }
 
         match controller.connect().await {
-            Ok(_) => println!("[wifi] connected to {}", WIFI_SSID),
+            Ok(_) => println!("[wifi] connected to {}", ssid.as_str()),
             Err(e) => {
                 println!("[wifi] connect failed: {:?}", e);
                 Timer::after(Duration::from_secs(3)).await;

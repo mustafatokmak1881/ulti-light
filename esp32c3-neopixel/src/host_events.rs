@@ -250,6 +250,9 @@ pub fn handle_host_event<W, F, Tx>(
     if trimmed.is_empty() {
         return;
     }
+    if crate::wifi_creds::try_parse_line(trimmed) {
+        return;
+    }
     if try_brightness_command(trimmed, led, idle) {
         return;
     }

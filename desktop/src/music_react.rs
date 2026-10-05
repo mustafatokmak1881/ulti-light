@@ -452,13 +452,12 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
         let mut last_device_check = Instant::now();
         loop {
-            // BLE-only fleets need coalescing; USB and WiFi are near-realtime.
-            let on_ble = link.transport() == TransportKind::Ble
-                || (link.transport() == TransportKind::Both && link.ble_count() > 0);
-            let tick_ms = if on_ble { TICK_MS_BLE } else { TICK_MS_USB };
-            let keepalive_ms = if on_ble { KEEPALIVE_MS_BLE } else { KEEPALIVE_MS_USB };
+            // Runtime path is USB/WiFi only — always near-realtime ticks.
+            let on_ble = false;
+            let tick_ms = TICK_MS_USB;
+            let keepalive_ms = KEEPALIVE_MS_USB;
             let min_delta = 1u32;
-            let min_interval_ms = if on_ble { 6 } else { 0 };
+            let min_interval_ms = 0u64;
 
             thread::sleep(Duration::from_millis(tick_ms));
 

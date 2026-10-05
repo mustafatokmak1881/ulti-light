@@ -1,7 +1,8 @@
-//! USB-serial (multi-device), BLE, and WiFi UDP transport hub.
+//! USB-serial + WiFi UDP transport hub. BLE is provisioning-only (WiFi credentials).
 //!
-//! Broadcasts every TX to **all** connected Ulti Light units (every USB port + BLE
-//! + WiFi when present). All three can be up at the same time so mixed fleets work.
+//! Runtime TX (music, game FX, theme, brightness) goes over **USB and/or WiFi only**.
+//! Bluetooth is used solely to push WiFi SSID/password to a fleet of devices once
+//! per venue — after that the devices speak UDP and the BLE link is not required.
 
 use serde::Serialize;
 
@@ -14,9 +15,10 @@ use crate::wifi_link::WifiLink;
 pub enum TransportKind {
     None,
     Usb,
+    /// Kept for serde compatibility; operational path never reports pure Ble.
     Ble,
     Wifi,
-    /// Multiple transports active — TX fans out to all.
+    /// USB and/or WiFi both active (or mixed with leftover BLE phase UI).
     Both,
 }
 
@@ -54,6 +56,7 @@ pub struct DeviceLinkStatus {
     pub usb_count: u32,
     pub ble_count: u32,
     pub ble_phase: BlePhaseDto,
+    pub wifi_connected: bool,
     pub wifi_count: u32,
 }
 
@@ -73,6 +76,7 @@ impl LinkHub {
         }
     }
 
+    /// Scan/connect BLE peers — only for WiFi credential push, not for runtime TX.
     pub fn connect_ble(&self) {
         self.ble.request_connect();
     }
@@ -81,9 +85,49 @@ impl LinkHub {
         &self.wifi
     }
 
-    /// Number of BLE peers currently connected (used by music_react to pick tick rate).
     pub fn ble_count(&self) -> usize {
         self.ble.connected_count()
+    }
+
+    /// Push WiFi SSID + password to every currently connected BLE peer.
+    /// Protocol (one line each, reliable):
+    ///   `WSSID:<ssid>`
+    ///   `WPASS:<password>`
+    ///   `WAPPLY`
+    pub fn provision_wifi(&self, ssid: &str, password: &str) -> Result<usize, String> {
+        let ssid = ssid.trim();
+        let password = password.trim();
+        if ssid.is_empty() {
+            return Err("SSID is empty".into());
+        }
+        if ssid.len() > 32 {
+            return Err("SSID too long (max 32)".into());
+        }
+        if password.len() > 63 {
+            return Err("Password too long (max 63)".into());
+        }
+        if !self.ble.is_connected() {
+            return Err("No Bluetooth device connected — press Connect first".into());
+        }
+        let n = self.ble.connected_count();
+        let line_ssid = format!("WSSID:{ssid}");
+        let line_pass = format!("WPASS:{password}");
+        if !self.ble.send_line_reliable(&line_ssid) {
+            return Err("Failed to send SSID over Bluetooth".into());
+        }
+        if !self.ble.send_line_reliable(&line_pass) {
+            return Err("Failed to send password over Bluetooth".into());
+        }
+        if !self.ble.send_line_reliable("WAPPLY") {
+            return Err("Failed to send WAPPLY over Bluetooth".into());
+        }
+        // Also push over USB if any are plugged in (same venue setup path).
+        if self.usb.is_connected() {
+            let _ = self.usb.send_line_reliable(&line_ssid);
+            let _ = self.usb.send_line_reliable(&line_pass);
+            let _ = self.usb.send_line_reliable("WAPPLY");
+        }
+        Ok(n)
     }
 
     pub fn status(&self) -> DeviceLinkStatus {
@@ -94,24 +138,24 @@ impl LinkHub {
             usb_count: self.usb.connected_count() as u32,
             ble_count: self.ble.connected_count() as u32,
             ble_phase: self.ble.phase().into(),
+            wifi_connected: self.wifi.is_connected(),
             wifi_count: self.wifi.device_count() as u32,
         }
     }
 
+    /// Operational link = USB or WiFi (BLE is not a runtime transport).
     pub fn is_connected(&self) -> bool {
-        self.usb.is_connected() || self.ble.is_connected() || self.wifi.is_connected()
+        self.usb.is_connected() || self.wifi.is_connected()
     }
 
     pub fn transport(&self) -> TransportKind {
         let u = self.usb.is_connected();
-        let b = self.ble.is_connected();
         let w = self.wifi.is_connected();
-        match (u, b, w) {
-            (false, false, false) => TransportKind::None,
-            (true, false, false) => TransportKind::Usb,
-            (false, true, false) => TransportKind::Ble,
-            (false, false, true) => TransportKind::Wifi,
-            _ => TransportKind::Both,
+        match (u, w) {
+            (false, false) => TransportKind::None,
+            (true, false) => TransportKind::Usb,
+            (false, true) => TransportKind::Wifi,
+            (true, true) => TransportKind::Both,
         }
     }
 
@@ -119,9 +163,6 @@ impl LinkHub {
         let mut ok = false;
         if self.usb.is_connected() {
             ok |= self.usb.send_line_reliable(line);
-        }
-        if self.ble.is_connected() {
-            ok |= self.ble.send_line_reliable(line);
         }
         if self.wifi.is_connected() {
             ok |= self.wifi.send_line_reliable(line);
@@ -134,9 +175,6 @@ impl LinkHub {
         if self.usb.is_connected() {
             ok |= self.usb.send_line(line);
         }
-        if self.ble.is_connected() {
-            ok |= self.ble.send_line(line);
-        }
         if self.wifi.is_connected() {
             ok |= self.wifi.send_line(line);
         }
@@ -147,9 +185,6 @@ impl LinkHub {
         let mut ok = false;
         if self.usb.is_connected() {
             ok |= self.usb.send_raw(data);
-        }
-        if self.ble.is_connected() {
-            ok |= self.ble.send_raw(data);
         }
         if self.wifi.is_connected() {
             ok |= self.wifi.send_raw(data);
@@ -162,9 +197,6 @@ impl LinkHub {
         if self.usb.is_connected() {
             ok |= self.usb.send_lines_concatenated(lines);
         }
-        if self.ble.is_connected() {
-            ok |= self.ble.send_lines_concatenated(lines);
-        }
         if self.wifi.is_connected() {
             ok |= self.wifi.send_lines_concatenated(lines);
         }
@@ -175,9 +207,6 @@ impl LinkHub {
         let mut ok = false;
         if self.usb.is_connected() {
             ok |= self.usb.send_lines_reliable(lines);
-        }
-        if self.ble.is_connected() {
-            ok |= self.ble.send_lines_reliable(lines);
         }
         if self.wifi.is_connected() {
             ok |= self.wifi.send_lines_reliable(lines);

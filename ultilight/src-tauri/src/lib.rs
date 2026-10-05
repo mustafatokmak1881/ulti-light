@@ -55,6 +55,8 @@ struct DeviceStatus {
     usb_count: u32,
     ble_count: u32,
     ble_phase: BlePhaseDto,
+    wifi_connected: bool,
+    wifi_count: u32,
 }
 
 impl From<DeviceLinkStatus> for DeviceStatus {
@@ -66,6 +68,8 @@ impl From<DeviceLinkStatus> for DeviceStatus {
             usb_count: s.usb_count,
             ble_count: s.ble_count,
             ble_phase: s.ble_phase,
+            wifi_connected: s.wifi_connected,
+            wifi_count: s.wifi_count,
         }
     }
 }
@@ -152,10 +156,14 @@ fn device_send_err(transport: TransportKind) -> String {
         TransportKind::Usb | TransportKind::Both => {
             "Could not send to the ESP32. Check the USB connection.".into()
         }
-        TransportKind::Ble => "Could not send to the ESP32. Check the Bluetooth connection.".into(),
-        TransportKind::Wifi => "Could not send to the ESP32. Check WiFi — is the device on the same network?".into(),
+        TransportKind::Wifi => {
+            "Could not send to the ESP32. Check WiFi — same network as Ulti Light?".into()
+        }
+        TransportKind::Ble => {
+            "Bluetooth is only for WiFi setup, not runtime. Use USB or WiFi.".into()
+        }
         TransportKind::None => {
-            "Device not connected. Use USB, Bluetooth, or WiFi (same network as Ulti Light).".into()
+            "Device not connected. Plug USB or wait for WiFi discovery (ULTI-HERE).".into()
         }
     }
 }
@@ -310,9 +318,9 @@ fn background_launch() -> bool {
 fn transport_label(kind: TransportKind) -> &'static str {
     match kind {
         TransportKind::Usb => "USB",
-        TransportKind::Ble => "Bluetooth",
+        TransportKind::Ble => "Bluetooth (setup only)",
         TransportKind::Wifi => "WiFi",
-        TransportKind::Both => "multi",
+        TransportKind::Both => "USB+WiFi",
         TransportKind::None => "none",
     }
 }
@@ -389,6 +397,17 @@ fn test_led_wire_line(
 fn connect_bluetooth(link: State<'_, AppLink>) -> Result<(), String> {
     link.0.connect_ble();
     Ok(())
+}
+
+/// Push WiFi SSID/password to every BLE-linked (and USB) device, then they join that AP.
+#[tauri::command]
+fn provision_wifi(
+    link: State<'_, AppLink>,
+    ssid: String,
+    password: String,
+) -> Result<String, String> {
+    let n = link.0.provision_wifi(&ssid, &password)?;
+    Ok(format!("WiFi credentials sent to {n} Bluetooth device(s)"))
 }
 
 #[tauri::command]
@@ -751,6 +770,7 @@ pub fn run() {
             export_diag_log_cmd,
             get_serial_status,
             connect_bluetooth,
+            provision_wifi,
             get_setup_status,
             list_idle_themes,
             get_idle_theme,
