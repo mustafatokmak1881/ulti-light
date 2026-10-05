@@ -143,7 +143,7 @@ async fn main(_spawner: Spawner) {
         };
 
     use esp_hal::rng::Rng;
-    let mut rng = Rng::new();
+    let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     println!("[wifi] joining device_loop + BLE + WiFi UDP");

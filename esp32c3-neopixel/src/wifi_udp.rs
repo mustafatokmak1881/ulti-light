@@ -66,7 +66,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
 
         let station_cfg = StationConfig::default()
             .with_ssid(ssid.as_str())
-            .with_password(pass.as_str());
+            .with_password(alloc::string::String::from(pass.as_str()));
 
         if let Err(e) = controller.set_config(&WifiConfig::Station(station_cfg)) {
             println!("[wifi] set_config failed: {:?}", e);
