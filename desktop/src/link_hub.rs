@@ -48,7 +48,7 @@ impl From<BlePhase> for BlePhaseDto {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct DeviceLinkStatus {
     pub connected: bool,
     pub transport: TransportKind,

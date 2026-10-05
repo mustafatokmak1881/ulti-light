@@ -27,7 +27,7 @@ use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
-use crate::link_hub::{LinkHub, TransportKind};
+use crate::link_hub::LinkHub;
 use crate::led_mirror::{mirror_event, LedMirrorEvent};
 
 type MirrorHook = std::sync::Arc<dyn Fn(LedMirrorEvent) + Send + Sync>;
