@@ -25,9 +25,10 @@ static SEEDED: AtomicBool = AtomicBool::new(false);
 static APPLY_REQ: AtomicBool = AtomicBool::new(false);
 
 fn ensure_defaults() {
-    if SEEDED.swap(true, Ordering::SeqCst) {
+    if SEEDED.load(Ordering::SeqCst) {
         return;
     }
+    SEEDED.store(true, Ordering::SeqCst);
     critical_section::with(|cs| {
         let mut g = CREDS.borrow(cs).borrow_mut();
         if g.ssid.is_empty() {
@@ -75,7 +76,12 @@ pub fn request_apply() {
 
 /// Returns true once when the host asked to reconnect with the latest credentials.
 pub fn take_apply() -> bool {
-    APPLY_REQ.swap(false, Ordering::SeqCst)
+    if APPLY_REQ.load(Ordering::SeqCst) {
+        APPLY_REQ.store(false, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
 }
 
 /// Copy current SSID/password into the provided buffers (UTF-8, truncated).
