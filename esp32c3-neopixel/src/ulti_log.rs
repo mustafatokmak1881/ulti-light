@@ -9,7 +9,10 @@ use esp_println::println;
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
 fn next() -> u32 {
-    SEQ.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    // ESP32-C3 critical path: avoid AtomicU32::fetch_add (not always available).
+    let n = SEQ.load(Ordering::Relaxed).wrapping_add(1);
+    SEQ.store(n, Ordering::Relaxed);
+    n
 }
 
 #[inline]
