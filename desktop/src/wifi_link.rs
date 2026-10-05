@@ -51,7 +51,6 @@ impl WifiLink {
 
         // Receiver thread: listens for "ULTI-HERE" announcements from ESPs
         {
-            let socket = socket.clone();
             let devices = devices.clone();
             let connected = connected.clone();
             let count = count.clone();

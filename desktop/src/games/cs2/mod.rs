@@ -176,7 +176,8 @@ fn transport_label(link: &LinkHub) -> &'static str {
     match link.transport() {
         TransportKind::Usb => "USB",
         TransportKind::Ble => "BLE",
-        TransportKind::Both => "USB+BLE",
+        TransportKind::Wifi => "WiFi",
+        TransportKind::Both => "multi",
         TransportKind::None => "none",
     }
 }
