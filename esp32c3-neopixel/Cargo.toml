@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-default = []
-# Enable WiFi UDP transport alongside BLE. Requires WiFi credentials in wifi_udp.rs.
+# WiFi is on by default — `cargo run --release` is enough (no --features needed).
+default = ["wifi"]
 wifi = ["dep:esp-wifi", "dep:embassy-net", "dep:smoltcp"]
 
 [dependencies]
