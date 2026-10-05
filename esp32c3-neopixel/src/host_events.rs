@@ -76,11 +76,16 @@ where
     let pct = pct as u8;
     match b1 {
         b'I' => {
+            esp_println::println!("[host] Bi{} (idle brightness)", pct);
             set_idle_level(pct);
             idle.render(led);
         }
-        b'F' => set_fx_level(pct),
+        b'F' => {
+            esp_println::println!("[host] Bf{} (game brightness)", pct);
+            set_fx_level(pct);
+        }
         b'M' => {
+            esp_println::println!("[host] Bm{} (music brightness)", pct);
             crate::led_brightness::set_music_level(pct);
             idle.render(led);
         }

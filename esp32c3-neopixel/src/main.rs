@@ -114,9 +114,20 @@ async fn main(_spawner: Spawner) {
     crate::settings::load_at_boot();
     crate::wifi_creds::load_at_boot();
     crate::ulti_log::ok("boot", "flash load done");
+    {
+        let bi = crate::led_brightness::idle_level();
+        let bf = crate::led_brightness::fx_level();
+        let bm = crate::led_brightness::music_level();
+        let th = crate::settings::saved_theme();
+        esp_println::println!(
+            "[boot] runtime after flash: theme={} Bi={} Bf={} Bm={} suppress={}",
+            th, bi, bf, bm, crate::idle_effect::suppress_idle()
+        );
+    }
 
     let mut boot_idle = IdleAnimator::new();
     boot_idle.set_theme(crate::settings::saved_theme());
+    crate::ulti_log::stage("boot", "painting first idle frame");
     boot_idle.render(&mut led);
     crate::ulti_log::stage("boot", "idle theme painted");
 
@@ -314,13 +325,25 @@ where
         hb = hb.wrapping_add(1);
         // ~ every 50 idle ticks (~3–4s) print a heartbeat so we know we're alive
         if hb % 50 == 0 {
-            crate::ulti_log::stage(
-                "loop",
-                match crate::device_activity::get() {
-                    crate::device_activity::Activity::Music => "heartbeat activity=music",
-                    crate::device_activity::Activity::Game => "heartbeat activity=game",
-                    crate::device_activity::Activity::Idle => "heartbeat activity=idle",
-                },
+            let bi = crate::led_brightness::idle_level();
+            let bf = crate::led_brightness::fx_level();
+            let bm = crate::led_brightness::music_level();
+            let act = match crate::device_activity::get() {
+                crate::device_activity::Activity::Music => "music",
+                crate::device_activity::Activity::Game => "game",
+                crate::device_activity::Activity::Idle => "idle",
+            };
+            let sup = crate::idle_effect::suppress_idle();
+            let wifi_ph = crate::wifi_status::phase_name();
+            esp_println::println!(
+                "[ulti][hb] act={} Bi={} Bf={} Bm={} suppress={} wifi_phase={} theme={}",
+                act,
+                bi,
+                bf,
+                bm,
+                sup,
+                wifi_ph,
+                crate::settings::saved_theme()
             );
         }
     }

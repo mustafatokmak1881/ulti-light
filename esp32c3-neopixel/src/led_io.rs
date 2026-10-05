@@ -71,13 +71,33 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    let (min, max) = idle_min_max(idle_level());
+    let bi = idle_level();
+    let (min, max) = idle_min_max(bi);
     if min == 0 && max == 0 {
+        // Rate-limited: Bi=0 forces black idle
+        static BLACK_LOG: Mutex<Cell<u32>> = Mutex::new(Cell::new(0));
+        critical_section::with(|cs| {
+            let c = BLACK_LOG.borrow(cs);
+            let n = c.get().wrapping_add(1);
+            c.set(n);
+            if n <= 3 || n % 80 == 0 {
+                println!("[led] write_idle Bi={bi} → BLACK (min=max=0) n={n}");
+            }
+        });
         clear_leds(led);
         return;
     }
     let span = (max - min) as u16;
     let b = (min + ((breath as u16 * span) / 255) as u8).min(USB_SAFE_MAX_BRIGHTNESS);
+    static OK_LOG: Mutex<Cell<u32>> = Mutex::new(Cell::new(0));
+    critical_section::with(|cs| {
+        let c = OK_LOG.borrow(cs);
+        let n = c.get().wrapping_add(1);
+        c.set(n);
+        if n <= 2 || n % 120 == 0 {
+            println!("[led] write_idle Bi={bi} breath={breath} pwm={b} (min={min} max={max}) n={n}");
+        }
+    });
     if led.write(brightness(frame.iter().cloned(), b)).is_err() {
         log_write_err("write_idle_frame");
     }

@@ -5,7 +5,7 @@
 //! Each LED has a fixed vivid color (no white). Theme-independent.
 //!
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use crate::constants::LED_COUNT;
 use crate::led_brightness::music_level;
 use crate::led_io::{write_idle_frame, write_music_frame};
@@ -25,7 +25,11 @@ const MUSIC_HOLD_MS: u64 = 22;
 static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_suppress_idle(on: bool) {
+    let prev = SUPPRESS_IDLE.load(Ordering::Relaxed);
     SUPPRESS_IDLE.store(on, Ordering::Relaxed);
+    if prev != on {
+        esp_println::println!("[idle] suppress_idle {} → {}", prev, on);
+    }
 }
 
 pub fn suppress_idle() -> bool {
@@ -368,33 +372,47 @@ impl IdleAnimator {
         W: SmartLedsWrite,
         W::Color: From<RGB8>,
     {
+        // 0=flash 1=bomb 2=smoke 3=music 4=suppress-clear 5=idle-theme
+        let path: u8;
         if crate::games::cs2::flash_overlay::active() {
+            path = 0;
+            Self::log_path(path);
             crate::games::cs2::flash_overlay::render(led, Self::heartbeat_pulse(self.pulse_tick));
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
         if crate::games::cs2::bomb_ticker::active() {
+            path = 1;
+            Self::log_path(path);
             crate::games::cs2::bomb_ticker::render(led);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
         if crate::games::cs2::smoke_overlay::active() {
+            path = 2;
+            Self::log_path(path);
             crate::games::cs2::smoke_overlay::render(led, Self::heartbeat_pulse(self.pulse_tick));
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
 
         if self.music_still_active() {
+            path = 3;
+            Self::log_path(path);
             self.render_music(led);
             return;
         }
 
         if suppress_idle() {
+            path = 4;
+            Self::log_path(path);
             crate::led_io::clear_leds(led);
             self.pulse_tick = self.pulse_tick.wrapping_add(1);
             return;
         }
 
+        path = 5;
+        Self::log_path(path);
         let theme = self.theme;
         let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
         for (i, px) in frame.iter_mut().enumerate() {
@@ -406,5 +424,23 @@ impl IdleAnimator {
         write_idle_frame(led, &frame, breath);
         self.color_phase = self.color_phase.wrapping_add(1);
         self.pulse_tick = self.pulse_tick.wrapping_add(1);
+    }
+
+    fn log_path(path: u8) {
+        static LAST: AtomicU8 = AtomicU8::new(255);
+        let prev = LAST.load(Ordering::Relaxed);
+        if prev != path {
+            LAST.store(path, Ordering::Relaxed);
+            let name = match path {
+                0 => "cs2_flash",
+                1 => "cs2_bomb",
+                2 => "cs2_smoke",
+                3 => "music",
+                4 => "suppress_idle→CLEAR",
+                5 => "idle_theme",
+                _ => "?",
+            };
+            esp_println::println!("[idle] render path → {name}");
+        }
     }
 }
