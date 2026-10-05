@@ -33,7 +33,7 @@ log = "0.4"
 esp-storage = { version = "0.5.0", features = ["esp32c3", "storage", "nor-flash"] }
 embedded-storage = "0.3"
 # WiFi deps — only pulled when `wifi` feature is enabled
-esp-wifi = { version = "0.13.0", features = ["esp32c3", "wifi", "phy-enable-us"], optional = true }
+esp-wifi = { version = "0.13.0", features = ["esp32c3", "wifi", "phy-enable-usb"], optional = true }
 embassy-net = { version = "0.7.0", features = ["udp", "dhcpv4"], optional = true }
 smoltcp = { version = "0.12", default-features = false, features = ["socket-udp", "proto-ipv4"], optional = true }
 
