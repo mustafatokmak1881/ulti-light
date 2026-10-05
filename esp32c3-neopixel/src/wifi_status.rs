@@ -18,6 +18,7 @@ use crate::led_io::write_frame;
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WifiLedPhase {
+    #[allow(dead_code)]
     Idle = 0,
     CredRx = 1,
     Connecting = 2,
