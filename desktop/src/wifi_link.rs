@@ -1,38 +1,48 @@
 //! WiFi UDP transport — fire-and-forget music frames + reliable commands.
 //!
-//! Broadcasts music frames to the subnet (low latency, no connection setup).
-//! Commands (brightness, theme, idle) are sent as unicast to every known device
-//! for reliability.
-//!
-//! Discovery: listens for mDNS `_ulti-light._udp.local.` advertisements and
-//! remembers every ESP that announces itself. Falls back to subnet broadcast
-//! when no device is yet discovered.
+//! Discovery: ESPs broadcast `ULTI-HERE <mode>` to UDP 42425 every ~3s.
+//! Mode is one of: idle | music | game.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
 
 /// UDP port every Ulti Light firmware listens on.
 pub const ULTI_LIGHT_PORT: u16 = 42424;
-/// Broadcast address for music frames when no device has announced itself yet.
 const SUBNET_BROADCAST: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
+/// Drop devices that stop announcing (3s interval → miss a few).
+const STALE_SECS: u64 = 12;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WifiDeviceInfo {
+    pub ip: String,
+    pub port: u16,
+    /// idle | music | game
+    pub activity: String,
+    pub http_url: String,
+}
+
+#[derive(Clone)]
+struct TrackedDevice {
+    activity: String,
+    last_seen: Instant,
+}
 
 #[derive(Clone)]
 pub struct WifiLink {
     socket: Arc<UdpSocket>,
-    devices: Arc<Mutex<HashSet<IpAddr>>>,
+    devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>>,
     connected: Arc<AtomicBool>,
     count: Arc<AtomicUsize>,
     active: Arc<AtomicBool>,
 }
 
 impl WifiLink {
-    /// Start the WiFi UDP transport.
-    /// Spawns a background thread that periodically announces discovery
-    /// and tracks devices via mDNS (future) or explicit registration.
     pub fn start() -> Self {
         let socket = UdpSocket::bind("0.0.0.0:0")
             .expect("[wifi] UDP socket bind failed — ensure a network interface is up");
@@ -44,12 +54,12 @@ impl WifiLink {
             .expect("[wifi] set_nonblocking failed");
 
         let socket = Arc::new(socket);
-        let devices: Arc<Mutex<HashSet<IpAddr>>> = Arc::new(Mutex::new(HashSet::new()));
+        let devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         let connected = Arc::new(AtomicBool::new(false));
         let count = Arc::new(AtomicUsize::new(0));
         let active = Arc::new(AtomicBool::new(true));
 
-        // Receiver thread: listens for "ULTI-HERE" announcements from ESPs
         {
             let devices = devices.clone();
             let connected = connected.clone();
@@ -73,17 +83,52 @@ impl WifiLink {
                         match listen.recv_from(&mut buf) {
                             Ok((n, addr)) => {
                                 if n >= 9 && &buf[..9] == b"ULTI-HERE" {
+                                    let rest = std::str::from_utf8(&buf[9..n])
+                                        .unwrap_or("")
+                                        .trim();
+                                    let activity = if rest.is_empty() {
+                                        "idle".to_string()
+                                    } else {
+                                        // " idle" or " music" etc.
+                                        rest.trim().to_lowercase()
+                                    };
+                                    let activity = match activity.as_str() {
+                                        "music" | "game" | "idle" => activity,
+                                        _ => "idle".to_string(),
+                                    };
+                                    let ip = addr.ip();
                                     if let Ok(mut d) = devices.lock() {
-                                        let ip = addr.ip();
-                                        if d.insert(ip) {
-                                            eprintln!("[wifi] device discovered: {ip}");
-                                            count.store(d.len(), Ordering::Relaxed);
-                                            connected.store(true, Ordering::Relaxed);
+                                        let is_new = !d.contains_key(&ip);
+                                        d.insert(
+                                            ip,
+                                            TrackedDevice {
+                                                activity: activity.clone(),
+                                                last_seen: Instant::now(),
+                                            },
+                                        );
+                                        // prune stale
+                                        d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
+                                        count.store(d.len(), Ordering::Relaxed);
+                                        connected.store(!d.is_empty(), Ordering::Relaxed);
+                                        if is_new {
+                                            eprintln!(
+                                                "[wifi] device discovered: {ip} activity={activity}"
+                                            );
                                         }
                                     }
                                 }
                             }
-                            Err(_) => {}
+                            Err(_) => {
+                                // timeout — prune stale
+                                if let Ok(mut d) = devices.lock() {
+                                    let before = d.len();
+                                    d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
+                                    if d.len() != before {
+                                        count.store(d.len(), Ordering::Relaxed);
+                                        connected.store(!d.is_empty(), Ordering::Relaxed);
+                                    }
+                                }
+                            }
                         }
                     }
                 })
@@ -99,14 +144,17 @@ impl WifiLink {
         }
     }
 
-    /// Manually register a device IP (e.g. from a UI input or config file).
     pub fn add_device(&self, ip: IpAddr) {
         if let Ok(mut d) = self.devices.lock() {
-            if d.insert(ip) {
-                eprintln!("[wifi] device registered manually: {ip}");
-                self.count.store(d.len(), Ordering::Relaxed);
-                self.connected.store(true, Ordering::Relaxed);
-            }
+            d.insert(
+                ip,
+                TrackedDevice {
+                    activity: "idle".into(),
+                    last_seen: Instant::now(),
+                },
+            );
+            self.count.store(d.len(), Ordering::Relaxed);
+            self.connected.store(true, Ordering::Relaxed);
         }
     }
 
@@ -118,12 +166,29 @@ impl WifiLink {
         self.count.load(Ordering::Relaxed)
     }
 
-    /// Snapshot of discovered device IPs (from ULTI-HERE on :42425).
     pub fn device_ips(&self) -> Vec<IpAddr> {
         self.devices
             .lock()
-            .map(|d| d.iter().copied().collect())
+            .map(|d| d.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    /// Live list for UI: IP, UDP port, activity, HTTP link.
+    pub fn device_infos(&self) -> Vec<WifiDeviceInfo> {
+        let Ok(d) = self.devices.lock() else {
+            return Vec::new();
+        };
+        let mut list: Vec<WifiDeviceInfo> = d
+            .iter()
+            .map(|(ip, t)| WifiDeviceInfo {
+                ip: ip.to_string(),
+                port: ULTI_LIGHT_PORT,
+                activity: t.activity.clone(),
+                http_url: format!("http://{ip}/"),
+            })
+            .collect();
+        list.sort_by(|a, b| a.ip.cmp(&b.ip));
+        list
     }
 
     pub fn is_active(&self) -> bool {
@@ -134,9 +199,6 @@ impl WifiLink {
         self.active.store(on, Ordering::Relaxed);
     }
 
-    /// Send a raw payload. Music frames (0x02 0x4D …) are broadcast to the subnet
-    /// so every Ulti Light sees them simultaneously. Everything else is unicast
-    /// to every known device for reliability.
     pub fn send_raw(&self, data: &[u8]) -> bool {
         if !self.active.load(Ordering::Relaxed) || data.is_empty() {
             return false;
@@ -145,29 +207,25 @@ impl WifiLink {
         let mut sent_any = false;
 
         if is_music {
-            // Music: broadcast — every device gets it at the same instant.
             let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
             if self.socket.send_to(data, target).is_ok() {
                 sent_any = true;
             }
-            // Also unicast to every known device (in case broadcast is filtered)
             if let Ok(d) = self.devices.lock() {
-                for ip in d.iter() {
+                for ip in d.keys() {
                     let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
                     let _ = self.socket.send_to(data, target);
                 }
             }
         } else {
-            // Reliable commands: unicast to every known device
             if let Ok(d) = self.devices.lock() {
-                for ip in d.iter() {
+                for ip in d.keys() {
                     let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
                     if self.socket.send_to(data, target).is_ok() {
                         sent_any = true;
                     }
                 }
             }
-            // If no devices known, broadcast as fallback
             if !sent_any {
                 let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
                 if self.socket.send_to(data, target).is_ok() {

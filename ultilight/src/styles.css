@@ -689,3 +689,39 @@ h1 {
   margin-left: 0.35rem;
   font-size: 0.75rem;
 }
+
+
+.activity-badge {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+.activity-badge.act-idle {
+  background: rgba(156, 163, 175, 0.2);
+  color: #d1d5db;
+}
+.activity-badge.act-music {
+  background: rgba(167, 139, 250, 0.25);
+  color: #c4b5fd;
+}
+.activity-badge.act-game {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+.wifi-count-row {
+  margin-bottom: 0.35rem !important;
+  color: #e8eaed;
+  font-size: 0.85rem;
+}
+.wifi-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.35rem;
+}

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::ble_link::{BleLink, BlePhase};
 use crate::serial_link::AutoSerialPort;
-use crate::wifi_link::WifiLink;
+use crate::wifi_link::{WifiDeviceInfo, WifiLink};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,8 +58,10 @@ pub struct DeviceLinkStatus {
     pub ble_phase: BlePhaseDto,
     pub wifi_connected: bool,
     pub wifi_count: u32,
-    /// e.g. "192.168.1.42:42424" for each discovered ESP
+    /// Legacy string list "ip:port"
     pub wifi_devices: Vec<String>,
+    /// Live per-device status (IP, activity, HTTP URL).
+    pub wifi_device_infos: Vec<WifiDeviceInfo>,
 }
 
 #[derive(Clone)]
@@ -148,6 +150,7 @@ impl LinkHub {
                 .into_iter()
                 .map(|ip| format!("{ip}:{}", crate::wifi_link::ULTI_LIGHT_PORT))
                 .collect(),
+            wifi_device_infos: self.wifi.device_infos(),
         }
     }
 

@@ -186,23 +186,59 @@ function usbConnectionLabel(status) {
 }
 
 
+function activityBadge(activity) {
+  const a = String(activity || "idle").toLowerCase();
+  const label =
+    a === "music" ? "Music" : a === "game" ? "Game" : "Idle";
+  const cls =
+    a === "music" ? "act-music" : a === "game" ? "act-game" : "act-idle";
+  return `<span class="activity-badge ${cls}">${label}</span>`;
+}
+
 function renderWifiDevices(status) {
-  const devices = status?.wifi_devices ?? [];
+  const infos = status?.wifi_device_infos ?? [];
+  const legacy = status?.wifi_devices ?? [];
   if (!wifiDeviceList || !wifiDeviceItems) return;
+
+  const devices =
+    infos.length > 0
+      ? infos
+      : legacy.map((entry) => {
+          const ip = String(entry).split(":")[0];
+          const port = String(entry).includes(":")
+            ? String(entry).split(":")[1]
+            : "42424";
+          return {
+            ip,
+            port: Number(port) || 42424,
+            activity: "idle",
+            http_url: `http://${ip}/`,
+          };
+        });
+
   if (!devices.length) {
     wifiDeviceList.hidden = true;
     wifiDeviceItems.innerHTML = "";
     return;
   }
   wifiDeviceList.hidden = false;
-  wifiDeviceItems.innerHTML = devices
-    .map((entry) => {
-      const ip = String(entry).split(":")[0];
-      const port = String(entry).includes(":") ? String(entry).split(":")[1] : "42424";
-      const href = `http://${ip}/`;
-      return `<li><a href="${href}" target="_blank" rel="noopener">${ip}</a><span class="port-tag">UDP :${port} · HTTP :80</span></li>`;
-    })
-    .join("");
+  const countLabel =
+    devices.length === 1 ? "1 UltiLight" : `${devices.length} UltiLight`;
+  wifiDeviceItems.innerHTML =
+    `<li class="wifi-count-row"><strong>${countLabel}</strong> connected</li>` +
+    devices
+      .map((d) => {
+        const ip = d.ip || "?";
+        const port = d.port || 42424;
+        const href = d.http_url || `http://${ip}/`;
+        const act = d.activity || "idle";
+        return `<li class="wifi-device-row">
+          <a href="${href}" target="_blank" rel="noopener">${ip}</a>
+          ${activityBadge(act)}
+          <span class="port-tag">UDP :${port} · HTTP :80</span>
+        </li>`;
+      })
+      .join("");
 }
 
 function wifiConnectionLabel(status) {
@@ -212,8 +248,8 @@ function wifiConnectionLabel(status) {
     transport = "none",
   } = status ?? {};
   if (wifiConnected && wifiCount > 0) {
-    const n = wifiCount === 1 ? "1 device" : `${wifiCount} devices`;
-    return { text: `Connected — ${n}`, tone: "ok" };
+    const n = wifiCount === 1 ? "1 UltiLight" : `${wifiCount} UltiLight`;
+    return { text: `Online · ${n}`, tone: "ok" };
   }
   if (transport === "wifi") {
     return { text: "Connected", tone: "ok" };

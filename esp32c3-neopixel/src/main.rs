@@ -26,6 +26,8 @@ mod timing;
 mod usb_tx;
 mod wifi_creds;
 mod wifi_status;
+mod device_activity;
+mod ulti_log;
 mod http_info;
 mod ws2812_rmt;
 mod wifi_udp;
@@ -92,38 +94,50 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    println!("[neopixel] ULTI-LIGHT | USB + BLE + WiFi-seq | ws2812 v1-timing | tag=2026-10-06-ble-hardened");
+    crate::ulti_log::stage("boot", "ULTI-LIGHT start (USB+BLE+WiFi)");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE + WiFi | tag=2026-10-06-stage-log");
 
+    crate::ulti_log::stage("boot", "init RMT + GPIO21 NeoPixel");
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
     let mut led = Ws2812Strip::<{ buffer_size(LED_COUNT) }>::new(rmt.channel0, peripherals.GPIO21)
         .expect("led");
+    crate::ulti_log::ok("boot", "LED strip ready");
 
     clear_leds(&mut led);
     Timer::after_millis(2).await;
     clear_leds(&mut led);
+    crate::ulti_log::stage("boot", "LED sanity (R→G→B)");
     boot_led_sanity(&mut led).await;
+    crate::ulti_log::ok("boot", "LED sanity done");
 
+    crate::ulti_log::stage("boot", "load settings + wifi_creds from flash");
     crate::settings::load_at_boot();
     crate::wifi_creds::load_at_boot();
+    crate::ulti_log::ok("boot", "flash load done");
 
     let mut boot_idle = IdleAnimator::new();
     boot_idle.set_theme(crate::settings::saved_theme());
     boot_idle.render(&mut led);
+    crate::ulti_log::stage("boot", "idle theme painted");
 
+    crate::ulti_log::stage("boot", "open USB Serial-JTAG");
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     usb_tx::write_boot_banner(&mut serial);
     let (mut usb_rx, mut usb_tx) = serial.split();
+    crate::ulti_log::ok("boot", "USB ready");
 
-    ble_trace::stage("main: USB ready, starting BLE + WiFi");
-
+    ble_trace::stage("main: starting BLE connector");
+    crate::ulti_log::stage("ble", "BleConnector::new …");
     let bluetooth = peripherals.BT;
     let connector = match BleConnector::new(bluetooth, Default::default()) {
         Ok(c) => {
             ble_trace::ok("main: BleConnector::new succeeded");
+            crate::ulti_log::ok("ble", "BleConnector ok");
             c
         }
         Err(e) => {
             ble_trace::fail("main: BleConnector::new FAILED — BLE will not work");
+            crate::ulti_log::fail("ble", "BleConnector failed — USB-only loop");
             println!("[ble][fail] BleConnector error: {:?}", e);
             loop {
                 idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
@@ -131,16 +145,19 @@ async fn main(_spawner: Spawner) {
         }
     };
 
-    // WiFi: esp-radio 0.18 — `new(WIFI, config)` only (no separate radio init).
+    // Critical: WiFi init often crashes if radio coex is unhappy — log both sides.
+    crate::ulti_log::stage("wifi", "esp_radio::wifi::new … (if silent after this → panic/reboot)");
     let (wifi_controller, wifi_interfaces) =
         match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
             Ok(x) => {
-                println!("[wifi] controller created");
+                crate::ulti_log::ok("wifi", "wifi::new ok — controller + station iface");
                 x
             }
             Err(e) => {
-                println!("[wifi] wifi::new failed: {:?}", e);
+                crate::ulti_log::fail("wifi", "wifi::new failed — BLE+USB only");
+                println!("[wifi] wifi::new error: {:?}", e);
                 crate::wifi_status::signal_fail();
+                crate::ulti_log::stage("run", "join(device_loop, ble) without WiFi");
                 join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
                 return;
             }
@@ -149,8 +166,7 @@ async fn main(_spawner: Spawner) {
     use esp_hal::rng::Rng;
     let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-
-    println!("[wifi] joining device_loop + BLE + WiFi UDP");
+    crate::ulti_log::stage("run", "join(device_loop + BLE + WiFi UDP+HTTP)");
     crate::wifi_status::signal_connecting();
 
     join(
@@ -161,6 +177,7 @@ async fn main(_spawner: Spawner) {
         crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
     )
     .await;
+    crate::ulti_log::warn("run", "join returned (unexpected)");
 }
 
 async fn boot_led_sanity<W>(led: &mut W)
@@ -240,6 +257,8 @@ where
     let delay = Delay::new();
     idle.render(led);
     ble_trace::ok("main: device_loop started (USB + BLE RX)");
+    crate::ulti_log::ok("loop", "device_loop entered");
+    let mut hb: u32 = 0;
 
     loop {
         while let Ok(byte) = ble_nus::BLE_RX.try_receive() {
@@ -272,6 +291,15 @@ where
             );
         }
 
+        // Publish activity for ULTI-HERE / HTTP status page.
+        if idle.is_music_active() {
+            crate::device_activity::set(crate::device_activity::Activity::Music);
+        } else if crate::idle_effect::suppress_idle() {
+            crate::device_activity::set(crate::device_activity::Activity::Game);
+        } else {
+            crate::device_activity::set(crate::device_activity::Activity::Idle);
+        }
+
         // WiFi / provision status overrides idle so the user can "read" the device.
         if !crate::wifi_status::render_overlay(led) {
             idle.render(led);
@@ -283,6 +311,18 @@ where
             IDLE_TICK_MS
         };
         Timer::after_millis(tick_ms as u64).await;
+        hb = hb.wrapping_add(1);
+        // ~ every 50 idle ticks (~3–4s) print a heartbeat so we know we're alive
+        if hb % 50 == 0 {
+            crate::ulti_log::stage(
+                "loop",
+                match crate::device_activity::get() {
+                    crate::device_activity::Activity::Music => "heartbeat activity=music",
+                    crate::device_activity::Activity::Game => "heartbeat activity=game",
+                    crate::device_activity::Activity::Idle => "heartbeat activity=idle",
+                },
+            );
+        }
     }
 }
 

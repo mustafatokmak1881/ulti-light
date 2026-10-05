@@ -18,7 +18,6 @@ pub const ULTI_LIGHT_PORT: u16 = 42424;
 const ANNOUNCE_PORT: u16 = ULTI_LIGHT_PORT + 1;
 const ANNOUNCE_INTERVAL_SECS: u64 = 3;
 const UDP_RX_BUF: usize = 512;
-const ANNOUNCE_PAYLOAD: &[u8] = b"ULTI-HERE";
 
 static RX_META: StaticCell<[PacketMetadata; 8]> = StaticCell::new();
 static RX_BUF: StaticCell<[u8; UDP_RX_BUF]> = StaticCell::new();
@@ -32,6 +31,7 @@ pub async fn run_wifi_udp(
     station: Interface<'static>,
     seed: u64,
 ) {
+    crate::ulti_log::stage("wifi", "run_wifi_udp entered");
     println!("[wifi] STA + UDP (esp-radio 0.18)");
 
     let net_config = NetConfig::dhcpv4(Default::default());
@@ -56,6 +56,7 @@ pub async fn run_wifi_udp(
 async fn wifi_controller_task(controller: &mut WifiController<'static>) {
     loop {
         if crate::wifi_creds::take_apply() {
+            crate::ulti_log::stage("wifi", "WAPPLY — disconnect + reconnect");
             println!("[wifi] credentials updated — disconnect + reconnect");
             let _ = controller.disconnect_async().await;
             Timer::after(Duration::from_millis(400)).await;
@@ -65,6 +66,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
         let mut ssid = heapless::String::<32>::new();
         let mut pass = heapless::String::<64>::new();
         crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
+        crate::ulti_log::stage("wifi", "STA connect attempt");
         println!("[wifi] connecting to SSID: {}", ssid.as_str());
         crate::wifi_status::signal_connecting();
 
@@ -73,6 +75,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             .with_password(String::from(pass.as_str()));
 
         if let Err(e) = controller.set_config(&WifiConfig::Station(station_cfg)) {
+            crate::ulti_log::fail("wifi", "set_config failed");
             println!("[wifi] set_config failed: {:?}", e);
             crate::wifi_status::signal_fail();
             Timer::after(Duration::from_secs(2)).await;
@@ -81,6 +84,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
 
         match controller.connect_async().await {
             Ok(_info) => {
+                crate::ulti_log::ok("wifi", "STA connected");
                 println!("[wifi] connected to {}", ssid.as_str());
                 crate::wifi_status::signal_ok();
                 // Remember last successful join for next power-cycle.
@@ -111,6 +115,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                 }
             }
             Err(e) => {
+                crate::ulti_log::fail("wifi", "connect_async failed");
                 println!("[wifi] connect failed: {:?}", e);
                 crate::wifi_status::signal_fail();
                 Timer::after(Duration::from_secs(3)).await;
@@ -124,6 +129,7 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
         if stack.is_link_up() {
             if let Some(cfg) = stack.config_v4() {
                 let o = cfg.address.address().octets();
+                crate::ulti_log::ok("wifi", "DHCP got IP");
                 println!("[wifi] got IP: {}.{}.{}.{}", o[0], o[1], o[2], o[3]);
                 crate::wifi_status::signal_ok();
                 break;
@@ -143,6 +149,7 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
         crate::wifi_status::signal_fail();
         return;
     }
+    crate::ulti_log::ok("udp", "listening 42424 + announce 42425");
     println!("[wifi] UDP listening on {}", ULTI_LIGHT_PORT);
 
     let mut buf = [0u8; 256];
@@ -151,8 +158,14 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
     loop {
         if last_announce.elapsed().as_secs() >= ANNOUNCE_INTERVAL_SECS {
             if stack.config_v4().is_some() {
+                // "ULTI-HERE idle|music|game" — PC parses mode for live status.
+                let mut payload: heapless::String<32> = heapless::String::new();
+                let _ = core::fmt::Write::write_fmt(
+                    &mut payload,
+                    format_args!("ULTI-HERE {}", crate::device_activity::name()),
+                );
                 let dest = IpEndpoint::new(Ipv4Address::BROADCAST.into(), ANNOUNCE_PORT);
-                let _ = socket.send_to(ANNOUNCE_PAYLOAD, dest).await;
+                let _ = socket.send_to(payload.as_bytes(), dest).await;
             }
             last_announce = embassy_time::Instant::now();
         }

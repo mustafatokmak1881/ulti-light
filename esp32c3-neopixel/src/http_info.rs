@@ -27,6 +27,7 @@ pub async fn run_http(stack: Stack<'_>) {
 
     if let Some(cfg) = stack.config_v4() {
         let o = cfg.address.address().octets();
+        crate::ulti_log::ok("http", "status server listening");
         println!(
             "[http] open http://{}.{}.{}.{}:{}/ for status",
             o[0], o[1], o[2], o[3], HTTP_PORT
@@ -93,6 +94,7 @@ pub async fn run_http(stack: Stack<'_>) {
 
 fn write_body(out: &mut String<900>, stack: Stack<'_>) -> core::fmt::Result {
     let phase = crate::wifi_status::phase_name();
+    let activity = crate::device_activity::name();
     let mut ip = String::<24>::new();
     if let Some(cfg) = stack.config_v4() {
         let o = cfg.address.address().octets();
@@ -124,6 +126,7 @@ code{{background:#1f2937;padding:.15rem .4rem;border-radius:4px}}</style></head>
 <tr><td class=muted>UDP music</td><td><code>{}:42424</code></td></tr>\
 <tr><td class=muted>Announce</td><td><code>ULTI-HERE → :42425</code></td></tr>\
 <tr><td class=muted>WiFi SSID</td><td><code>{}</code></td></tr>\
+<tr><td class=muted>Activity</td><td><code>{}</code></td></tr>\
 <tr><td class=muted>WiFi phase</td><td class={}><code>{}</code></td></tr>\
 <tr><td class=muted>Link</td><td class={}><code>{}</code></td></tr>\
 </table>\
@@ -135,6 +138,7 @@ Music/commands arrive on UDP 42424.</p>\
         HTTP_PORT,
         ip.as_str(),
         ssid.as_str(),
+        activity,
         if phase == "ok" {
             "ok"
         } else if phase == "fail" {
