@@ -153,8 +153,9 @@ fn device_send_err(transport: TransportKind) -> String {
             "Could not send to the ESP32. Check the USB connection.".into()
         }
         TransportKind::Ble => "Could not send to the ESP32. Check the Bluetooth connection.".into(),
+        TransportKind::Wifi => "Could not send to the ESP32. Check WiFi — is the device on the same network?".into(),
         TransportKind::None => {
-            "Device not connected. Plug in USB or pair Ulti Light over Bluetooth.".into()
+            "Device not connected. Use USB, Bluetooth, or WiFi (same network as Ulti Light).".into()
         }
     }
 }
@@ -310,7 +311,8 @@ fn transport_label(kind: TransportKind) -> &'static str {
     match kind {
         TransportKind::Usb => "USB",
         TransportKind::Ble => "Bluetooth",
-        TransportKind::Both => "USB+Bluetooth",
+        TransportKind::Wifi => "WiFi",
+        TransportKind::Both => "multi",
         TransportKind::None => "none",
     }
 }
