@@ -90,7 +90,8 @@ where
         return false;
     }
 
-    let t = ANIM.fetch_add(1, Ordering::Relaxed);
+    let t = ANIM.load(Ordering::Relaxed);
+    ANIM.store(t.wrapping_add(1), Ordering::Relaxed);
     let mut frame = [RGB8::new(0, 0, 0); LED_COUNT];
 
     match phase_u {

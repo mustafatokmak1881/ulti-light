@@ -110,22 +110,7 @@ async fn main(_spawner: Spawner) {
     usb_tx::write_boot_banner(&mut serial);
     let (mut usb_rx, mut usb_tx) = serial.split();
 
-    ble_trace::stage("main: USB ready, starting radio (BLE + WiFi)");
-
-    // Shared radio controller — required before WiFi; BLE connector uses the same stack.
-    static RADIO: static_cell::StaticCell<esp_radio::Controller<'static>> =
-        static_cell::StaticCell::new();
-    let radio = match esp_radio::init() {
-        Ok(r) => RADIO.init(r),
-        Err(e) => {
-            println!("[radio] esp_radio::init failed: {:?}", e);
-            crate::wifi_status::signal_fail();
-            loop {
-                idle_render_usb_only(&mut led, &mut usb_rx, &mut usb_tx).await;
-            }
-        }
-    };
-    println!("[radio] esp_radio::init ok");
+    ble_trace::stage("main: USB ready, starting BLE + WiFi");
 
     let bluetooth = peripherals.BT;
     let connector = match BleConnector::new(bluetooth, Default::default()) {
@@ -142,24 +127,26 @@ async fn main(_spawner: Spawner) {
         }
     };
 
-    // WiFi STA interface (coexists with BLE on C3 when `coex` blobs allow it).
+    // WiFi: esp-radio 0.18 — `new(WIFI, config)` only (no separate radio init).
     let (wifi_controller, wifi_interfaces) =
-        match esp_radio::wifi::new(radio, peripherals.WIFI, Default::default()) {
-            Ok(x) => x,
+        match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
+            Ok(x) => {
+                println!("[wifi] controller created");
+                x
+            }
             Err(e) => {
-                println!("[wifi] esp_radio::wifi::new failed: {:?}", e);
+                println!("[wifi] wifi::new failed: {:?}", e);
                 crate::wifi_status::signal_fail();
-                // Continue with BLE+USB only
                 join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
                 return;
             }
         };
 
     use esp_hal::rng::Rng;
-    let mut rng = Rng::new(peripherals.RNG);
+    let mut rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
-    println!("[wifi] stack created — joining device_loop + BLE + WiFi UDP");
+    println!("[wifi] joining device_loop + BLE + WiFi UDP");
     crate::wifi_status::signal_connecting();
 
     join(
@@ -167,10 +154,10 @@ async fn main(_spawner: Spawner) {
             device_loop(&mut led, &mut usb_rx, &mut usb_tx),
             ble_nus::run(connector),
         ),
-        crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.sta, seed),
+        crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
     )
     .await;
-}
+}}
 
 async fn boot_led_sanity<W>(led: &mut W)
 where
