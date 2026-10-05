@@ -1,5 +1,7 @@
 //! Tiny HTTP status page on TCP port 80.
 //! Browser: http://<device-ip>/  → device info (IP, UDP port, WiFi phase, name).
+//!
+//! Uses TcpSocket inherent `read_with` / `write_with` (no embedded-io-async version pin).
 
 use core::fmt::Write as _;
 
@@ -46,8 +48,15 @@ pub async fn run_http(stack: Stack<'_>) {
             }
         }
 
+        // Drain a bit of the request (path ignored — one page only).
         let mut req = [0u8; 128];
-        let _ = embedded_io_async::Read::read(&mut socket, &mut req).await;
+        let _ = socket
+            .read_with(|buf| {
+                let n = buf.len().min(req.len());
+                req[..n].copy_from_slice(&buf[..n]);
+                (n, n)
+            })
+            .await;
 
         let mut body: String<900> = String::new();
         let _ = write_body(&mut body, stack);
@@ -60,8 +69,22 @@ pub async fn run_http(stack: Stack<'_>) {
             body.as_str()
         );
 
-        let _ = embedded_io_async::Write::write_all(&mut socket, resp.as_bytes()).await;
-        let _ = embedded_io_async::Write::flush(&mut socket).await;
+        let bytes = resp.as_bytes();
+        let mut sent = 0usize;
+        while sent < bytes.len() {
+            match socket
+                .write_with(|buf| {
+                    let n = buf.len().min(bytes.len() - sent);
+                    buf[..n].copy_from_slice(&bytes[sent..sent + n]);
+                    (n, n)
+                })
+                .await
+            {
+                Ok(n) => sent += n,
+                Err(_) => break,
+            }
+        }
+
         socket.close();
         Timer::after(Duration::from_millis(30)).await;
         socket.abort();
@@ -75,13 +98,13 @@ fn write_body(out: &mut String<900>, stack: Stack<'_>) -> core::fmt::Result {
         let o = cfg.address.address().octets();
         let _ = write!(&mut ip, "{}.{}.{}.{}", o[0], o[1], o[2], o[3]);
     } else {
-        let _ = out.push_str("no-ip");
+        let _ = ip.push_str("no-ip");
     }
 
     let mut ssid = heapless::String::<32>::new();
     let mut pass = heapless::String::<64>::new();
     crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
-    let _ = pass; // don't leak password
+    let _ = pass;
 
     write!(
         out,
@@ -112,7 +135,13 @@ Music/commands arrive on UDP 42424.</p>\
         HTTP_PORT,
         ip.as_str(),
         ssid.as_str(),
-        if phase == "ok" { "ok" } else if phase == "fail" { "bad" } else { "muted" },
+        if phase == "ok" {
+            "ok"
+        } else if phase == "fail" {
+            "bad"
+        } else {
+            "muted"
+        },
         phase,
         if stack.is_link_up() { "ok" } else { "bad" },
         if stack.is_link_up() { "up" } else { "down" },

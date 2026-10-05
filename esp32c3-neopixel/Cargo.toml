@@ -25,7 +25,6 @@ smart-leds = "0.4.0"
 rgb = "0.8.52"
 fugit = "0.3.9"
 embedded-io = "0.6.1"
-embedded-io-async = "0.6"
 nb = "1.1.0"
 log = "0.4"
 esp-storage = { version = "0.5.0", features = ["esp32c3", "storage", "nor-flash"] }
