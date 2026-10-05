@@ -33,6 +33,11 @@
           <span class="connection-state" id="ble-connection-state">…</span>
           <button type="button" class="link-btn" id="ble-connect-btn">Scan</button>
         </div>
+        <div class="wifi-device-list" id="wifi-device-list" hidden>
+          <div class="connection-label" style="margin-bottom:0.35rem">Discovered devices</div>
+          <ul id="wifi-device-items" class="wifi-device-items"></ul>
+          <p class="muted" style="font-size:0.8rem;margin:0.35rem 0 0">Click IP → status page in browser (HTTP :80). UDP music :42424</p>
+        </div>
         <div class="wifi-provision" id="wifi-provision">
           <label class="field-row" for="wifi-ssid">
             <span class="section-label">WiFi SSID</span>

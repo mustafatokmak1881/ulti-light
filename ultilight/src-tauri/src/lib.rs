@@ -57,6 +57,8 @@ struct DeviceStatus {
     ble_phase: BlePhaseDto,
     wifi_connected: bool,
     wifi_count: u32,
+    /// "ip:42424" entries for each WiFi-discovered ESP
+    wifi_devices: Vec<String>,
 }
 
 impl From<DeviceLinkStatus> for DeviceStatus {
@@ -70,6 +72,7 @@ impl From<DeviceLinkStatus> for DeviceStatus {
             ble_phase: s.ble_phase,
             wifi_connected: s.wifi_connected,
             wifi_count: s.wifi_count,
+            wifi_devices: s.wifi_devices,
         }
     }
 }

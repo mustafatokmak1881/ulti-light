@@ -58,6 +58,17 @@ pub fn signal_fail() {
     set_phase(WifiLedPhase::Fail, 5000);
 }
 
+/// Human-readable phase for HTTP status page.
+pub fn phase_name() -> &'static str {
+    match PHASE.load(Ordering::SeqCst) {
+        1 => "cred_rx",
+        2 => "connecting",
+        3 => "ok",
+        4 => "fail",
+        _ => "idle",
+    }
+}
+
 /// Paint status overlay. `true` = skip normal idle/music for this frame.
 pub fn render_overlay<W>(led: &mut W) -> bool
 where

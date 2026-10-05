@@ -24,7 +24,7 @@ static RX_META: StaticCell<[PacketMetadata; 8]> = StaticCell::new();
 static RX_BUF: StaticCell<[u8; UDP_RX_BUF]> = StaticCell::new();
 static TX_META: StaticCell<[PacketMetadata; 4]> = StaticCell::new();
 static TX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-static RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
+static RESOURCES: StaticCell<StackResources<8>> = StaticCell::new();
 
 /// Run WiFi STA + UDP forever.
 pub async fn run_wifi_udp(
@@ -42,10 +42,13 @@ pub async fn run_wifi_udp(
         seed,
     );
 
-    embassy_futures::join::join3(
+    embassy_futures::join::join(
         runner.run(),
-        wifi_controller_task(&mut controller),
-        udp_task(stack),
+        embassy_futures::join::join3(
+            wifi_controller_task(&mut controller),
+            udp_task(stack),
+            crate::http_info::run_http(stack),
+        ),
     )
     .await;
 }
@@ -80,6 +83,8 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             Ok(_info) => {
                 println!("[wifi] connected to {}", ssid.as_str());
                 crate::wifi_status::signal_ok();
+                // Remember last successful join for next power-cycle.
+                crate::wifi_creds::save_to_flash();
                 // Stay here until disconnect or new credentials.
                 loop {
                     if crate::wifi_creds::take_apply() {

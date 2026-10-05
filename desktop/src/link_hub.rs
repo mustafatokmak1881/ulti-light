@@ -58,6 +58,8 @@ pub struct DeviceLinkStatus {
     pub ble_phase: BlePhaseDto,
     pub wifi_connected: bool,
     pub wifi_count: u32,
+    /// e.g. "192.168.1.42:42424" for each discovered ESP
+    pub wifi_devices: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,12 @@ impl LinkHub {
             ble_phase: self.ble.phase().into(),
             wifi_connected: self.wifi.is_connected(),
             wifi_count: self.wifi.device_count() as u32,
+            wifi_devices: self
+                .wifi
+                .device_ips()
+                .into_iter()
+                .map(|ip| format!("{ip}:{}", crate::wifi_link::ULTI_LIGHT_PORT))
+                .collect(),
         }
     }
 

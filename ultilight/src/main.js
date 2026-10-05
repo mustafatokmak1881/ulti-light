@@ -28,6 +28,8 @@ const wifiSsidInput = document.getElementById("wifi-ssid");
 const wifiPassInput = document.getElementById("wifi-pass");
 const wifiProvisionBtn = document.getElementById("wifi-provision-btn");
 const wifiProvisionMsg = document.getElementById("wifi-provision-msg");
+const wifiDeviceList = document.getElementById("wifi-device-list");
+const wifiDeviceItems = document.getElementById("wifi-device-items");
 const statusDot = document.getElementById("status-dot");
 const themeSelect = document.getElementById("theme-select");
 const themeSwatch = document.getElementById("theme-swatch");
@@ -184,6 +186,25 @@ function usbConnectionLabel(status) {
 }
 
 
+function renderWifiDevices(status) {
+  const devices = status?.wifi_devices ?? [];
+  if (!wifiDeviceList || !wifiDeviceItems) return;
+  if (!devices.length) {
+    wifiDeviceList.hidden = true;
+    wifiDeviceItems.innerHTML = "";
+    return;
+  }
+  wifiDeviceList.hidden = false;
+  wifiDeviceItems.innerHTML = devices
+    .map((entry) => {
+      const ip = String(entry).split(":")[0];
+      const port = String(entry).includes(":") ? String(entry).split(":")[1] : "42424";
+      const href = `http://${ip}/`;
+      return `<li><a href="${href}" target="_blank" rel="noopener">${ip}</a><span class="port-tag">UDP :${port} · HTTP :80</span></li>`;
+    })
+    .join("");
+}
+
 function wifiConnectionLabel(status) {
   const {
     wifi_connected: wifiConnected = false,
@@ -241,6 +262,7 @@ function syncConnectionPanel(status) {
   applyConnectionState(usbConnectionState, usbConnectionLabel(status));
   applyConnectionState(wifiConnectionState, wifiConnectionLabel(status));
   applyConnectionState(bleConnectionState, bleConnectionLabel(status));
+  renderWifiDevices(status);
 }
 
 function syncDeviceUi(status) {

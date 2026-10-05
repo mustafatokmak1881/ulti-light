@@ -26,6 +26,7 @@ mod timing;
 mod usb_tx;
 mod wifi_creds;
 mod wifi_status;
+mod http_info;
 mod ws2812_rmt;
 mod wifi_udp;
 
@@ -103,6 +104,7 @@ async fn main(_spawner: Spawner) {
     boot_led_sanity(&mut led).await;
 
     crate::settings::load_at_boot();
+    crate::wifi_creds::load_at_boot();
 
     let mut boot_idle = IdleAnimator::new();
     boot_idle.set_theme(crate::settings::saved_theme());

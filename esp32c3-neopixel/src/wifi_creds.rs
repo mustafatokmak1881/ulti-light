@@ -1,16 +1,29 @@
-//! Runtime WiFi credentials — set over BLE/USB (`WSSID` / `WPASS` / `WAPPLY`).
+//! WiFi credentials — RAM + flash (survives power-cycle).
 //!
-//! Defaults match a typical venue; host can push new values without reflashing.
+//! Load order at boot:
+//!   1. Flash sector (last successful WSSID/WPASS)
+//!   2. Compile-time venue default (GS5 / Evci1881?) only if flash empty
+//!
+//! BLE/USB `WSSID` / `WPASS` / `WAPPLY` updates RAM; **WAPPLY** also writes flash
+//! so the next boot reconnects without another BT provision.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use critical_section::Mutex;
-use heapless::String;
+use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_println::println;
+use esp_storage::FlashStorage;
+use heapless::String;
 
 const SSID_CAP: usize = 32;
 const PASS_CAP: usize = 64;
+
+/// Magic for WiFi blob (settings uses "ULS1" on the *last* sector).
+const MAGIC: [u8; 4] = *b"ULW1";
+const SECTOR: u32 = 4096;
+/// Fixed layout: magic(4) + ssid_len(1) + pass_len(1) + ssid(32) + pass(64) + checksum(1) = 103
+const BLOB_LEN: usize = 103;
 
 struct Creds {
     ssid: String<SSID_CAP>,
@@ -24,11 +37,127 @@ static CREDS: Mutex<RefCell<Creds>> = Mutex::new(RefCell::new(Creds {
 static SEEDED: AtomicBool = AtomicBool::new(false);
 static APPLY_REQ: AtomicBool = AtomicBool::new(false);
 
-fn ensure_defaults() {
+/// Second-to-last flash sector (last sector is used by `settings`).
+fn wifi_flash_addr(flash: &FlashStorage) -> Option<u32> {
+    let cap = flash.capacity();
+    if cap < SECTOR as usize * 3 {
+        return None;
+    }
+    Some((cap as u32).saturating_sub(SECTOR * 2))
+}
+
+fn checksum(bytes: &[u8]) -> u8 {
+    let mut x = 0u8;
+    for &b in bytes {
+        x ^= b;
+        x = x.wrapping_add(0x5A);
+    }
+    x
+}
+
+fn pack_blob(ssid: &str, pass: &str) -> [u8; BLOB_LEN] {
+    let mut buf = [0u8; BLOB_LEN];
+    buf[0..4].copy_from_slice(&MAGIC);
+    let sl = ssid.len().min(SSID_CAP);
+    let pl = pass.len().min(PASS_CAP);
+    buf[4] = sl as u8;
+    buf[5] = pl as u8;
+    buf[6..6 + sl].copy_from_slice(ssid.as_bytes());
+    buf[38..38 + pl].copy_from_slice(pass.as_bytes());
+    buf[BLOB_LEN - 1] = checksum(&buf[..BLOB_LEN - 1]);
+    buf
+}
+
+fn unpack_blob(buf: &[u8; BLOB_LEN]) -> Option<(String<SSID_CAP>, String<PASS_CAP>)> {
+    if buf[0..4] != MAGIC {
+        return None;
+    }
+    if checksum(&buf[..BLOB_LEN - 1]) != buf[BLOB_LEN - 1] {
+        return None;
+    }
+    let sl = buf[4] as usize;
+    let pl = buf[5] as usize;
+    if sl > SSID_CAP || pl > PASS_CAP {
+        return None;
+    }
+    let ssid_bytes = &buf[6..6 + sl];
+    let pass_bytes = &buf[38..38 + pl];
+    let ssid_str = core::str::from_utf8(ssid_bytes).ok()?;
+    let pass_str = core::str::from_utf8(pass_bytes).ok()?;
+    if ssid_str.is_empty() {
+        return None;
+    }
+    let mut ssid = String::new();
+    let mut pass = String::new();
+    let _ = ssid.push_str(ssid_str);
+    let _ = pass.push_str(pass_str);
+    Some((ssid, pass))
+}
+
+/// Write current RAM credentials to flash (best-effort).
+pub fn save_to_flash() {
+    let (ssid, pass) = critical_section::with(|cs| {
+        let g = CREDS.borrow(cs).borrow();
+        (g.ssid.clone(), g.pass.clone())
+    });
+    if ssid.is_empty() {
+        println!("[wifi-cred] skip flash save — empty SSID");
+        return;
+    }
+    let blob = pack_blob(ssid.as_str(), pass.as_str());
+    let mut flash = FlashStorage::new();
+    let Some(addr) = wifi_flash_addr(&flash) else {
+        println!("[wifi-cred] flash too small for WiFi blob");
+        return;
+    };
+    if flash.erase(addr, addr + SECTOR).is_err() {
+        println!("[wifi-cred] flash erase failed");
+        return;
+    }
+    if flash.write(addr, &blob).is_err() {
+        println!("[wifi-cred] flash write failed");
+        return;
+    }
+    println!(
+        "[wifi-cred] saved to flash SSID=\"{}\" (pass {} bytes)",
+        ssid.as_str(),
+        pass.len()
+    );
+}
+
+/// Load flash → RAM. Returns true if a valid blob was found.
+fn load_from_flash() -> bool {
+    let mut flash = FlashStorage::new();
+    let Some(addr) = wifi_flash_addr(&flash) else {
+        return false;
+    };
+    let mut buf = [0u8; BLOB_LEN];
+    if flash.read(addr, &mut buf).is_err() {
+        return false;
+    }
+    let Some((ssid, pass)) = unpack_blob(&buf) else {
+        return false;
+    };
+    critical_section::with(|cs| {
+        let mut g = CREDS.borrow(cs).borrow_mut();
+        g.ssid = ssid.clone();
+        g.pass = pass;
+    });
+    println!("[wifi-cred] loaded from flash SSID=\"{}\"", ssid.as_str());
+    true
+}
+
+fn ensure_seeded() {
     if SEEDED.load(Ordering::SeqCst) {
         return;
     }
     SEEDED.store(true, Ordering::SeqCst);
+
+    if load_from_flash() {
+        return;
+    }
+
+    // Factory / first boot: venue default (can be overwritten by BT).
     critical_section::with(|cs| {
         let mut g = CREDS.borrow(cs).borrow_mut();
         if g.ssid.is_empty() {
@@ -36,10 +165,16 @@ fn ensure_defaults() {
             let _ = g.pass.push_str("Evci1881?");
         }
     });
+    println!("[wifi-cred] using factory default SSID=GS5");
+}
+
+/// Call once from `main` after settings load (optional — also lazy on first use).
+pub fn load_at_boot() {
+    ensure_seeded();
 }
 
 pub fn set_ssid(raw: &[u8]) {
-    ensure_defaults();
+    ensure_seeded();
     let s = core::str::from_utf8(raw).unwrap_or("").trim();
     if s.is_empty() || s.len() > SSID_CAP {
         println!("[wifi-cred] bad SSID len {}", s.len());
@@ -55,9 +190,9 @@ pub fn set_ssid(raw: &[u8]) {
 }
 
 pub fn set_pass(raw: &[u8]) {
-    ensure_defaults();
+    ensure_seeded();
     let s = core::str::from_utf8(raw).unwrap_or("");
-    if s.len() > PASS_CAP - 1 {
+    if s.len() > PASS_CAP {
         println!("[wifi-cred] password too long");
         return;
     }
@@ -71,14 +206,14 @@ pub fn set_pass(raw: &[u8]) {
 }
 
 pub fn request_apply() {
-    ensure_defaults();
+    ensure_seeded();
+    // Persist so reboot uses these credentials without BT.
+    save_to_flash();
     APPLY_REQ.store(true, Ordering::SeqCst);
-    println!("[wifi-cred] apply requested");
+    println!("[wifi-cred] apply requested (flash saved)");
     crate::wifi_status::signal_cred_rx();
-    // Connecting LED is driven by wifi_udp when the STA actually joins.
 }
 
-/// Returns true once when the host asked to reconnect with the latest credentials.
 pub fn take_apply() -> bool {
     if APPLY_REQ.load(Ordering::SeqCst) {
         APPLY_REQ.store(false, Ordering::SeqCst);
@@ -88,9 +223,8 @@ pub fn take_apply() -> bool {
     }
 }
 
-/// Copy current SSID/password into the provided buffers (UTF-8, truncated).
 pub fn copy_creds(ssid_out: &mut String<SSID_CAP>, pass_out: &mut String<PASS_CAP>) {
-    ensure_defaults();
+    ensure_seeded();
     critical_section::with(|cs| {
         let g = CREDS.borrow(cs).borrow();
         ssid_out.clear();
@@ -110,18 +244,15 @@ pub fn try_parse_line(trimmed: &[u8]) -> bool {
             crate::host_protocol::ascii_upper_byte(trimmed[3]),
             crate::host_protocol::ascii_upper_byte(trimmed[4]),
         ];
-        // WSSID:
         if &head == b"WSSID" && trimmed.len() > 6 && trimmed[5] == b':' {
             set_ssid(&trimmed[6..]);
             return true;
         }
-        // WPASS:
         if &head == b"WPASS" && trimmed.len() > 6 && trimmed[5] == b':' {
             set_pass(&trimmed[6..]);
             return true;
         }
     }
-    // WAPPLY
     if trimmed.len() == 6 {
         let ok = (0..6).all(|i| {
             crate::host_protocol::ascii_upper_byte(trimmed[i]) == b"WAPPLY"[i]

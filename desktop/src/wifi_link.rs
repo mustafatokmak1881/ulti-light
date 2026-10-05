@@ -118,6 +118,14 @@ impl WifiLink {
         self.count.load(Ordering::Relaxed)
     }
 
+    /// Snapshot of discovered device IPs (from ULTI-HERE on :42425).
+    pub fn device_ips(&self) -> Vec<IpAddr> {
+        self.devices
+            .lock()
+            .map(|d| d.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Relaxed)
     }

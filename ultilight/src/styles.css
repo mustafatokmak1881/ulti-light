@@ -658,3 +658,34 @@ h1 {
   font-size: 0.72rem;
   padding: 0.45rem 0.25rem;
 }
+
+
+.wifi-device-list {
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(125, 211, 252, 0.06);
+  border: 1px solid rgba(125, 211, 252, 0.15);
+}
+.wifi-device-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wifi-device-items li {
+  margin: 0.25rem 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+.wifi-device-items a {
+  color: #7dd3fc;
+  text-decoration: none;
+}
+.wifi-device-items a:hover {
+  text-decoration: underline;
+}
+.wifi-device-items .port-tag {
+  color: #9ca3af;
+  margin-left: 0.35rem;
+  font-size: 0.75rem;
+}
