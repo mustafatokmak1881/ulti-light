@@ -56,11 +56,17 @@ struct BinState {
     last_seq: u16,
 }
 
-static BIN_STATE: UnsafeCell<BinState> = UnsafeCell::new(BinState {
+/// Single-task binary frame parser state. `Sync` is safe because only the
+/// cooperative `device_loop` touches it (no real preemptive concurrent access).
+struct SyncBinState(UnsafeCell<BinState>);
+// SAFETY: accessed only from the single main device_loop task on this MCU.
+unsafe impl Sync for SyncBinState {}
+
+static BIN_STATE: SyncBinState = SyncBinState(UnsafeCell::new(BinState {
     pos: 0,
     buf: [0; 8],
     last_seq: 0xFFFF,
-});
+}));
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -259,7 +265,7 @@ where
     W::Color: From<RGB8>,
 {
     // Binary music frame: [0x02] [0x4D] [seq_hi] [seq_lo] [6 packed bytes] = 10 bytes
-    let state = unsafe { &mut *BIN_STATE.get() };
+    let state = unsafe { &mut *BIN_STATE.0.get() };
 
     if state.pos == 0 {
         if byte == 0x02 {

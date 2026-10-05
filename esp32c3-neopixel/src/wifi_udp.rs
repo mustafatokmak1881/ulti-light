@@ -20,9 +20,10 @@ use static_cell::StaticCell;
 
 use crate::ble_nus::BLE_RX;
 
-/// WiFi AP credentials — edit these or load from NVS in production.
-const WIFI_SSID: &str = "YOUR_WIFI_SSID";
-const WIFI_PASS: &str = "YOUR_WIFI_PASSWORD";
+/// WiFi AP credentials — change per venue before flashing.
+/// Example café: edit SSID/PASS then rebuild with `--features wifi`.
+const WIFI_SSID: &str = "GS5";
+const WIFI_PASS: &str = "Evci1881?";
 
 /// Port the desktop broadcasts to and the ESP listens on.
 pub const ULTI_LIGHT_PORT: u16 = 42424;
