@@ -8,8 +8,9 @@ use embassy_net::{Config as NetConfig, IpEndpoint, Ipv4Address, StackResources};
 use embassy_time::{Duration, Timer};
 use esp_println::println;
 use esp_radio::wifi::{
-    sta::StationConfig, Config as WifiConfig, Interface, ScanConfig, WifiController,
+    sta::StationConfig, Config as WifiConfig, Interface, WifiController,
 };
+use esp_radio::wifi::scan::ScanConfig;
 use static_cell::StaticCell;
 
 use crate::ble_nus::BLE_RX;
