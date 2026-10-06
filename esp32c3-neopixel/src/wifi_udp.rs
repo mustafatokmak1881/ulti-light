@@ -53,43 +53,73 @@ pub async fn run_wifi_udp(
     .await;
 }
 
+fn rssi_label(rssi: i8) -> &'static str {
+    if rssi >= -50 {
+        "excellent"
+    } else if rssi >= -60 {
+        "good"
+    } else if rssi >= -70 {
+        "fair"
+    } else if rssi >= -80 {
+        "weak"
+    } else {
+        "poor"
+    }
+}
+
 async fn wifi_controller_task(controller: &mut WifiController<'static>) {
+    let mut attempt: u32 = 0;
     loop {
         if crate::wifi_creds::take_apply() {
             crate::ulti_log::stage("wifi", "WAPPLY — disconnect + reconnect");
             println!("[wifi] credentials updated — disconnect + reconnect");
             let _ = controller.disconnect_async().await;
             Timer::after(Duration::from_millis(400)).await;
+            attempt = 0;
         }
 
-        // Try connect (or reconnect after disconnect).
+        attempt = attempt.wrapping_add(1);
         let mut ssid = heapless::String::<32>::new();
         let mut pass = heapless::String::<64>::new();
         crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
+
+        // Stage log: never print password, only length.
         crate::ulti_log::stage("wifi", "STA connect attempt");
-        println!("[wifi] connecting to SSID: {}", ssid.as_str());
+        println!(
+            "[wifi] attempt #{}: SSID="{}" pass_len={} auth=Wpa2Personal(default)",
+            attempt,
+            ssid.as_str(),
+            pass.len()
+        );
+        if ssid.is_empty() {
+            println!("[wifi] rejected: empty SSID — waiting for WSSID/WPASS/WAPPLY");
+            crate::wifi_status::signal_fail();
+            Timer::after(Duration::from_secs(5)).await;
+            continue;
+        }
         crate::wifi_status::signal_connecting();
 
+        println!("[wifi] stage: set_config(Station)...");
         let station_cfg = StationConfig::default()
             .with_ssid(ssid.as_str())
             .with_password(String::from(pass.as_str()));
 
         if let Err(e) = controller.set_config(&WifiConfig::Station(station_cfg)) {
             crate::ulti_log::fail("wifi", "set_config failed");
-            println!("[wifi] set_config failed: {:?}", e);
+            println!("[wifi] rejected: set_config failed: {:?}", e);
             crate::wifi_status::signal_fail();
             Timer::after(Duration::from_secs(2)).await;
             continue;
         }
+        println!("[wifi] stage: set_config ok — calling connect_async...");
 
         match controller.connect_async().await {
             Ok(_info) => {
                 crate::ulti_log::ok("wifi", "STA connected");
-                println!("[wifi] connected to {}", ssid.as_str());
+                println!("[wifi] connected to "{}" (attempt #{})", ssid.as_str(), attempt);
                 crate::wifi_status::signal_ok();
-                // Remember last successful join for next power-cycle.
                 crate::wifi_creds::save_to_flash();
-                // Stay here until disconnect or new credentials.
+                attempt = 0;
                 loop {
                     if crate::wifi_creds::take_apply() {
                         println!("[wifi] apply while connected — disconnecting");
@@ -102,8 +132,13 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                     )
                     .await
                     {
-                        embassy_futures::select::Either::First(Ok(_)) => {
-                            println!("[wifi] disconnected by AP/link");
+                        embassy_futures::select::Either::First(Ok(info)) => {
+                            println!(
+                                "[wifi] disconnected by AP/link: {:?} rssi={} ({})",
+                                info.reason,
+                                info.rssi,
+                                rssi_label(info.rssi)
+                            );
                             break;
                         }
                         embassy_futures::select::Either::First(Err(e)) => {
@@ -116,9 +151,35 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             }
             Err(e) => {
                 crate::ulti_log::fail("wifi", "connect_async failed");
-                println!("[wifi] connect failed: {:?}", e);
+                // Human-readable reject reason when possible.
+                match &e {
+                    esp_radio::wifi::WifiError::Disconnected(info) => {
+                        println!(
+                            "[wifi] rejected: reason={:?} ssid="{}" bssid={:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X} rssi={} ({})",
+                            info.reason,
+                            info.ssid,
+                            info.bssid[0],
+                            info.bssid[1],
+                            info.bssid[2],
+                            info.bssid[3],
+                            info.bssid[4],
+                            info.bssid[5],
+                            info.rssi,
+                            rssi_label(info.rssi)
+                        );
+                        println!(
+                            "[wifi] hint: AuthenticationExpired often = wrong pass, weak RF, or unset max_tx_power (esp-hal#5631)"
+                        );
+                    }
+                    other => {
+                        println!("[wifi] rejected: {:?}", other);
+                    }
+                }
                 crate::wifi_status::signal_fail();
-                Timer::after(Duration::from_secs(3)).await;
+                // Back off harder so BLE advertising gets radio time.
+                let wait = if attempt < 3 { 5 } else if attempt < 8 { 12 } else { 20 };
+                println!("[wifi] backoff {}s before retry (BLE needs radio)", wait);
+                Timer::after(Duration::from_secs(wait)).await;
             }
         }
     }

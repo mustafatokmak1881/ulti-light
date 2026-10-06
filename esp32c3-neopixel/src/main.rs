@@ -140,10 +140,22 @@ async fn main(_spawner: Spawner) {
 
     // WiFi first (needs large heap). BLE after — avoids wifi::new OutOfMemory.
     crate::ulti_log::stage("wifi", "esp_radio::wifi::new … (if silent after this → panic/reboot)");
+    // Explicit TX power: unset default can cause AuthenticationExpired on some ESP32-C3
+    // boards (esp-rs/esp-hal#5631). 20 dBm matches ESP-IDF default and stabilizes handshake.
     let wifi_part = match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
-        Ok(x) => {
+        Ok((mut controller, interfaces)) => {
+            match controller.set_max_tx_power(20) {
+                Ok(()) => {
+                    crate::ulti_log::ok("wifi", "max_tx_power=20");
+                    println!("[wifi] max_tx_power=20");
+                }
+                Err(e) => {
+                    crate::ulti_log::fail("wifi", "set_max_tx_power failed");
+                    println!("[wifi] set_max_tx_power failed: {:?}", e);
+                }
+            }
             crate::ulti_log::ok("wifi", "wifi::new ok — controller + station iface");
-            Some(x)
+            Some((controller, interfaces))
         }
         Err(e) => {
             crate::ulti_log::fail("wifi", "wifi::new failed — will run BLE+USB only");
