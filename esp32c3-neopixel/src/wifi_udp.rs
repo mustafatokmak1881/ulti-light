@@ -8,7 +8,7 @@ use embassy_net::{Config as NetConfig, IpEndpoint, Ipv4Address, StackResources};
 use embassy_time::{Duration, Timer};
 use esp_println::println;
 use esp_radio::wifi::{
-    sta::StationConfig, Config as WifiConfig, Interface, WifiController,
+    sta::StationConfig, Config as WifiConfig, Interface, ScanConfig, WifiController,
 };
 use static_cell::StaticCell;
 
@@ -67,6 +67,63 @@ fn rssi_label(rssi: i8) -> &'static str {
     }
 }
 
+/// Scan and print nearby APs; returns (found_target, best_rssi) for `want_ssid`.
+async fn scan_and_log(
+    controller: &mut WifiController<'static>,
+    want_ssid: &str,
+) -> (bool, Option<i8>) {
+    println!("[wifi] stage: scan nearby APs...");
+    let cfg = ScanConfig::default();
+    match controller.scan_async(&cfg).await {
+        Ok(list) => {
+            println!("[wifi] scan done: {} AP(s)", list.len());
+            let mut found = false;
+            let mut best: Option<i8> = None;
+            for ap in list.iter() {
+                // AccessPointInfo: ssid (String), signal_strength (RSSI), channel, bssid, auth_method
+                let name = ap.ssid.as_str();
+                let rssi = ap.signal_strength;
+                let mark = if name == want_ssid {
+                    found = true;
+                    best = Some(match best {
+                        Some(b) if b >= rssi => b,
+                        _ => rssi,
+                    });
+                    " <== target"
+                } else {
+                    ""
+                };
+                println!(
+                    "[wifi]   AP ssid={} ch={} rssi={} ({}) auth={:?} bssid={:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}{}",
+                    name,
+                    ap.channel,
+                    rssi,
+                    rssi_label(rssi),
+                    ap.auth_method,
+                    ap.bssid[0],
+                    ap.bssid[1],
+                    ap.bssid[2],
+                    ap.bssid[3],
+                    ap.bssid[4],
+                    ap.bssid[5],
+                    mark
+                );
+            }
+            if !found && !want_ssid.is_empty() {
+                println!(
+                    "[wifi] target SSID '{}' NOT in scan list (out of range, hidden, or wrong name)",
+                    want_ssid
+                );
+            }
+            (found, best)
+        }
+        Err(e) => {
+            println!("[wifi] scan failed: {:?}", e);
+            (false, None)
+        }
+    }
+}
+
 async fn wifi_controller_task(controller: &mut WifiController<'static>) {
     let mut attempt: u32 = 0;
     loop {
@@ -83,10 +140,9 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
         let mut pass = heapless::String::<64>::new();
         crate::wifi_creds::copy_creds(&mut ssid, &mut pass);
 
-        // Stage log: never print password, only length.
         crate::ulti_log::stage("wifi", "STA connect attempt");
         println!(
-            "[wifi] attempt #{}: SSID="{}" pass_len={} auth=Wpa2Personal(default)",
+            "[wifi] attempt #{}: SSID={} pass_len={} auth=Wpa2Personal(default)",
             attempt,
             ssid.as_str(),
             pass.len()
@@ -98,6 +154,18 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             continue;
         }
         crate::wifi_status::signal_connecting();
+
+        // List APs before connect so we know if target is visible.
+        let (seen, best_rssi) = scan_and_log(controller, ssid.as_str()).await;
+        if let Some(r) = best_rssi {
+            println!(
+                "[wifi] target visible: yes rssi={} ({})",
+                r,
+                rssi_label(r)
+            );
+        } else if !seen {
+            println!("[wifi] target visible: no — connect will likely fail");
+        }
 
         println!("[wifi] stage: set_config(Station)...");
         let station_cfg = StationConfig::default()
@@ -116,7 +184,11 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
         match controller.connect_async().await {
             Ok(_info) => {
                 crate::ulti_log::ok("wifi", "STA connected");
-                println!("[wifi] connected to "{}" (attempt #{})", ssid.as_str(), attempt);
+                println!(
+                    "[wifi] connected to {} (attempt #{})",
+                    ssid.as_str(),
+                    attempt
+                );
                 crate::wifi_status::signal_ok();
                 crate::wifi_creds::save_to_flash();
                 attempt = 0;
@@ -151,11 +223,10 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             }
             Err(e) => {
                 crate::ulti_log::fail("wifi", "connect_async failed");
-                // Human-readable reject reason when possible.
                 match &e {
                     esp_radio::wifi::WifiError::Disconnected(info) => {
                         println!(
-                            "[wifi] rejected: reason={:?} ssid="{}" bssid={:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X} rssi={} ({})",
+                            "[wifi] rejected: reason={:?} ssid={:?} bssid={:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X} rssi={} ({})",
                             info.reason,
                             info.ssid,
                             info.bssid[0],
@@ -176,7 +247,6 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                     }
                 }
                 crate::wifi_status::signal_fail();
-                // Back off harder so BLE advertising gets radio time.
                 let wait = if attempt < 3 { 5 } else if attempt < 8 { 12 } else { 20 };
                 println!("[wifi] backoff {}s before retry (BLE needs radio)", wait);
                 Timer::after(Duration::from_secs(wait)).await;
