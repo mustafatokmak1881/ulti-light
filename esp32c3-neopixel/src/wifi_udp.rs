@@ -127,13 +127,19 @@ async fn scan_and_log(
 
 async fn wifi_controller_task(controller: &mut WifiController<'static>) {
     let mut attempt: u32 = 0;
+    // True after a successful STA join until the next disconnect/APPLY.
+    let mut was_connected = false;
+
     loop {
+        // ── New credentials: drop current link immediately, then rejoin ──
         if crate::wifi_creds::take_apply() {
             crate::ulti_log::stage("wifi", "WAPPLY — disconnect + reconnect");
-            println!("[wifi] credentials updated — disconnect + reconnect");
+            println!("[wifi] credentials updated — close old link, rejoin");
+            // Cyan flash already fired from wifi_creds; keep connecting look next.
             let _ = controller.disconnect_async().await;
-            Timer::after(Duration::from_millis(400)).await;
+            Timer::after(Duration::from_millis(350)).await;
             attempt = 0;
+            was_connected = false;
         }
 
         attempt = attempt.wrapping_add(1);
@@ -143,18 +149,30 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
 
         crate::ulti_log::stage("wifi", "STA connect attempt");
         println!(
-            "[wifi] attempt #{}: SSID={} pass_len={} auth=Wpa2Personal(default)",
+            "[wifi] attempt #{}: SSID={} pass_len={} auth=Wpa2Personal(default) was_connected={}",
             attempt,
             ssid.as_str(),
-            pass.len()
+            pass.len(),
+            was_connected
         );
         if ssid.is_empty() {
             println!("[wifi] rejected: empty SSID — waiting for WSSID/WPASS/WAPPLY");
             crate::wifi_status::signal_fail();
-            Timer::after(Duration::from_secs(5)).await;
+            // Interruptible wait so a late WAPPLY is not delayed 5s.
+            if interruptible_wait_secs(5).await {
+                continue;
+            }
             continue;
         }
         crate::wifi_status::signal_connecting();
+
+        // Abort early if APPLY arrives while we were about to scan/connect.
+        if crate::wifi_creds::take_apply() {
+            println!("[wifi] APPLY before scan — restart with new creds");
+            attempt = 0;
+            was_connected = false;
+            continue;
+        }
 
         // List APs before connect so we know if target is visible.
         let (seen, best_rssi) = scan_and_log(controller, ssid.as_str()).await;
@@ -168,6 +186,15 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             println!("[wifi] target visible: no — connect will likely fail");
         }
 
+        // APPLY may have landed during scan (slow radio work).
+        if crate::wifi_creds::take_apply() {
+            println!("[wifi] APPLY during/after scan — restart with new creds");
+            let _ = controller.disconnect_async().await;
+            attempt = 0;
+            was_connected = false;
+            continue;
+        }
+
         println!("[wifi] stage: set_config(Station)...");
         let station_cfg = StationConfig::default()
             .with_ssid(ssid.as_str())
@@ -177,7 +204,10 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             crate::ulti_log::fail("wifi", "set_config failed");
             println!("[wifi] rejected: set_config failed: {:?}", e);
             crate::wifi_status::signal_fail();
-            Timer::after(Duration::from_secs(2)).await;
+            if interruptible_wait_secs(2).await {
+                attempt = 0;
+                was_connected = false;
+            }
             continue;
         }
         println!("[wifi] stage: set_config ok — calling connect_async...");
@@ -193,15 +223,22 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                 crate::wifi_status::signal_ok();
                 crate::wifi_creds::save_to_flash();
                 attempt = 0;
+                was_connected = true;
+
+                // Health loop: poll APPLY often + wait for link loss.
+                // 150 ms cadence keeps re-provision snappy without busy-spin.
                 loop {
                     if crate::wifi_creds::take_apply() {
-                        println!("[wifi] apply while connected — disconnecting");
+                        println!("[wifi] APPLY while connected — closing old link");
+                        crate::wifi_status::signal_cred_rx();
                         let _ = controller.disconnect_async().await;
+                        Timer::after(Duration::from_millis(350)).await;
+                        was_connected = false;
                         break;
                     }
                     match embassy_futures::select::select(
                         controller.wait_for_disconnect_async(),
-                        Timer::after(Duration::from_secs(1)),
+                        Timer::after(Duration::from_millis(150)),
                     )
                     .await
                     {
@@ -212,10 +249,15 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                                 info.rssi,
                                 rssi_label(info.rssi)
                             );
+                            // Brief red, then outer loop paints yellow chase while rejoining.
+                            crate::wifi_status::signal_fail();
+                            was_connected = true; // prefer fast retry after drop
                             break;
                         }
                         embassy_futures::select::Either::First(Err(e)) => {
                             println!("[wifi] wait_for_disconnect err: {:?}", e);
+                            crate::wifi_status::signal_fail();
+                            was_connected = true;
                             break;
                         }
                         embassy_futures::select::Either::Second(_) => {}
@@ -248,12 +290,51 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                     }
                 }
                 crate::wifi_status::signal_fail();
-                let wait = if attempt < 3 { 5 } else if attempt < 8 { 12 } else { 20 };
-                println!("[wifi] backoff {}s before retry (BLE needs radio)", wait);
-                Timer::after(Duration::from_secs(wait)).await;
+
+                // Faster recovery after an unexpected drop; longer backoff on cold join fails
+                // so BLE/scan still get radio time.
+                let wait = if was_connected {
+                    was_connected = false;
+                    if attempt < 5 {
+                        2
+                    } else if attempt < 12 {
+                        5
+                    } else {
+                        10
+                    }
+                } else if attempt < 3 {
+                    5
+                } else if attempt < 8 {
+                    12
+                } else {
+                    20
+                };
+                println!(
+                    "[wifi] backoff {}s before retry (BLE needs radio; interruptible on APPLY)",
+                    wait
+                );
+                if interruptible_wait_secs(wait).await {
+                    attempt = 0;
+                    was_connected = false;
+                }
             }
         }
     }
+}
+
+/// Sleep up to `secs`, waking early if `WAPPLY` is requested.
+/// Returns `true` when APPLY was taken (caller should restart with new creds).
+async fn interruptible_wait_secs(secs: u64) -> bool {
+    let mut left = secs;
+    while left > 0 {
+        if crate::wifi_creds::take_apply() {
+            println!("[wifi] APPLY during backoff — abort wait, rejoin");
+            return true;
+        }
+        Timer::after(Duration::from_secs(1)).await;
+        left -= 1;
+    }
+    crate::wifi_creds::take_apply()
 }
 
 async fn udp_task(stack: embassy_net::Stack<'_>) {
