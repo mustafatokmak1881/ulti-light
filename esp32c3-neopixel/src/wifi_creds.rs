@@ -37,7 +37,7 @@ static CREDS: Mutex<RefCell<Creds>> = Mutex::new(RefCell::new(Creds {
 static SEEDED: AtomicBool = AtomicBool::new(false);
 static APPLY_REQ: AtomicBool = AtomicBool::new(false);
 /// Bumped on every WAPPLY so the controller can detect a new join request
-/// even if a previous take_apply raced.
+/// even if a previous clear raced.
 static CRED_GEN: AtomicU32 = AtomicU32::new(0);
 
 /// Second-to-last flash sector (last sector is used by `settings`).
