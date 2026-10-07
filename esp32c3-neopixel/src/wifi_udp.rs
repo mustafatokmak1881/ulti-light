@@ -275,7 +275,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                 crate::wifi_status::signal_ok();
                 crate::wifi_creds::save_to_flash();
                 attempt = 0;
-                was_connected = true;
+                // was_connected is set only when leaving the health loop (drop vs APPLY).
 
                 // Health loop: sticky apply / gen change → tear down and rejoin.
                 loop {

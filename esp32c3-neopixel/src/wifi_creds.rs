@@ -213,7 +213,9 @@ pub fn request_apply() {
     // Persist so reboot uses these credentials without BT.
     save_to_flash();
     APPLY_REQ.store(true, Ordering::SeqCst);
-    let gen = CRED_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    // ESP32-C3 (RV32IMC): core AtomicU32 has load/store but not RMW (fetch_add).
+    let gen = CRED_GEN.load(Ordering::SeqCst).wrapping_add(1);
+    CRED_GEN.store(gen, Ordering::SeqCst);
     println!("[wifi-cred] apply requested (flash saved, gen={})", gen);
     crate::wifi_status::signal_cred_rx();
 }
