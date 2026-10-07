@@ -233,16 +233,6 @@ pub fn cred_generation() -> u32 {
     CRED_GEN.load(Ordering::SeqCst)
 }
 
-/// Consume sticky apply (legacy). Prefer `apply_pending` + `clear_apply`.
-pub fn take_apply() -> bool {
-    if APPLY_REQ.load(Ordering::SeqCst) {
-        APPLY_REQ.store(false, Ordering::SeqCst);
-        true
-    } else {
-        false
-    }
-}
-
 pub fn copy_creds(ssid_out: &mut String<SSID_CAP>, pass_out: &mut String<PASS_CAP>) {
     ensure_seeded();
     critical_section::with(|cs| {
