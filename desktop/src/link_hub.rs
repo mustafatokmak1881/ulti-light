@@ -116,15 +116,20 @@ impl LinkHub {
         let n = self.ble.connected_count();
         let line_ssid = format!("WSSID:{ssid}");
         let line_pass = format!("WPASS:{password}");
+        // Pace lines so the ESP line parser + BLE NUS buffer never merge/drop tokens.
         if !self.ble.send_line_reliable(&line_ssid) {
             return Err("Failed to send SSID over Bluetooth".into());
         }
+        std::thread::sleep(std::time::Duration::from_millis(120));
         if !self.ble.send_line_reliable(&line_pass) {
             return Err("Failed to send password over Bluetooth".into());
         }
+        std::thread::sleep(std::time::Duration::from_millis(120));
         if !self.ble.send_line_reliable("WAPPLY") {
             return Err("Failed to send WAPPLY over Bluetooth".into());
         }
+        // Give the ESP time to hard-disconnect before the host expects a new ULTI-HERE.
+        std::thread::sleep(std::time::Duration::from_millis(200));
         // Also push over USB if any are plugged in (same venue setup path).
         if self.usb.is_connected() {
             let _ = self.usb.send_line_reliable(&line_ssid);

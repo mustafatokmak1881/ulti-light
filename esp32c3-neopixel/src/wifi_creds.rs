@@ -8,7 +8,7 @@
 //! so the next boot reconnects without another BT provision.
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use critical_section::Mutex;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
@@ -36,6 +36,9 @@ static CREDS: Mutex<RefCell<Creds>> = Mutex::new(RefCell::new(Creds {
 }));
 static SEEDED: AtomicBool = AtomicBool::new(false);
 static APPLY_REQ: AtomicBool = AtomicBool::new(false);
+/// Bumped on every WAPPLY so the controller can detect a new join request
+/// even if a previous take_apply raced.
+static CRED_GEN: AtomicU32 = AtomicU32::new(0);
 
 /// Second-to-last flash sector (last sector is used by `settings`).
 fn wifi_flash_addr(flash: &FlashStorage) -> Option<u32> {
@@ -210,10 +213,25 @@ pub fn request_apply() {
     // Persist so reboot uses these credentials without BT.
     save_to_flash();
     APPLY_REQ.store(true, Ordering::SeqCst);
-    println!("[wifi-cred] apply requested (flash saved)");
+    let gen = CRED_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    println!("[wifi-cred] apply requested (flash saved, gen={})", gen);
     crate::wifi_status::signal_cred_rx();
 }
 
+/// Sticky: true until `clear_apply` after the controller has loaded the new config.
+pub fn apply_pending() -> bool {
+    APPLY_REQ.load(Ordering::SeqCst)
+}
+
+pub fn clear_apply() {
+    APPLY_REQ.store(false, Ordering::SeqCst);
+}
+
+pub fn cred_generation() -> u32 {
+    CRED_GEN.load(Ordering::SeqCst)
+}
+
+/// Consume sticky apply (legacy). Prefer `apply_pending` + `clear_apply`.
 pub fn take_apply() -> bool {
     if APPLY_REQ.load(Ordering::SeqCst) {
         APPLY_REQ.store(false, Ordering::SeqCst);
@@ -253,11 +271,13 @@ pub fn try_parse_line(trimmed: &[u8]) -> bool {
             return true;
         }
     }
-    if trimmed.len() == 6 {
+    // WAPPLY — exact or leading token (hosts sometimes append spaces that trim missed)
+    if trimmed.len() >= 6 {
         let ok = (0..6).all(|i| {
             crate::host_protocol::ascii_upper_byte(trimmed[i]) == b"WAPPLY"[i]
         });
-        if ok {
+        // Must not be WSSID/WPASS (already handled). Reject if 7th char is ':' (unknown cmd).
+        if ok && (trimmed.len() == 6 || trimmed[6] != b':') {
             request_apply();
             return true;
         }
