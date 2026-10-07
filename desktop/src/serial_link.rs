@@ -22,6 +22,9 @@ const SERIAL_TX_QUEUE_CAP: usize = 64;
 struct OpenPort {
     name: String,
     port: Box<dyn serialport::SerialPort>,
+    /// Consecutive `available_ports` misses. Windows USB hubs briefly hide sibling
+    /// COM ports when one device is unplugged — require several misses before drop.
+    missing_scans: u8,
 }
 
 #[derive(Clone)]
@@ -169,8 +172,13 @@ fn write_payload(inner: &Arc<Mutex<Vec<OpenPort>>>, payload: Vec<u8>) {
                     dead.push(idx);
                     break;
                 }
-                Err(_) => {
-                    dead.push(idx);
+                Err(ref e) => {
+                    // Non-fatal / transient-ish: skip this frame for this port only.
+                    eprintln!(
+                        "[serial] write {} -> {:?} (skip frame, keep port)",
+                        entry.name,
+                        e.kind()
+                    );
                     break;
                 }
             }
@@ -301,7 +309,9 @@ fn open_and_configure(path: &str) -> Result<Box<dyn serialport::SerialPort>, ser
     let mut p = serialport::new(path, 115_200)
         .timeout(Duration::from_millis(40))
         .open()?;
-    let _ = p.write_data_terminal_ready(true);
+    // Do NOT assert DTR on open: on ESP32-C3 USB-Serial/JTAG, DTR edges reset the chip.
+    // Re-opening sibling ports after a hub re-enumeration would cascade-reset the whole fleet.
+    let _ = p.write_data_terminal_ready(false);
     let _ = p.write_request_to_send(false);
     Ok(p)
 }
@@ -343,18 +353,38 @@ fn port_still_present(name: &str) -> bool {
 }
 
 fn reconnect_loop(inner: Arc<Mutex<Vec<OpenPort>>>, prio_tx: SyncSender<Vec<u8>>) {
+    /// How many consecutive `available_ports` misses before treating a port as unplugged.
+    /// ~450ms * 4 ≈ 1.8s — longer than a typical Windows hub re-enumeration blip.
+    const MISS_LIMIT: u8 = 4;
+
     loop {
         thread::sleep(Duration::from_millis(450));
 
-        // Drop vanished ports
+        // Drop vanished ports (debounced — one scan miss is not enough).
         if let Ok(mut g) = inner.lock() {
-            g.retain(|e| {
-                let ok = port_still_present(&e.name);
-                if !ok {
-                    eprintln!("[serial] unplugged {}", e.name);
+            let mut kept: Vec<OpenPort> = Vec::with_capacity(g.len());
+            for mut e in g.drain(..) {
+                if port_still_present(&e.name) {
+                    e.missing_scans = 0;
+                    kept.push(e);
+                } else {
+                    e.missing_scans = e.missing_scans.saturating_add(1);
+                    if e.missing_scans >= MISS_LIMIT {
+                        eprintln!(
+                            "[serial] unplugged {} (after {} missed scans)",
+                            e.name, e.missing_scans
+                        );
+                        // drop e
+                    } else {
+                        eprintln!(
+                            "[serial] {} missing from port list ({}/{}) — keeping open handle",
+                            e.name, e.missing_scans, MISS_LIMIT
+                        );
+                        kept.push(e);
+                    }
                 }
-                ok
-            });
+            }
+            *g = kept;
         }
 
         let open_names: Vec<String> = inner
@@ -382,6 +412,7 @@ fn reconnect_loop(inner: Arc<Mutex<Vec<OpenPort>>>, prio_tx: SyncSender<Vec<u8>>
                 g.push(OpenPort {
                     name: path,
                     port: p,
+                    missing_scans: 0,
                 });
                 drop(g);
                 let line = crate::idle_theme::wire_line();
@@ -406,14 +437,26 @@ fn spawn_drain_rx(inner: Arc<Mutex<Vec<OpenPort>>>) {
             let mut dead: Vec<usize> = Vec::new();
             for (idx, entry) in guard.iter_mut().enumerate() {
                 match entry.port.read(&mut buf) {
-                    Ok(_) => {}
+                    Ok(_) => {
+                        entry.missing_scans = 0;
+                    }
                     Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
+                    Err(ref e) if is_transient_serial_error(e) => {}
                     Err(ref e) if should_drop_serial_port(e) => dead.push(idx),
-                    Err(_) => dead.push(idx),
+                    // During hub re-enumeration Windows may return odd errors on still-valid
+                    // sibling ports — let reconnect_loop debounce decide, don't cull here.
+                    Err(ref e) => {
+                        eprintln!(
+                            "[serial] read {} -> {:?} (keeping port; reconnect loop decides)",
+                            entry.name,
+                            e.kind()
+                        );
+                    }
                 }
             }
             for idx in dead.into_iter().rev() {
                 if idx < guard.len() {
+                    eprintln!("[serial] dropped {} (hard read error)", guard[idx].name);
                     guard.remove(idx);
                 }
             }
