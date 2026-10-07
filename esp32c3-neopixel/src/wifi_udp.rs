@@ -391,6 +391,7 @@ async fn interruptible_wait_secs(secs: u64) -> bool {
 }
 
 async fn udp_task(stack: embassy_net::Stack<'_>) {
+    // Wait for first DHCP lease.
     loop {
         if stack.is_link_up() {
             if let Some(cfg) = stack.config_v4() {
@@ -420,20 +421,49 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
 
     let mut buf = [0u8; 256];
     let mut last_announce = embassy_time::Instant::now();
+    let mut had_ip = true;
+    let mut force_announce = true;
 
     loop {
-        if last_announce.elapsed().as_secs() >= ANNOUNCE_INTERVAL_SECS {
+        // Modem/AP reboot: link drops, DHCP lease vanishes. Wait for IP again and
+        // force an immediate ULTI-HERE so Tauri rediscovers us without a restart.
+        let has_ip = stack.is_link_up() && stack.config_v4().is_some();
+        if !has_ip {
+            if had_ip {
+                println!("[wifi] link/IP lost — pausing announce until DHCP returns");
+                crate::wifi_status::signal_fail();
+                had_ip = false;
+            }
+            Timer::after(Duration::from_millis(400)).await;
+            continue;
+        }
+        if !had_ip {
+            if let Some(cfg) = stack.config_v4() {
+                let o = cfg.address.address().octets();
+                println!(
+                    "[wifi] link/IP restored: {}.{}.{}.{} — announcing now",
+                    o[0], o[1], o[2], o[3]
+                );
+                crate::wifi_status::signal_ok();
+                force_announce = true;
+            }
+            had_ip = true;
+        }
+
+        if force_announce || last_announce.elapsed().as_secs() >= ANNOUNCE_INTERVAL_SECS {
             if stack.config_v4().is_some() {
-                // "ULTI-HERE idle|music|game" — PC parses mode for live status.
                 let mut payload: heapless::String<32> = heapless::String::new();
                 let _ = core::fmt::Write::write_fmt(
                     &mut payload,
                     format_args!("ULTI-HERE {}", crate::device_activity::name()),
                 );
                 let dest = IpEndpoint::new(Ipv4Address::BROADCAST.into(), ANNOUNCE_PORT);
-                let _ = socket.send_to(payload.as_bytes(), dest).await;
+                if let Err(e) = socket.send_to(payload.as_bytes(), dest).await {
+                    println!("[wifi] announce send failed: {:?}", e);
+                }
             }
             last_announce = embassy_time::Instant::now();
+            force_announce = false;
         }
 
         match embassy_futures::select::select(

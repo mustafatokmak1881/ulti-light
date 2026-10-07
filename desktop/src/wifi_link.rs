@@ -2,6 +2,10 @@
 //!
 //! Discovery: ESPs broadcast `ULTI-HERE <mode>` to UDP 42425 every ~3s.
 //! Mode is one of: idle | music | game.
+//!
+//! After the PC or modem loses the LAN (adapter down / DHCP renew), Windows UDP
+//! sockets often stop receiving broadcasts until rebound. The RX thread rebinds
+//! on sustained errors; the TX socket is recreated when sends start failing.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -17,6 +21,10 @@ pub const ULTI_LIGHT_PORT: u16 = 42424;
 const SUBNET_BROADCAST: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
 /// Drop devices that stop announcing (3s interval → miss a few).
 const STALE_SECS: u64 = 12;
+/// Rebind announce listener after this many consecutive recv failures (not timeouts).
+const RX_FAIL_REBIND: u32 = 8;
+/// How often to force-rebind RX even when quiet (picks up new interface after modem reboot).
+const RX_REBIND_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WifiDeviceInfo {
@@ -35,25 +43,33 @@ struct TrackedDevice {
 
 #[derive(Clone)]
 pub struct WifiLink {
-    socket: Arc<UdpSocket>,
+    /// Shared TX socket — may be replaced after network changes.
+    socket: Arc<Mutex<UdpSocket>>,
     devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>>,
     connected: Arc<AtomicBool>,
     count: Arc<AtomicUsize>,
     active: Arc<AtomicBool>,
 }
 
+fn open_tx_socket() -> std::io::Result<UdpSocket> {
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.set_broadcast(true)?;
+    socket.set_nonblocking(false)?;
+    Ok(socket)
+}
+
+fn open_rx_socket() -> std::io::Result<UdpSocket> {
+    let listen = UdpSocket::bind(format!("0.0.0.0:{}", ULTI_LIGHT_PORT + 1))?;
+    listen.set_read_timeout(Some(Duration::from_millis(500)))?;
+    // On Windows, SO_REUSEADDR helps after rapid rebind following adapter flaps.
+    Ok(listen)
+}
+
 impl WifiLink {
     pub fn start() -> Self {
-        let socket = UdpSocket::bind("0.0.0.0:0")
+        let socket = open_tx_socket()
             .expect("[wifi] UDP socket bind failed — ensure a network interface is up");
-        socket
-            .set_broadcast(true)
-            .expect("[wifi] set_broadcast(true) failed");
-        socket
-            .set_nonblocking(false)
-            .expect("[wifi] set_nonblocking failed");
-
-        let socket = Arc::new(socket);
+        let socket = Arc::new(Mutex::new(socket));
         let devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let connected = Arc::new(AtomicBool::new(false));
@@ -67,21 +83,41 @@ impl WifiLink {
             thread::Builder::new()
                 .name("wifi-rx".into())
                 .spawn(move || {
-                    let listen = match UdpSocket::bind(format!("0.0.0.0:{}", ULTI_LIGHT_PORT + 1))
-                    {
+                    let mut listen = match open_rx_socket() {
                         Ok(s) => s,
                         Err(e) => {
                             eprintln!("[wifi] announce listener bind failed: {e}");
                             return;
                         }
                     };
-                    listen
-                        .set_read_timeout(Some(Duration::from_millis(500)))
-                        .ok();
+                    eprintln!(
+                        "[wifi] announce listener on UDP {} (ULTI-HERE)",
+                        ULTI_LIGHT_PORT + 1
+                    );
                     let mut buf = [0u8; 64];
+                    let mut consecutive_fails: u32 = 0;
+                    let mut last_rebind = Instant::now();
+
                     loop {
+                        // Periodic rebind so a dead socket after modem/AP reboot recovers
+                        // even when recv only times out (no hard error).
+                        if last_rebind.elapsed() >= RX_REBIND_INTERVAL {
+                            match open_rx_socket() {
+                                Ok(s) => {
+                                    listen = s;
+                                    last_rebind = Instant::now();
+                                    consecutive_fails = 0;
+                                    eprintln!("[wifi] announce listener rebound (periodic)");
+                                }
+                                Err(e) => {
+                                    eprintln!("[wifi] periodic rebind failed: {e}");
+                                }
+                            }
+                        }
+
                         match listen.recv_from(&mut buf) {
                             Ok((n, addr)) => {
+                                consecutive_fails = 0;
                                 if n >= 9 && &buf[..9] == b"ULTI-HERE" {
                                     let rest = std::str::from_utf8(&buf[9..n])
                                         .unwrap_or("")
@@ -89,7 +125,6 @@ impl WifiLink {
                                     let activity = if rest.is_empty() {
                                         "idle".to_string()
                                     } else {
-                                        // " idle" or " music" etc.
                                         rest.trim().to_lowercase()
                                     };
                                     let activity = match activity.as_str() {
@@ -106,7 +141,6 @@ impl WifiLink {
                                                 last_seen: Instant::now(),
                                             },
                                         );
-                                        // prune stale
                                         d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
                                         count.store(d.len(), Ordering::Relaxed);
                                         connected.store(!d.is_empty(), Ordering::Relaxed);
@@ -118,14 +152,43 @@ impl WifiLink {
                                     }
                                 }
                             }
-                            Err(_) => {
-                                // timeout — prune stale
-                                if let Ok(mut d) = devices.lock() {
-                                    let before = d.len();
-                                    d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
-                                    if d.len() != before {
-                                        count.store(d.len(), Ordering::Relaxed);
-                                        connected.store(!d.is_empty(), Ordering::Relaxed);
+                            Err(e) => {
+                                let timed_out = e.kind() == std::io::ErrorKind::TimedOut
+                                    || e.kind() == std::io::ErrorKind::WouldBlock;
+                                if timed_out {
+                                    if let Ok(mut d) = devices.lock() {
+                                        let before = d.len();
+                                        d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
+                                        if d.len() != before {
+                                            count.store(d.len(), Ordering::Relaxed);
+                                            connected.store(!d.is_empty(), Ordering::Relaxed);
+                                            if d.is_empty() {
+                                                eprintln!(
+                                                    "[wifi] all devices stale — waiting for ULTI-HERE"
+                                                );
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    consecutive_fails = consecutive_fails.saturating_add(1);
+                                    eprintln!(
+                                        "[wifi] recv error ({consecutive_fails}): {e}"
+                                    );
+                                    if consecutive_fails >= RX_FAIL_REBIND {
+                                        match open_rx_socket() {
+                                            Ok(s) => {
+                                                listen = s;
+                                                consecutive_fails = 0;
+                                                last_rebind = Instant::now();
+                                                eprintln!(
+                                                    "[wifi] announce listener rebound after errors"
+                                                );
+                                            }
+                                            Err(re) => {
+                                                eprintln!("[wifi] rebind failed: {re}");
+                                                thread::sleep(Duration::from_secs(2));
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -199,6 +262,37 @@ impl WifiLink {
         self.active.store(on, Ordering::Relaxed);
     }
 
+    fn with_tx_socket<F>(&self, mut f: F) -> bool
+    where
+        F: FnMut(&UdpSocket) -> std::io::Result<()>,
+    {
+        let Ok(guard) = self.socket.lock() else {
+            return false;
+        };
+        match f(&*guard) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("[wifi] TX error: {e} — recreating socket");
+                drop(guard);
+                if let Ok(mut g) = self.socket.lock() {
+                    match open_tx_socket() {
+                        Ok(s) => {
+                            *g = s;
+                            eprintln!("[wifi] TX socket recreated");
+                            f(&*g).is_ok()
+                        }
+                        Err(re) => {
+                            eprintln!("[wifi] TX recreate failed: {re}");
+                            false
+                        }
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
     pub fn send_raw(&self, data: &[u8]) -> bool {
         if !self.active.load(Ordering::Relaxed) || data.is_empty() {
             return false;
@@ -208,27 +302,39 @@ impl WifiLink {
 
         if is_music {
             let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-            if self.socket.send_to(data, target).is_ok() {
+            if self.with_tx_socket(|s| {
+                s.send_to(data, target)?;
+                Ok(())
+            }) {
                 sent_any = true;
             }
             if let Ok(d) = self.devices.lock() {
                 for ip in d.keys() {
                     let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                    let _ = self.socket.send_to(data, target);
+                    let _ = self.with_tx_socket(|s| {
+                        let _ = s.send_to(data, target);
+                        Ok(())
+                    });
                 }
             }
         } else {
             if let Ok(d) = self.devices.lock() {
                 for ip in d.keys() {
                     let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                    if self.socket.send_to(data, target).is_ok() {
+                    if self.with_tx_socket(|s| {
+                        s.send_to(data, target)?;
+                        Ok(())
+                    }) {
                         sent_any = true;
                     }
                 }
             }
             if !sent_any {
                 let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-                if self.socket.send_to(data, target).is_ok() {
+                if self.with_tx_socket(|s| {
+                    s.send_to(data, target)?;
+                    Ok(())
+                }) {
                     sent_any = true;
                 }
             }
