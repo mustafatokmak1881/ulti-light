@@ -1,6 +1,11 @@
 //! In-smoke ambient — cool rolling fog (`CU000`…`CU255`).
+//!
+//! Same host-timeout decay as flash: if `CU000` is lost on the wire the fog
+//! clears itself instead of locking the ring forever.
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+use embassy_time::Instant;
 
 use crate::constants::LED_COUNT;
 use crate::led_io::write_frame;
@@ -8,12 +13,21 @@ use smart_leds::{RGB8, SmartLedsWrite};
 
 static SMOKED_LEVEL: AtomicU8 = AtomicU8::new(0);
 static DRIFT: AtomicU32 = AtomicU32::new(0);
+static LAST_HOST_MS: AtomicU32 = AtomicU32::new(0);
+const STALE_MS: u32 = 3_500;
+const DECAY_STEP: u8 = 10;
+
+fn now_ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
 
 pub fn set_level(level: u8) {
     SMOKED_LEVEL.store(level, Ordering::Relaxed);
+    LAST_HOST_MS.store(now_ms(), Ordering::Relaxed);
 }
 
 pub fn active() -> bool {
+    decay_if_stale();
     SMOKED_LEVEL.load(Ordering::Relaxed) > 8
 }
 
@@ -52,12 +66,37 @@ fn parse_digits3(d: &[u8]) -> Option<u8> {
     u8::try_from(v).ok()
 }
 
+fn decay_if_stale() {
+    let level = SMOKED_LEVEL.load(Ordering::Relaxed);
+    if level == 0 {
+        return;
+    }
+    let last = LAST_HOST_MS.load(Ordering::Relaxed);
+    if last == 0 {
+        return;
+    }
+    let elapsed = now_ms().wrapping_sub(last);
+    if elapsed < STALE_MS {
+        return;
+    }
+    let steps = ((elapsed - STALE_MS) / 70).min(30) as u8;
+    let drop = DECAY_STEP.saturating_mul(steps.max(1));
+    let next = level.saturating_sub(drop);
+    if next != level {
+        SMOKED_LEVEL.store(next, Ordering::Relaxed);
+        if next == 0 || next <= 8 {
+            esp_println::println!("[cs2] smoke overlay stale → decay to {next}");
+        }
+    }
+}
+
 /// CS2 smoked screen — cool blue-gray haze with slow rolling fog (distinct from flash white).
 pub fn render<W>(led: &mut W, _breath: u8)
 where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
+    decay_if_stale();
     let level = SMOKED_LEVEL.load(Ordering::Relaxed);
     if level <= 8 {
         return;
