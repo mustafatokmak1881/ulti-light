@@ -5,7 +5,10 @@
 //! | CredRx     | cyan flash      | WSSID/WPASS/WAPPLY accepted      |
 //! | Connecting | yellow chase    | joining AP                       |
 //! | Ok         | green solid     | STA connected (+ IP when known)  |
-//! | Fail       | red blink       | join/config failed               |
+//! | Fail       | red blink       | join/config failed / link lost   |
+//!
+//! On Fail we also clear `suppress_idle` so the ring does not stay pure black
+//! after the host (PC) disappears while Game/Music mode had sent `Ls1`.
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
@@ -55,6 +58,9 @@ pub fn signal_ok() {
 }
 
 pub fn signal_fail() {
+    // Host is gone or join failed — do not leave the ring black under Ls1.
+    // Ambient idle resumes after the red blink overlay expires.
+    crate::idle_effect::set_suppress_idle(false);
     set_phase(WifiLedPhase::Fail, 5000);
 }
 

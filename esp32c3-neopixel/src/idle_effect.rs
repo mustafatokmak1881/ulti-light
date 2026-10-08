@@ -23,6 +23,11 @@ const PULSE_PERIOD: u32 = 50;
 const MUSIC_HOLD_MS: u64 = 22;
 
 static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
+/// Last host traffic (ms since boot). Used to release stale Ls1 when the PC
+/// disconnects without sending Ls0 — otherwise the ring stays pure black.
+static LAST_HOST_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// If suppress is on and no host packet for this long → auto-clear (safety net).
+const STALE_SUPPRESS_MS: u32 = 45_000;
 
 pub fn set_suppress_idle(on: bool) {
     let prev = SUPPRESS_IDLE.load(Ordering::Relaxed);
@@ -30,10 +35,40 @@ pub fn set_suppress_idle(on: bool) {
     if prev != on {
         esp_println::println!("[idle] suppress_idle {} → {}", prev, on);
     }
+    if on {
+        // Fresh Ls1 counts as host activity.
+        note_host_activity();
+    }
 }
 
 pub fn suppress_idle() -> bool {
     SUPPRESS_IDLE.load(Ordering::Relaxed)
+}
+
+/// Call whenever a host command / music frame arrives (USB, BLE, or WiFi).
+pub fn note_host_activity() {
+    LAST_HOST_MS.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
+}
+
+/// If Game/Music mode left Ls1 on and the host vanished, clear suppress so
+/// ambient idle returns instead of a permanent black ring.
+pub fn maybe_release_stale_suppress() {
+    if !SUPPRESS_IDLE.load(Ordering::Relaxed) {
+        return;
+    }
+    let last = LAST_HOST_MS.load(Ordering::Relaxed);
+    if last == 0 {
+        return;
+    }
+    let now = Instant::now().as_millis() as u32;
+    let elapsed = now.wrapping_sub(last);
+    if elapsed >= STALE_SUPPRESS_MS {
+        esp_println::println!(
+            "[idle] stale suppress ({} ms no host) → release, resume ambient",
+            elapsed
+        );
+        set_suppress_idle(false);
+    }
 }
 
 pub struct IdleAnimator {

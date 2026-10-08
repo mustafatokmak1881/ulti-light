@@ -409,11 +409,18 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
     let tx_meta = TX_META.init([PacketMetadata::EMPTY; 4]);
     let tx_buf = TX_BUF.init([0; 64]);
 
+    // Bind with retry — never permanently exit the UDP task (that left devices
+    // unreachable after a transient bind failure).
     let mut socket = UdpSocket::new(stack, rx_meta, rx_buf, tx_meta, tx_buf);
-    if let Err(e) = socket.bind(ULTI_LIGHT_PORT) {
-        println!("[wifi] UDP bind failed: {:?}", e);
-        crate::wifi_status::signal_fail();
-        return;
+    loop {
+        match socket.bind(ULTI_LIGHT_PORT) {
+            Ok(()) => break,
+            Err(e) => {
+                println!("[wifi] UDP bind failed: {:?} — retry in 2s", e);
+                crate::wifi_status::signal_fail();
+                Timer::after(Duration::from_secs(2)).await;
+            }
+        }
     }
     crate::ulti_log::ok("udp", "listening 42424 + announce 42425");
     println!("[wifi] UDP listening on {}", ULTI_LIGHT_PORT);
@@ -421,6 +428,7 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
     let mut buf = [0u8; 256];
     let mut last_announce = embassy_time::Instant::now();
     let mut had_ip = true;
+    let mut need_rebind = false;
 
     loop {
         let has_ip = stack.is_link_up() && stack.config_v4().is_some();
@@ -429,11 +437,28 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
                 println!("[wifi] link/IP lost — pause announce");
                 crate::wifi_status::signal_fail();
                 had_ip = false;
+                need_rebind = true;
             }
             Timer::after(Duration::from_millis(400)).await;
             continue;
         }
-        if !had_ip {
+        if !had_ip || need_rebind {
+            // After IP loss the old socket may be dead; close + rebind before TX/RX.
+            if need_rebind {
+                socket.close();
+                // Re-init metadata/buffers are still valid for the same stack.
+                match socket.bind(ULTI_LIGHT_PORT) {
+                    Ok(()) => {
+                        println!("[wifi] UDP rebound after link restore");
+                        need_rebind = false;
+                    }
+                    Err(e) => {
+                        println!("[wifi] UDP rebind failed: {:?} — retry", e);
+                        Timer::after(Duration::from_millis(500)).await;
+                        continue;
+                    }
+                }
+            }
             if let Some(cfg) = stack.config_v4() {
                 let o = cfg.address.address().octets();
                 println!(

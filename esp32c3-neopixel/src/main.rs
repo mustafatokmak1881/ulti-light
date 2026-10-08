@@ -340,6 +340,9 @@ where
             crate::device_activity::set(crate::device_activity::Activity::Idle);
         }
 
+        // If host vanished while Ls1 was on, release black ring back to ambient.
+        crate::idle_effect::maybe_release_stale_suppress();
+
         // WiFi / provision status overrides idle so the user can "read" the device.
         if !crate::wifi_status::render_overlay(led) {
             idle.render(led);
@@ -428,6 +431,7 @@ where
             if state.last_seq == 0xFFFF || (diff > 0 && diff < 0x8000) {
                 state.last_seq = seq;
                 idle.set_music_spectrum(&bands);
+                crate::idle_effect::note_host_activity();
             }
             state.pos = 0;
             return true;
@@ -458,6 +462,7 @@ where
                 }
                 n
             };
+            crate::idle_effect::note_host_activity();
             dispatch_line(trimmed, led, delay, &mut rx_drain, acc, &mut mux, idle);
             *line_len = 0;
             return true;
