@@ -138,6 +138,7 @@ Music on UDP 42424; commands on TCP 42426.</p>\
         ip.as_str(),
         HTTP_PORT,
         ip.as_str(),
+        ip.as_str(),
         ssid.as_str(),
         activity,
         if phase == "ok" {
