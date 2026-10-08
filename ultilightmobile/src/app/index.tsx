@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Platform,
   Linking,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
@@ -29,6 +30,7 @@ import {
   onWifiDevices,
   sendLine as udpSendLine,
   startUdpDiscovery,
+  refreshUdpDiscovery,
   type WifiDevice,
 } from '@/services/udpLink';
 import {
@@ -96,6 +98,16 @@ export default function HomeScreen() {
 
   useEffect(() => {
     startUdpDiscovery().catch(() => {});
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refreshUdpDiscovery().catch(() => {});
+      }
+    });
+    return () => {
+      try {
+        sub.remove();
+      } catch {}
+    };
     const offBle = onBlePhase((p) => {
       setBlePhase(p);
       if (p === 'connected') {

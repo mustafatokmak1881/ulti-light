@@ -26,6 +26,7 @@ serde = { version = "1", features = ["derive"] }
 cpal = "0.15"
 realfft = "3.4"
 parking_lot = "0.12"
+socket2 = { version = "0.5", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

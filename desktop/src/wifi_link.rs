@@ -3,9 +3,18 @@
 //! Discovery: ESPs broadcast `ULTI-HERE <mode>` to UDP 42425 every ~3s.
 //! Mode is one of: idle | music | game.
 //!
-//! After the PC or modem loses the LAN (adapter down / DHCP renew), Windows UDP
-//! sockets often stop receiving broadcasts until rebound. The RX thread rebinds
-//! on sustained errors; the TX socket is recreated when sends start failing.
+//! After the PC or modem loses the LAN (adapter down / DHCP renew / sleep),
+//! Windows UDP sockets frequently stop receiving broadcasts or silently drop
+//! TX packets until the socket is rebound.  Symptoms users see:
+//!   - commands stop reaching the ESP
+//!   - `ipconfig /flushdns` (or any network-stack refresh) "fixes" it
+//!
+//! Mitigations in this module:
+//!   1. SO_REUSEADDR on the RX socket so rapid rebind works on Windows.
+//!   2. Periodic RX *and* TX socket recreation (not only on hard error).
+//!   3. Commands always dual-send: unicast to known IPs **and** limited
+//!      broadcast, so a stale cached IP never blocks delivery.
+//!   4. Tighter rebind intervals after network flaps.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -15,16 +24,21 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use socket2::{Domain, Protocol, Socket, Type};
 
 /// UDP port every Ulti Light firmware listens on.
 pub const ULTI_LIGHT_PORT: u16 = 42424;
 const SUBNET_BROADCAST: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
 /// Drop devices that stop announcing (3s interval → miss a few).
-const STALE_SECS: u64 = 12;
+const STALE_SECS: u64 = 15;
 /// Rebind announce listener after this many consecutive recv failures (not timeouts).
-const RX_FAIL_REBIND: u32 = 8;
+const RX_FAIL_REBIND: u32 = 6;
 /// How often to force-rebind RX even when quiet (picks up new interface after modem reboot).
-const RX_REBIND_INTERVAL: Duration = Duration::from_secs(30);
+const RX_REBIND_INTERVAL: Duration = Duration::from_secs(12);
+/// When no devices are known, rebind more often so modem recovery is snappy.
+const RX_REBIND_WHEN_EMPTY: Duration = Duration::from_secs(5);
+/// Also refresh the TX socket on the same cadence so silent route breakage recovers.
+const TX_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WifiDeviceInfo {
@@ -52,16 +66,23 @@ pub struct WifiLink {
 }
 
 fn open_tx_socket() -> std::io::Result<UdpSocket> {
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_reuse_address(true)?;
     socket.set_broadcast(true)?;
     socket.set_nonblocking(false)?;
-    Ok(socket)
+    // Ephemeral local port.
+    socket.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into())?;
+    Ok(socket.into())
 }
 
 fn open_rx_socket() -> std::io::Result<UdpSocket> {
-    let listen = UdpSocket::bind(format!("0.0.0.0:{}", ULTI_LIGHT_PORT + 1))?;
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    // Critical on Windows: without REUSEADDR rapid rebind after adapter flaps fails.
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(false)?;
+    socket.bind(&SocketAddr::from(([0, 0, 0, 0], ULTI_LIGHT_PORT + 1)).into())?;
+    let listen: UdpSocket = socket.into();
     listen.set_read_timeout(Some(Duration::from_millis(500)))?;
-    // On Windows, SO_REUSEADDR helps after rapid rebind following adapter flaps.
     Ok(listen)
 }
 
@@ -80,6 +101,7 @@ impl WifiLink {
             let devices = devices.clone();
             let connected = connected.clone();
             let count = count.clone();
+            let tx_socket = socket.clone();
             thread::Builder::new()
                 .name("wifi-rx".into())
                 .spawn(move || {
@@ -97,20 +119,48 @@ impl WifiLink {
                     let mut buf = [0u8; 64];
                     let mut consecutive_fails: u32 = 0;
                     let mut last_rebind = Instant::now();
+                    let mut last_tx_refresh = Instant::now();
 
                     loop {
                         // Periodic rebind so a dead socket after modem/AP reboot recovers
                         // even when recv only times out (no hard error).
-                        if last_rebind.elapsed() >= RX_REBIND_INTERVAL {
+                        let empty = count.load(Ordering::Relaxed) == 0;
+                        let interval = if empty {
+                            RX_REBIND_WHEN_EMPTY
+                        } else {
+                            RX_REBIND_INTERVAL
+                        };
+                        if last_rebind.elapsed() >= interval {
                             match open_rx_socket() {
                                 Ok(s) => {
                                     listen = s;
                                     last_rebind = Instant::now();
                                     consecutive_fails = 0;
-                                    eprintln!("[wifi] announce listener rebound (periodic)");
+                                    eprintln!(
+                                        "[wifi] announce listener rebound (periodic, empty={empty})"
+                                    );
                                 }
                                 Err(e) => {
                                     eprintln!("[wifi] periodic rebind failed: {e}");
+                                }
+                            }
+                        }
+
+                        // Periodic TX refresh — send() can return Ok while the OS
+                        // silently drops packets after a routing/DHCP change.
+                        // flushdns / network-stack refresh used to mask this; we
+                        // now recover automatically.
+                        if last_tx_refresh.elapsed() >= TX_REFRESH_INTERVAL {
+                            if let Ok(mut g) = tx_socket.lock() {
+                                match open_tx_socket() {
+                                    Ok(s) => {
+                                        *g = s;
+                                        last_tx_refresh = Instant::now();
+                                        eprintln!("[wifi] TX socket refreshed (periodic)");
+                                    }
+                                    Err(e) => {
+                                        eprintln!("[wifi] TX periodic refresh failed: {e}");
+                                    }
                                 }
                             }
                         }
@@ -300,38 +350,27 @@ impl WifiLink {
         let is_music = data.len() >= 2 && data[0] == 0x02 && data[1] == 0x4D;
         let mut sent_any = false;
 
-        if is_music {
-            let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-            if self.with_tx_socket(|s| {
-                s.send_to(data, target)?;
-                Ok(())
-            }) {
-                sent_any = true;
-            }
-            if let Ok(d) = self.devices.lock() {
-                for ip in d.keys() {
-                    let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
+        // Always try limited broadcast first for music (high rate, many devices).
+        // For commands also always broadcast so a stale unicast IP never blocks delivery
+        // (the classic "flushdns fixed it" scenario after DHCP / modem flap).
+        let bcast = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
+        if self.with_tx_socket(|s| {
+            s.send_to(data, bcast)?;
+            Ok(())
+        }) {
+            sent_any = true;
+        }
+
+        if let Ok(d) = self.devices.lock() {
+            for ip in d.keys() {
+                let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
+                if is_music {
+                    // Best-effort; ignore individual failures for high-rate music.
                     let _ = self.with_tx_socket(|s| {
                         let _ = s.send_to(data, target);
                         Ok(())
                     });
-                }
-            }
-        } else {
-            if let Ok(d) = self.devices.lock() {
-                for ip in d.keys() {
-                    let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                    if self.with_tx_socket(|s| {
-                        s.send_to(data, target)?;
-                        Ok(())
-                    }) {
-                        sent_any = true;
-                    }
-                }
-            }
-            if !sent_any {
-                let target = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-                if self.with_tx_socket(|s| {
+                } else if self.with_tx_socket(|s| {
                     s.send_to(data, target)?;
                     Ok(())
                 }) {
@@ -339,6 +378,7 @@ impl WifiLink {
                 }
             }
         }
+
         sent_any
     }
 

@@ -224,9 +224,12 @@ export async function sendLine(line: string): Promise<void> {
 }
 
 export async function sendLines(lines: string[]): Promise<void> {
-  for (const line of lines) {
-    await sendLine(line);
-    await new Promise((r) => setTimeout(r, 100));
+  // Pace lines so ESP line parser never merges WSSID/WPASS/WAPPLY.
+  for (let i = 0; i < lines.length; i++) {
+    await sendLine(lines[i]);
+    // Longer gap after each line; extra settle after WAPPLY for hard_disconnect.
+    const gap = lines[i].toUpperCase().startsWith('WAPPLY') ? 250 : 150;
+    await new Promise((r) => setTimeout(r, gap));
   }
 }
 

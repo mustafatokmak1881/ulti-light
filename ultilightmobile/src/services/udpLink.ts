@@ -2,6 +2,9 @@
  * WiFi UDP — ports match desktop wifi_link.rs + ESP wifi_udp.rs
  *   Announce listen: 42425  ("ULTI-HERE idle|music|game")
  *   Command/music:   42424
+ *
+ * After modem / AP flaps, RN UDP sockets often go quiet. We rebind on a timer
+ * and when the device list goes empty so rediscovery is automatic.
  */
 
 export const ULTI_PORT = 42424;
@@ -23,6 +26,11 @@ const devices = new Map<string, WifiDevice>();
 const listeners = new Set<DeviceListener>();
 let started = false;
 let pruneTimer: ReturnType<typeof setInterval> | null = null;
+let rebindTimer: ReturnType<typeof setInterval> | null = null;
+let rebindInFlight = false;
+
+const STALE_MS = 12000;
+const REBIND_MS = 25000;
 
 function emit() {
   const list = [...devices.values()].sort((a, b) => a.ip.localeCompare(b.ip));
@@ -60,12 +68,18 @@ function prune() {
   const now = Date.now();
   let changed = false;
   for (const [ip, d] of devices) {
-    if (now - d.lastSeen > 12000) {
+    if (now - d.lastSeen > STALE_MS) {
       devices.delete(ip);
       changed = true;
     }
   }
-  if (changed) emit();
+  if (changed) {
+    emit();
+    if (devices.size === 0) {
+      // Kick a rebind so we recover after modem reboot without killing the app.
+      void rebindSockets('empty-fleet');
+    }
+  }
 }
 
 function handleAnnounce(msg: any, rinfo: { address: string }) {
@@ -86,20 +100,30 @@ function handleAnnounce(msg: any, rinfo: { address: string }) {
   const activity = (parts[1] || 'idle').toLowerCase();
   const ip = rinfo.address;
   if (!ip || ip === '0.0.0.0') return;
+  const isNew = !devices.has(ip);
   devices.set(ip, {
     ip,
     port: ULTI_PORT,
-    activity,
+    activity: activity === 'music' || activity === 'game' ? activity : 'idle',
     lastSeen: Date.now(),
   });
+  if (isNew) console.log('[udp] device discovered', ip, activity);
   emit();
 }
 
-export async function startUdpDiscovery(): Promise<void> {
-  if (started) return;
-  if (!loadUdp()) return;
-  started = true;
+function closeSockets() {
+  try {
+    rxSocket?.close();
+  } catch {}
+  try {
+    txSocket?.close();
+  } catch {}
+  rxSocket = null;
+  txSocket = null;
+}
 
+async function openSockets(): Promise<void> {
+  if (!loadUdp()) return;
   const create = UdpMod.createSocket
     ? UdpMod.createSocket.bind(UdpMod)
     : UdpMod.default?.createSocket?.bind(UdpMod.default);
@@ -120,7 +144,10 @@ export async function startUdpDiscovery(): Promise<void> {
   rxSocket.on('message', (msg: any, rinfo: any) => {
     handleAnnounce(msg, rinfo || { address: '' });
   });
-  rxSocket.on('error', (e: any) => console.warn('[udp] rx', e));
+  rxSocket.on('error', (e: any) => {
+    console.warn('[udp] rx error', e);
+    void rebindSockets('rx-error');
+  });
 
   await new Promise<void>((resolve, reject) => {
     rxSocket.once('listening', () => resolve());
@@ -131,10 +158,42 @@ export async function startUdpDiscovery(): Promise<void> {
       reject(e);
     }
   }).catch((e) => {
-    console.warn('[udp] bind 42425 failed (another app?)', e);
+    console.warn('[udp] bind 42425 failed', e);
   });
+}
 
+async function rebindSockets(reason: string): Promise<void> {
+  if (!started || rebindInFlight) return;
+  rebindInFlight = true;
+  try {
+    console.log('[udp] rebind sockets:', reason);
+    closeSockets();
+    await openSockets();
+  } catch (e) {
+    console.warn('[udp] rebind failed', e);
+  } finally {
+    rebindInFlight = false;
+  }
+}
+
+export async function startUdpDiscovery(): Promise<void> {
+  if (started) return;
+  if (!loadUdp()) return;
+  started = true;
+  await openSockets();
   pruneTimer = setInterval(prune, 3000);
+  rebindTimer = setInterval(() => {
+    void rebindSockets('periodic');
+  }, REBIND_MS);
+}
+
+/** Call when app returns to foreground or network may have changed. */
+export async function refreshUdpDiscovery(): Promise<void> {
+  if (!started) {
+    await startUdpDiscovery();
+    return;
+  }
+  await rebindSockets('refresh');
 }
 
 export function sendRaw(data: Uint8Array): boolean {
@@ -144,17 +203,19 @@ export function sendRaw(data: Uint8Array): boolean {
 
   const sendTo = (host: string) => {
     try {
-      // react-native-udp: send(data, offset, length, port, address, cb?)
       txSocket.send(bytes, 0, bytes.length, ULTI_PORT, host, (err: any) => {
-        if (err) console.warn('[udp] send', host, err);
+        if (err) {
+          console.warn('[udp] send', host, err);
+          void rebindSockets('tx-error');
+        }
       });
       ok = true;
     } catch (e) {
       console.warn('[udp] send throw', host, e);
+      void rebindSockets('tx-throw');
     }
   };
 
-  // Same as desktop: broadcast music/commands, then unicast known ESPs
   sendTo('255.255.255.255');
   for (const d of devices.values()) {
     sendTo(d.ip);
@@ -164,7 +225,6 @@ export function sendRaw(data: Uint8Array): boolean {
 
 export function sendLine(line: string): boolean {
   const payload = line.endsWith('\n') ? line : `${line}\r\n`;
-  // Prefer \r\n like desktop wifi_link
   const normalized = payload.endsWith('\r\n')
     ? payload
     : payload.endsWith('\n')
@@ -175,14 +235,11 @@ export function sendLine(line: string): boolean {
 
 export function stopUdpDiscovery() {
   if (pruneTimer) clearInterval(pruneTimer);
+  if (rebindTimer) clearInterval(rebindTimer);
   pruneTimer = null;
-  try {
-    rxSocket?.close();
-  } catch {}
-  try {
-    txSocket?.close();
-  } catch {}
-  rxSocket = null;
-  txSocket = null;
+  rebindTimer = null;
+  closeSockets();
   started = false;
+  devices.clear();
+  emit();
 }

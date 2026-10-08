@@ -13,6 +13,7 @@ export function brightnessLine(kind: 'idle' | 'fx' | 'music', level: number): st
 }
 
 export function wifiProvisionLines(ssid: string, password: string): string[] {
-  // Order required by ESP: WSSID, WPASS, then WAPPLY (flash + reconnect)
+  // Order required by ESP: WSSID → WPASS → WAPPLY (flash + hard_disconnect + rejoin).
+  // Hosts must space these (~150ms+); ESP tears down the old STA on WAPPLY immediately.
   return [`WSSID:${ssid}`, `WPASS:${password}`, 'WAPPLY'];
 }
