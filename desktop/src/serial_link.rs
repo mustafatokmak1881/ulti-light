@@ -25,6 +25,8 @@ struct OpenPort {
     /// Consecutive `available_ports` misses. Windows USB hubs briefly hide sibling
     /// COM ports when one device is unplugged — require several misses before drop.
     missing_scans: u8,
+    /// Rate-limit soft read/write warnings (Windows Uncategorized spam freezes the console).
+    last_soft_log: Instant,
 }
 
 #[derive(Clone)]
@@ -174,11 +176,14 @@ fn write_payload(inner: &Arc<Mutex<Vec<OpenPort>>>, payload: Vec<u8>) {
                 }
                 Err(ref e) => {
                     // Non-fatal / transient-ish: skip this frame for this port only.
-                    eprintln!(
-                        "[serial] write {} -> {:?} (skip frame, keep port)",
-                        entry.name,
-                        e.kind()
-                    );
+                    if entry.last_soft_log.elapsed() >= Duration::from_secs(10) {
+                        entry.last_soft_log = Instant::now();
+                        eprintln!(
+                            "[serial] write {} -> {:?} (skip frame; muted 10s)",
+                            entry.name,
+                            e.kind()
+                        );
+                    }
                     break;
                 }
             }
@@ -376,10 +381,13 @@ fn reconnect_loop(inner: Arc<Mutex<Vec<OpenPort>>>, prio_tx: SyncSender<Vec<u8>>
                         );
                         // drop e
                     } else {
-                        eprintln!(
-                            "[serial] {} missing from port list ({}/{}) — keeping open handle",
-                            e.name, e.missing_scans, MISS_LIMIT
-                        );
+                        // Only log first miss to avoid console spam during hub blips.
+                        if e.missing_scans == 1 {
+                            eprintln!(
+                                "[serial] {} briefly missing from port list — keeping handle",
+                                e.name
+                            );
+                        }
                         kept.push(e);
                     }
                 }
@@ -413,6 +421,9 @@ fn reconnect_loop(inner: Arc<Mutex<Vec<OpenPort>>>, prio_tx: SyncSender<Vec<u8>>
                     name: path,
                     port: p,
                     missing_scans: 0,
+                    last_soft_log: Instant::now()
+                        .checked_sub(Duration::from_secs(60))
+                        .unwrap_or_else(Instant::now),
                 });
                 drop(g);
                 let line = crate::idle_theme::wire_line();
@@ -429,7 +440,8 @@ fn spawn_drain_rx(inner: Arc<Mutex<Vec<OpenPort>>>) {
     thread::spawn(move || {
         let mut buf = [0u8; 512];
         loop {
-            thread::sleep(Duration::from_millis(5));
+            // 20ms is enough for RX drain; tighter polls + Uncategorized spam locked the UI.
+            thread::sleep(Duration::from_millis(20));
             let mut guard = match inner.lock() {
                 Ok(g) => g,
                 Err(_) => continue,
@@ -443,14 +455,17 @@ fn spawn_drain_rx(inner: Arc<Mutex<Vec<OpenPort>>>) {
                     Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
                     Err(ref e) if is_transient_serial_error(e) => {}
                     Err(ref e) if should_drop_serial_port(e) => dead.push(idx),
-                    // During hub re-enumeration Windows may return odd errors on still-valid
-                    // sibling ports — let reconnect_loop debounce decide, don't cull here.
+                    // Windows often returns Uncategorized on idle COM reads — keep port,
+                    // log at most once per 10s so the console does not freeze the app.
                     Err(ref e) => {
-                        eprintln!(
-                            "[serial] read {} -> {:?} (keeping port; reconnect loop decides)",
-                            entry.name,
-                            e.kind()
-                        );
+                        if entry.last_soft_log.elapsed() >= Duration::from_secs(10) {
+                            entry.last_soft_log = Instant::now();
+                            eprintln!(
+                                "[serial] read {} -> {:?} (keeping port; muted 10s)",
+                                entry.name,
+                                e.kind()
+                            );
+                        }
                     }
                 }
             }
