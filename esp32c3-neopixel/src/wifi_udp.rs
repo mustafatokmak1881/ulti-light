@@ -1,6 +1,7 @@
 //! WiFi UDP via `esp-radio` 0.18 + embassy-net 0.9.
 //!
-//! Listens on UDP 42424; announces `ULTI-HERE` on 42425.
+//! UDP 42424 = music only; announces `ULTI-HERE` on 42425.
+//! Control commands use TCP 42426 (`tcp_control`).
 
 use alloc::string::String;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -24,7 +25,8 @@ static RX_META: StaticCell<[PacketMetadata; 8]> = StaticCell::new();
 static RX_BUF: StaticCell<[u8; UDP_RX_BUF]> = StaticCell::new();
 static TX_META: StaticCell<[PacketMetadata; 4]> = StaticCell::new();
 static TX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-static RESOURCES: StaticCell<StackResources<8>> = StaticCell::new();
+/// Extra slots: UDP RX/TX meta + HTTP TCP + control TCP (+ margin).
+static RESOURCES: StaticCell<StackResources<16>> = StaticCell::new();
 
 /// Set by STA controller after (re)join so UDP announces immediately for host rediscovery.
 static FORCE_ANNOUNCE: core::sync::atomic::AtomicBool =
@@ -49,7 +51,7 @@ pub async fn run_wifi_udp(
     seed: u64,
 ) {
     crate::ulti_log::stage("wifi", "run_wifi_udp entered");
-    println!("[wifi] STA + UDP (esp-radio 0.18)");
+    println!("[wifi] STA + UDP music + TCP control (esp-radio 0.18)");
 
     let net_config = NetConfig::dhcpv4(Default::default());
     let (stack, mut runner) = embassy_net::new(
@@ -61,10 +63,13 @@ pub async fn run_wifi_udp(
 
     embassy_futures::join::join(
         runner.run(),
-        embassy_futures::join::join3(
-            wifi_controller_task(&mut controller),
-            udp_task(stack),
-            crate::http_info::run_http(stack),
+        embassy_futures::join::join(
+            embassy_futures::join::join3(
+                wifi_controller_task(&mut controller),
+                udp_task(stack),
+                crate::http_info::run_http(stack),
+            ),
+            crate::tcp_control::run_tcp_control(stack),
         ),
     )
     .await;
@@ -501,9 +506,27 @@ async fn udp_task(stack: embassy_net::Stack<'_>) {
         .await
         {
             embassy_futures::select::Either::First(Ok((n, _meta))) => {
-                if n >= 2 {
+                if n < 2 {
+                    // ignore
+                } else if n >= 2 && buf[0] == 0x02 && buf[1] == 0x4D {
+                    // Music binary: enqueue whole frame or drop whole frame.
+                    // Partial enqueue desyncs the binary parser and can swallow ASCII.
+                    let mut ok = true;
                     for &b in &buf[..n] {
-                        let _ = BLE_RX.try_send(b);
+                        if BLE_RX.try_send(b).is_err() {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        // Best-effort: nothing more we can do; next complete frame is fine.
+                    }
+                } else {
+                    // Text / control lines — push what fits; host will resend critical cmds.
+                    for &b in &buf[..n] {
+                        if BLE_RX.try_send(b).is_err() {
+                            break;
+                        }
                     }
                 }
             }

@@ -181,6 +181,8 @@ pub fn saved_theme() -> u8 {
 }
 
 /// Persist current runtime settings to flash (best-effort).
+/// Skips erase/write when the blob is identical — important because the host
+/// may re-push theme/brightness on every WiFi rediscovery (20s cadence).
 pub fn save() {
     let blob = Blob::pack_from_runtime();
     let bytes = blob.as_bytes();
@@ -189,6 +191,12 @@ pub fn save() {
     let Some(addr) = settings_addr(&flash) else {
         return;
     };
+
+    // Skip wear if nothing changed (read is cheap; erase is not).
+    let mut existing = [0u8; BLOB_LEN];
+    if flash.read(addr, &mut existing).is_ok() && existing == bytes {
+        return;
+    }
 
     // Sector erase then program (NOR flash rules).
     if flash.erase(addr, addr + SECTOR).is_err() {

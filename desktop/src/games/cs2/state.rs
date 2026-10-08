@@ -81,7 +81,27 @@ impl GsiTracker {
 impl PlayerTracker {
     fn ingest(&mut self, root: &Value) -> Vec<Cs2Event> {
         let Some(player) = root.get("player") else {
-            return Vec::new();
+            // No player block (menu / spectator gap) — release sticky overlays
+            // so ESP is not left white/fogged until the next match.
+            let mut out = Vec::new();
+            if self.in_smoke_overlay {
+                out.push(Cs2Event::SmokedOverlay { level: 0 });
+                self.in_smoke_overlay = false;
+            }
+            if self.in_flash_overlay {
+                out.push(Cs2Event::FlashedOverlay { level: 0 });
+                self.in_flash_overlay = false;
+            }
+            if self.in_bomb_ticker {
+                out.push(Cs2Event::BombTicker {
+                    active: false,
+                    tenths: None,
+                });
+                self.in_bomb_ticker = false;
+                self.bomb_plant_at = None;
+                self.last_bomb_wire_tenths = None;
+            }
+            return out;
         };
 
         let health = player.get("state").and_then(|s| s.get("health")).and_then(json_u32);
@@ -271,31 +291,59 @@ impl PlayerTracker {
             }
         }
 
-        if let (Some(prev), Some(now)) = (self.smoked, smoked) {
-            if now <= SMOKE_EXIT {
+        // Smoke overlay — always clear when GSI drops the field or falls below exit.
+        // While inside, push on any meaningful change (including decay) so ESP does not
+        // keep a stale high level after a missed CU000 / sparse updates.
+        match (self.smoked, smoked) {
+            (_, None) => {
                 if self.in_smoke_overlay {
                     out.push(Cs2Event::SmokedOverlay { level: 0 });
                 }
-            } else if now >= SMOKE_ENTER {
-                let delta = now.abs_diff(prev);
-                if !self.in_smoke_overlay || delta >= SMOKE_UPDATE_DELTA {
-                    out.push(Cs2Event::SmokedOverlay {
-                        level: smoke_wire_level(now),
-                    });
+            }
+            (prev_opt, Some(now)) => {
+                if now <= SMOKE_EXIT {
+                    if self.in_smoke_overlay {
+                        out.push(Cs2Event::SmokedOverlay { level: 0 });
+                    }
+                } else if now >= SMOKE_ENTER || self.in_smoke_overlay {
+                    let prev = prev_opt.unwrap_or(0);
+                    let delta = now.abs_diff(prev);
+                    let rising = now > prev;
+                    let falling = now < prev;
+                    // Enter, any rise, or decay steps — not only large deltas.
+                    if !self.in_smoke_overlay
+                        || rising
+                        || (falling && delta >= 1)
+                        || delta >= SMOKE_UPDATE_DELTA
+                    {
+                        out.push(Cs2Event::SmokedOverlay {
+                            level: smoke_wire_level(now),
+                        });
+                    }
                 }
             }
         }
 
+        // Flash overlay — same reliability rules (white wash must not stick).
         let now_flashed = flashed.unwrap_or(0);
         let prev_flashed = self.flashed.unwrap_or(0);
-        if now_flashed <= FLASH_EXIT {
+        if flashed.is_none() {
+            if self.in_flash_overlay {
+                out.push(Cs2Event::FlashedOverlay { level: 0 });
+            }
+        } else if now_flashed <= FLASH_EXIT {
             if self.in_flash_overlay {
                 out.push(Cs2Event::FlashedOverlay { level: 0 });
             }
         } else if now_flashed >= FLASH_ENTER || self.in_flash_overlay {
             let delta = now_flashed.abs_diff(prev_flashed);
             let rising = now_flashed > prev_flashed;
-            if !self.in_flash_overlay || delta >= FLASH_UPDATE_DELTA || rising {
+            let falling = now_flashed < prev_flashed;
+            if !self.in_flash_overlay
+                || rising
+                || (falling && delta >= 1)
+                || delta >= FLASH_UPDATE_DELTA
+            {
                 out.push(Cs2Event::FlashedOverlay {
                     level: flash_wire_level(now_flashed),
                 });
@@ -318,7 +366,8 @@ impl PlayerTracker {
         self.flashed = flashed;
         for ev in &out {
             if let Cs2Event::SmokedOverlay { level } = ev {
-                self.in_smoke_overlay = *level > SMOKE_EXIT as u8;
+                // Wire level 0 = off; any positive keeps overlay active until exit.
+                self.in_smoke_overlay = *level > 0;
             }
             if let Cs2Event::FlashedOverlay { level } = ev {
                 self.in_flash_overlay = *level > 0;

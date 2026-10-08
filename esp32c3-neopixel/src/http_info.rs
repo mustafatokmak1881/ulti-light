@@ -124,6 +124,7 @@ code{{background:#1f2937;padding:.15rem .4rem;border-radius:4px}}</style></head>
 <tr><td class=muted>IP</td><td><code>{}</code></td></tr>\
 <tr><td class=muted>HTTP</td><td><code>{}:{}</code></td></tr>\
 <tr><td class=muted>UDP music</td><td><code>{}:42424</code></td></tr>\
+<tr><td class=muted>TCP control</td><td><code>{}:42426</code></td></tr>\
 <tr><td class=muted>Announce</td><td><code>ULTI-HERE → :42425</code></td></tr>\
 <tr><td class=muted>WiFi SSID</td><td><code>{}</code></td></tr>\
 <tr><td class=muted>Activity</td><td><code>{}</code></td></tr>\
@@ -131,7 +132,7 @@ code{{background:#1f2937;padding:.15rem .4rem;border-radius:4px}}</style></head>
 <tr><td class=muted>Link</td><td class={}><code>{}</code></td></tr>\
 </table>\
 <p class=muted style=\"margin-top:1.5rem\">PC discovers this unit via UDP <code>ULTI-HERE</code> on port 42425. \
-Music/commands arrive on UDP 42424.</p>\
+Music on UDP 42424; commands on TCP 42426.</p>\
 </body></html>",
         ip.as_str(),
         ip.as_str(),

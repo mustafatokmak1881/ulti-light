@@ -1,23 +1,15 @@
-//! WiFi UDP transport — fire-and-forget music frames + reliable commands.
+//! WiFi transport: **UDP music** + **TCP control** + UDP discovery.
 //!
-//! Discovery: ESPs broadcast `ULTI-HERE <mode>` to UDP 42425 every ~3s.
-//! Mode is one of: idle | music | game.
+//! - Discovery: ESPs broadcast `ULTI-HERE <mode>` → UDP 42425 every ~3s
+//! - Music: fire-and-forget binary frames → UDP 42424
+//! - Commands (theme, brightness, game FX, Ls, CF/CU…): TCP 42426 with autoconnect
 //!
-//! After the PC or modem loses the LAN (adapter down / DHCP renew / sleep),
-//! Windows UDP sockets frequently stop receiving broadcasts or silently drop
-//! TX packets until the socket is rebound.  Symptoms users see:
-//!   - commands stop reaching the ESP
-//!   - `ipconfig /flushdns` (or any network-stack refresh) "fixes" it
-//!
-//! Mitigations in this module:
-//!   1. SO_REUSEADDR on the RX socket so rapid rebind works on Windows.
-//!   2. Periodic RX *and* TX socket recreation (not only on hard error).
-//!   3. Commands always dual-send: unicast to known IPs **and** limited
-//!      broadcast, so a stale cached IP never blocks delivery.
-//!   4. Tighter rebind intervals after network flaps.
+//! After DHCP / adapter flaps, Windows UDP sockets can go stale; TCP control still
+//! delivers critical lines. TX/RX UDP sockets are still rebound periodically for music.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -26,19 +18,24 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 
-/// UDP port every Ulti Light firmware listens on.
+use crate::idle_theme;
+use crate::led_brightness;
+use crate::music_react::idle_suppress_wire_line;
+
+/// UDP port — music frames (and legacy command fallback).
 pub const ULTI_LIGHT_PORT: u16 = 42424;
+/// TCP control plane (ESP listens).
+pub const CONTROL_PORT: u16 = 42426;
 const SUBNET_BROADCAST: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
-/// Drop devices that stop announcing (3s interval → miss a few).
 const STALE_SECS: u64 = 15;
-/// Rebind announce listener after this many consecutive recv failures (not timeouts).
 const RX_FAIL_REBIND: u32 = 6;
-/// How often to force-rebind RX even when quiet (picks up new interface after modem reboot).
 const RX_REBIND_INTERVAL: Duration = Duration::from_secs(12);
-/// When no devices are known, rebind more often so modem recovery is snappy.
 const RX_REBIND_WHEN_EMPTY: Duration = Duration::from_secs(5);
-/// Also refresh the TX socket on the same cadence so silent route breakage recovers.
 const TX_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const TCP_RW_TIMEOUT: Duration = Duration::from_secs(5);
+const TCP_HEARTBEAT: Duration = Duration::from_secs(5);
+const TCP_MANAGER_TICK: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WifiDeviceInfo {
@@ -47,6 +44,9 @@ pub struct WifiDeviceInfo {
     /// idle | music | game
     pub activity: String,
     pub http_url: String,
+    /// TCP control session up
+    #[serde(default)]
+    pub tcp_connected: bool,
 }
 
 #[derive(Clone)]
@@ -55,13 +55,20 @@ struct TrackedDevice {
     last_seen: Instant,
 }
 
+struct TcpSession {
+    stream: TcpStream,
+    last_ok: Instant,
+    last_hb: Instant,
+}
+
 #[derive(Clone)]
 pub struct WifiLink {
-    /// Shared TX socket — may be replaced after network changes.
     socket: Arc<Mutex<UdpSocket>>,
     devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>>,
+    tcp: Arc<Mutex<HashMap<IpAddr, TcpSession>>>,
     connected: Arc<AtomicBool>,
     count: Arc<AtomicUsize>,
+    tcp_count: Arc<AtomicUsize>,
     active: Arc<AtomicBool>,
 }
 
@@ -70,20 +77,44 @@ fn open_tx_socket() -> std::io::Result<UdpSocket> {
     socket.set_reuse_address(true)?;
     socket.set_broadcast(true)?;
     socket.set_nonblocking(false)?;
-    // Ephemeral local port.
     socket.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into())?;
     Ok(socket.into())
 }
 
 fn open_rx_socket() -> std::io::Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    // Critical on Windows: without REUSEADDR rapid rebind after adapter flaps fails.
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(false)?;
     socket.bind(&SocketAddr::from(([0, 0, 0, 0], ULTI_LIGHT_PORT + 1)).into())?;
     let listen: UdpSocket = socket.into();
     listen.set_read_timeout(Some(Duration::from_millis(500)))?;
     Ok(listen)
+}
+
+fn tcp_connect(ip: IpAddr) -> std::io::Result<TcpStream> {
+    let addr = SocketAddr::new(ip, CONTROL_PORT);
+    let stream = TcpStream::connect_timeout(&addr, TCP_CONNECT_TIMEOUT)?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(TCP_RW_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(TCP_RW_TIMEOUT));
+    Ok(stream)
+}
+
+fn tcp_write_line(stream: &mut TcpStream, line: &str) -> std::io::Result<()> {
+    let mut v = Vec::with_capacity(line.len() + 2);
+    v.extend_from_slice(line.as_bytes());
+    v.extend_from_slice(b"\r\n");
+    stream.write_all(&v)?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn push_state_sync(stream: &mut TcpStream) {
+    let _ = tcp_write_line(stream, idle_suppress_wire_line());
+    let _ = tcp_write_line(stream, &idle_theme::wire_line_for(idle_theme::get()));
+    let _ = tcp_write_line(stream, &led_brightness::wire_idle_brightness(led_brightness::idle_level()));
+    let _ = tcp_write_line(stream, &led_brightness::wire_fx_brightness(led_brightness::fx_level()));
+    let _ = tcp_write_line(stream, &led_brightness::wire_music_brightness(led_brightness::music_level()));
 }
 
 impl WifiLink {
@@ -93,10 +124,13 @@ impl WifiLink {
         let socket = Arc::new(Mutex::new(socket));
         let devices: Arc<Mutex<HashMap<IpAddr, TrackedDevice>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let tcp: Arc<Mutex<HashMap<IpAddr, TcpSession>>> = Arc::new(Mutex::new(HashMap::new()));
         let connected = Arc::new(AtomicBool::new(false));
         let count = Arc::new(AtomicUsize::new(0));
+        let tcp_count = Arc::new(AtomicUsize::new(0));
         let active = Arc::new(AtomicBool::new(true));
 
+        // Discovery RX + UDP TX refresh
         {
             let devices = devices.clone();
             let connected = connected.clone();
@@ -105,11 +139,13 @@ impl WifiLink {
             thread::Builder::new()
                 .name("wifi-rx".into())
                 .spawn(move || {
-                    let mut listen = match open_rx_socket() {
-                        Ok(s) => s,
-                        Err(e) => {
-                            eprintln!("[wifi] announce listener bind failed: {e}");
-                            return;
+                    let mut listen = loop {
+                        match open_rx_socket() {
+                            Ok(s) => break s,
+                            Err(e) => {
+                                eprintln!("[wifi] announce listener bind failed: {e} — retry in 2s");
+                                thread::sleep(Duration::from_secs(2));
+                            }
                         }
                     };
                     eprintln!(
@@ -122,8 +158,6 @@ impl WifiLink {
                     let mut last_tx_refresh = Instant::now();
 
                     loop {
-                        // Periodic rebind so a dead socket after modem/AP reboot recovers
-                        // even when recv only times out (no hard error).
                         let empty = count.load(Ordering::Relaxed) == 0;
                         let interval = if empty {
                             RX_REBIND_WHEN_EMPTY
@@ -140,27 +174,19 @@ impl WifiLink {
                                         "[wifi] announce listener rebound (periodic, empty={empty})"
                                     );
                                 }
-                                Err(e) => {
-                                    eprintln!("[wifi] periodic rebind failed: {e}");
-                                }
+                                Err(e) => eprintln!("[wifi] periodic rebind failed: {e}"),
                             }
                         }
 
-                        // Periodic TX refresh — send() can return Ok while the OS
-                        // silently drops packets after a routing/DHCP change.
-                        // flushdns / network-stack refresh used to mask this; we
-                        // now recover automatically.
                         if last_tx_refresh.elapsed() >= TX_REFRESH_INTERVAL {
                             if let Ok(mut g) = tx_socket.lock() {
                                 match open_tx_socket() {
                                     Ok(s) => {
                                         *g = s;
                                         last_tx_refresh = Instant::now();
-                                        eprintln!("[wifi] TX socket refreshed (periodic)");
+                                        eprintln!("[wifi] UDP TX socket refreshed (periodic)");
                                     }
-                                    Err(e) => {
-                                        eprintln!("[wifi] TX periodic refresh failed: {e}");
-                                    }
+                                    Err(e) => eprintln!("[wifi] UDP TX refresh failed: {e}"),
                                 }
                             }
                         }
@@ -191,7 +217,9 @@ impl WifiLink {
                                                 last_seen: Instant::now(),
                                             },
                                         );
-                                        d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
+                                        d.retain(|_, t| {
+                                            t.last_seen.elapsed().as_secs() < STALE_SECS
+                                        });
                                         count.store(d.len(), Ordering::Relaxed);
                                         connected.store(!d.is_empty(), Ordering::Relaxed);
                                         if is_new {
@@ -208,7 +236,9 @@ impl WifiLink {
                                 if timed_out {
                                     if let Ok(mut d) = devices.lock() {
                                         let before = d.len();
-                                        d.retain(|_, t| t.last_seen.elapsed().as_secs() < STALE_SECS);
+                                        d.retain(|_, t| {
+                                            t.last_seen.elapsed().as_secs() < STALE_SECS
+                                        });
                                         if d.len() != before {
                                             count.store(d.len(), Ordering::Relaxed);
                                             connected.store(!d.is_empty(), Ordering::Relaxed);
@@ -221,9 +251,7 @@ impl WifiLink {
                                     }
                                 } else {
                                     consecutive_fails = consecutive_fails.saturating_add(1);
-                                    eprintln!(
-                                        "[wifi] recv error ({consecutive_fails}): {e}"
-                                    );
+                                    eprintln!("[wifi] recv error ({consecutive_fails}): {e}");
                                     if consecutive_fails >= RX_FAIL_REBIND {
                                         match open_rx_socket() {
                                             Ok(s) => {
@@ -248,11 +276,113 @@ impl WifiLink {
                 .expect("[wifi] spawn rx thread");
         }
 
+        // TCP autoconnect + heartbeat manager
+        {
+            let devices = devices.clone();
+            let tcp = tcp.clone();
+            let tcp_count = tcp_count.clone();
+            thread::Builder::new()
+                .name("wifi-tcp".into())
+                .spawn(move || {
+                    eprintln!("[wifi] TCP control manager on port {CONTROL_PORT}");
+                    loop {
+                        thread::sleep(TCP_MANAGER_TICK);
+
+                        let wanted: Vec<IpAddr> = devices
+                            .lock()
+                            .map(|d| d.keys().copied().collect())
+                            .unwrap_or_default();
+
+                        // Drop sessions for IPs no longer announced.
+                        if let Ok(mut map) = tcp.lock() {
+                            let drop_ips: Vec<IpAddr> = map
+                                .keys()
+                                .copied()
+                                .filter(|ip| !wanted.contains(ip))
+                                .collect();
+                            for ip in drop_ips {
+                                if let Some(s) = map.remove(&ip) {
+                                    let _ = s.stream.shutdown(Shutdown::Both);
+                                    eprintln!("[wifi] TCP drop stale {ip}");
+                                }
+                            }
+                        }
+
+                        for ip in &wanted {
+                            let need_connect = tcp
+                                .lock()
+                                .map(|m| !m.contains_key(ip))
+                                .unwrap_or(true);
+                            if need_connect {
+                                match tcp_connect(*ip) {
+                                    Ok(mut stream) => {
+                                        // Probe + full state sync on every (re)connect.
+                                        let _ = tcp_write_line(&mut stream, "ULTI-LIGHT:PROBE");
+                                        // Drain OK (best-effort, non-blocking-ish)
+                                        let mut ack = [0u8; 64];
+                                        let _ = stream.read(&mut ack);
+                                        push_state_sync(&mut stream);
+                                        eprintln!("[wifi] TCP connected + state sync → {ip}");
+                                        if let Ok(mut map) = tcp.lock() {
+                                            map.insert(
+                                                *ip,
+                                                TcpSession {
+                                                    stream,
+                                                    last_ok: Instant::now(),
+                                                    last_hb: Instant::now(),
+                                                },
+                                            );
+                                            tcp_count.store(map.len(), Ordering::Relaxed);
+                                        }
+                                    }
+                                    Err(e) => {
+                                        // Quiet unless verbose — devices may still be booting.
+                                        let _ = e;
+                                    }
+                                }
+                                continue;
+                            }
+
+                            // Heartbeat existing session.
+                            if let Ok(mut map) = tcp.lock() {
+                                if let Some(sess) = map.get_mut(ip) {
+                                    if sess.last_hb.elapsed() >= TCP_HEARTBEAT {
+                                        match tcp_write_line(&mut sess.stream, "PING") {
+                                            Ok(()) => {
+                                                sess.last_hb = Instant::now();
+                                                sess.last_ok = Instant::now();
+                                                let mut ack = [0u8; 32];
+                                                let _ = sess.stream.read(&mut ack);
+                                            }
+                                            Err(e) => {
+                                                eprintln!(
+                                                    "[wifi] TCP heartbeat fail {ip}: {e} — reconnect"
+                                                );
+                                                let _ = sess.stream.shutdown(Shutdown::Both);
+                                                map.remove(ip);
+                                                tcp_count.store(map.len(), Ordering::Relaxed);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if let Ok(map) = tcp.lock() {
+                            tcp_count.store(map.len(), Ordering::Relaxed);
+                        }
+                    }
+                })
+                .expect("[wifi] spawn tcp manager");
+        }
+
         Self {
             socket,
             devices,
+            tcp,
             connected,
             count,
+            tcp_count,
             active,
         }
     }
@@ -272,11 +402,17 @@ impl WifiLink {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.connected.load(Ordering::Relaxed)
+        // Prefer TCP control, else discovery presence (music may still work).
+        self.tcp_count.load(Ordering::Relaxed) > 0
+            || self.connected.load(Ordering::Relaxed)
     }
 
     pub fn device_count(&self) -> usize {
         self.count.load(Ordering::Relaxed)
+    }
+
+    pub fn tcp_session_count(&self) -> usize {
+        self.tcp_count.load(Ordering::Relaxed)
     }
 
     pub fn device_ips(&self) -> Vec<IpAddr> {
@@ -286,11 +422,15 @@ impl WifiLink {
             .unwrap_or_default()
     }
 
-    /// Live list for UI: IP, UDP port, activity, HTTP link.
     pub fn device_infos(&self) -> Vec<WifiDeviceInfo> {
         let Ok(d) = self.devices.lock() else {
             return Vec::new();
         };
+        let tcp_ips: std::collections::HashSet<IpAddr> = self
+            .tcp
+            .lock()
+            .map(|m| m.keys().copied().collect())
+            .unwrap_or_default();
         let mut list: Vec<WifiDeviceInfo> = d
             .iter()
             .map(|(ip, t)| WifiDeviceInfo {
@@ -298,6 +438,7 @@ impl WifiLink {
                 port: ULTI_LIGHT_PORT,
                 activity: t.activity.clone(),
                 http_url: format!("http://{ip}/"),
+                tcp_connected: tcp_ips.contains(ip),
             })
             .collect();
         list.sort_by(|a, b| a.ip.cmp(&b.ip));
@@ -322,17 +463,17 @@ impl WifiLink {
         match f(&*guard) {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("[wifi] TX error: {e} — recreating socket");
+                eprintln!("[wifi] UDP TX error: {e} — recreating socket");
                 drop(guard);
                 if let Ok(mut g) = self.socket.lock() {
                     match open_tx_socket() {
                         Ok(s) => {
                             *g = s;
-                            eprintln!("[wifi] TX socket recreated");
+                            eprintln!("[wifi] UDP TX socket recreated");
                             f(&*g).is_ok()
                         }
                         Err(re) => {
-                            eprintln!("[wifi] TX recreate failed: {re}");
+                            eprintln!("[wifi] UDP TX recreate failed: {re}");
                             false
                         }
                     }
@@ -343,16 +484,25 @@ impl WifiLink {
         }
     }
 
+    /// Music binary → UDP only. Text lines should use [`send_line`].
     pub fn send_raw(&self, data: &[u8]) -> bool {
         if !self.active.load(Ordering::Relaxed) || data.is_empty() {
             return false;
         }
         let is_music = data.len() >= 2 && data[0] == 0x02 && data[1] == 0x4D;
-        let mut sent_any = false;
+        if !is_music {
+            // Treat as line without assuming UTF-8 structure — TCP path.
+            if let Ok(s) = std::str::from_utf8(data) {
+                let line = s.trim_end_matches(['\r', '\n']);
+                if !line.is_empty() {
+                    return self.send_line(line);
+                }
+            }
+            return self.send_udp_payload(data);
+        }
 
-        // Always try limited broadcast first for music (high rate, many devices).
-        // For commands also always broadcast so a stale unicast IP never blocks delivery
-        // (the classic "flushdns fixed it" scenario after DHCP / modem flap).
+        // Music: UDP broadcast + unicast
+        let mut sent_any = false;
         let bcast = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
         if self.with_tx_socket(|s| {
             s.send_to(data, bcast)?;
@@ -360,17 +510,31 @@ impl WifiLink {
         }) {
             sent_any = true;
         }
-
         if let Ok(d) = self.devices.lock() {
             for ip in d.keys() {
                 let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                if is_music {
-                    // Best-effort; ignore individual failures for high-rate music.
-                    let _ = self.with_tx_socket(|s| {
-                        let _ = s.send_to(data, target);
-                        Ok(())
-                    });
-                } else if self.with_tx_socket(|s| {
+                let _ = self.with_tx_socket(|s| {
+                    let _ = s.send_to(data, target);
+                    Ok(())
+                });
+            }
+        }
+        sent_any
+    }
+
+    fn send_udp_payload(&self, data: &[u8]) -> bool {
+        let mut sent_any = false;
+        let bcast = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
+        if self.with_tx_socket(|s| {
+            s.send_to(data, bcast)?;
+            Ok(())
+        }) {
+            sent_any = true;
+        }
+        if let Ok(d) = self.devices.lock() {
+            for ip in d.keys() {
+                let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
+                if self.with_tx_socket(|s| {
                     s.send_to(data, target)?;
                     Ok(())
                 }) {
@@ -378,15 +542,48 @@ impl WifiLink {
                 }
             }
         }
+        sent_any
+    }
 
+    fn send_tcp_line(&self, line: &str) -> bool {
+        let mut sent_any = false;
+        let mut dead: Vec<IpAddr> = Vec::new();
+        if let Ok(mut map) = self.tcp.lock() {
+            for (ip, sess) in map.iter_mut() {
+                match tcp_write_line(&mut sess.stream, line) {
+                    Ok(()) => {
+                        sess.last_ok = Instant::now();
+                        sent_any = true;
+                    }
+                    Err(e) => {
+                        eprintln!("[wifi] TCP write {ip} failed: {e}");
+                        dead.push(*ip);
+                    }
+                }
+            }
+            for ip in dead {
+                if let Some(s) = map.remove(&ip) {
+                    let _ = s.stream.shutdown(Shutdown::Both);
+                }
+            }
+            self.tcp_count.store(map.len(), Ordering::Relaxed);
+        }
         sent_any
     }
 
     pub fn send_line(&self, line: &str) -> bool {
-        let mut v = Vec::with_capacity(line.len() + 2);
-        v.extend_from_slice(line.as_bytes());
-        v.extend_from_slice(b"\r\n");
-        self.send_raw(&v)
+        if !self.active.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut ok = self.send_tcp_line(line);
+        // Fallback while TCP is still connecting after discovery.
+        if !ok {
+            let mut v = Vec::with_capacity(line.len() + 2);
+            v.extend_from_slice(line.as_bytes());
+            v.extend_from_slice(b"\r\n");
+            ok = self.send_udp_payload(&v);
+        }
+        ok
     }
 
     pub fn send_line_reliable(&self, line: &str) -> bool {
@@ -397,13 +594,11 @@ impl WifiLink {
         if lines.is_empty() {
             return true;
         }
-        let cap: usize = lines.iter().map(|s| s.len() + 2).sum();
-        let mut v = Vec::with_capacity(cap);
+        let mut ok = false;
         for line in lines {
-            v.extend_from_slice(line.as_bytes());
-            v.extend_from_slice(b"\r\n");
+            ok |= self.send_line(line);
         }
-        self.send_raw(&v)
+        ok
     }
 
     pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {

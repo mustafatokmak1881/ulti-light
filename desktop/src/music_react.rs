@@ -450,6 +450,8 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
         );
 
         let mut last_device_check = Instant::now();
+        let mut last_state_resync = Instant::now() - Duration::from_secs(30);
+        let mut last_wifi_count = link.wifi().device_count();
         loop {
             // Runtime path is USB/WiFi only — always near-realtime ticks.
             let on_ble = false;
@@ -459,6 +461,26 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             let min_interval_ms = 0u64;
 
             thread::sleep(Duration::from_millis(tick_ms));
+
+            // Re-push mode when a WiFi device appears (full resync) or lightly every 45s.
+            // Theme only on discovery — repeated `iN` would hit ESP flash save path.
+            let wifi_n = link.wifi().device_count();
+            let wifi_grew = wifi_n > last_wifi_count;
+            last_wifi_count = wifi_n;
+            if link.is_connected() && wifi_grew {
+                last_state_resync = Instant::now();
+                let _ = link.send_line_reliable(idle_suppress_wire_line());
+                let _ = link.send_line_reliable(&crate::idle_theme::wire_line_for(
+                    crate::idle_theme::get(),
+                ));
+                eprintln!("[music] full state resync after WiFi discovery (n={wifi_n})");
+            } else if link.is_connected()
+                && last_state_resync.elapsed() >= Duration::from_secs(45)
+            {
+                last_state_resync = Instant::now();
+                // Ls only — no flash write on ESP when already at same suppress state.
+                let _ = link.send_line_reliable(idle_suppress_wire_line());
+            }
 
             if last_device_check.elapsed() >= Duration::from_millis(800) {
                 last_device_check = Instant::now();

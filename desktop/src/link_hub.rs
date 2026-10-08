@@ -1,8 +1,11 @@
-//! USB-serial + WiFi UDP transport hub. BLE is provisioning-only (WiFi credentials).
+//! USB-serial + WiFi transport hub. BLE is provisioning-only (WiFi credentials).
 //!
-//! Runtime TX (music, game FX, theme, brightness) goes over **USB and/or WiFi only**.
-//! Bluetooth is used solely to push WiFi SSID/password to a fleet of devices once
-//! per venue — after that the devices speak UDP and the BLE link is not required.
+//! Runtime TX goes over **USB and/or WiFi**:
+//! - WiFi **music** → UDP 42424
+//! - WiFi **commands** → TCP 42426 (autoconnect + state sync)
+//! - Discovery → UDP 42425 `ULTI-HERE`
+//!
+//! Bluetooth is used solely to push WiFi SSID/password once per venue.
 
 use serde::Serialize;
 

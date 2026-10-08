@@ -178,8 +178,11 @@ where
     }
     let id = id as u8;
     idle.apply_theme_now(id, led);
+    let changed = crate::settings::saved_theme() != id;
     crate::settings::note_theme(id);
-    crate::settings::save();
+    if changed {
+        crate::settings::save();
+    }
     true
 }
 

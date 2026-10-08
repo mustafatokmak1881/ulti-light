@@ -5,6 +5,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
+use embassy_time::Instant;
+
 use crate::constants::LED_COUNT;
 use crate::led_io::{clear_leds, write_frame};
 use smart_leds::{RGB8, SmartLedsWrite};
@@ -13,10 +15,21 @@ use smart_leds::{RGB8, SmartLedsWrite};
 const IDLE_TICK_MS: u32 = 70;
 /// ~40 s C4 at 70 ms per idle frame.
 const C4_TICKS: u32 = 40_000 / IDLE_TICK_MS;
+/// Host gone mid-plant (no CB update) — clear ticker so ring is not stuck red forever.
+const HOST_STALE_MS: u32 = 12_000;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static TICK: AtomicU32 = AtomicU32::new(0);
 static WIRE_TENTHS: AtomicU16 = AtomicU16::new(0);
+static LAST_HOST_MS: AtomicU32 = AtomicU32::new(0);
+
+fn now_ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
+
+fn touch_host() {
+    LAST_HOST_MS.store(now_ms(), Ordering::Relaxed);
+}
 
 pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
@@ -25,6 +38,7 @@ pub fn set_active(active: bool) {
         if WIRE_TENTHS.load(Ordering::Relaxed) == 0 {
             WIRE_TENTHS.store(400, Ordering::Relaxed);
         }
+        touch_host();
     } else {
         TICK.store(0, Ordering::Relaxed);
         WIRE_TENTHS.store(0, Ordering::Relaxed);
@@ -37,10 +51,23 @@ pub fn set_countdown_tenths(tenths: u16) {
         return;
     }
     WIRE_TENTHS.store(tenths, Ordering::Relaxed);
+    touch_host();
 }
 
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let last = LAST_HOST_MS.load(Ordering::Relaxed);
+    if last != 0 {
+        let elapsed = now_ms().wrapping_sub(last);
+        if elapsed >= HOST_STALE_MS {
+            esp_println::println!("[cs2] bomb ticker host-stale ({elapsed} ms) → off");
+            set_active(false);
+            return false;
+        }
+    }
+    true
 }
 
 /// `CB` on (dispatch), `CB0` off, `CB400` = 40.0 s remaining.

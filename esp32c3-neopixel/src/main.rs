@@ -31,6 +31,7 @@ mod ulti_log;
 mod http_info;
 mod ws2812_rmt;
 mod wifi_udp;
+mod tcp_control;
 
 use core::cell::UnsafeCell;
 use dispatch::dispatch_line;
@@ -60,7 +61,13 @@ struct BinState {
     pos: u8,
     buf: [u8; 8],
     last_seq: u16,
+    /// Milliseconds (embassy Instant) when `pos` last advanced — incomplete
+    /// frames older than BIN_STALE_MS are discarded so they cannot eat ASCII cmds.
+    last_ms: u32,
 }
+
+/// Incomplete binary music header/payload older than this is aborted.
+const BIN_STALE_MS: u32 = 40;
 
 /// Single-task binary frame parser state. `Sync` is safe because only the
 /// cooperative `device_loop` touches it (no real preemptive concurrent access).
@@ -72,6 +79,7 @@ static BIN_STATE: SyncBinState = SyncBinState(UnsafeCell::new(BinState {
     pos: 0,
     buf: [0; 8],
     last_seq: 0xFFFF,
+    last_ms: 0,
 }));
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -398,18 +406,30 @@ where
 {
     // Binary music frame: [0x02] [0x4D] [seq_hi] [seq_lo] [6 packed bytes] = 10 bytes
     let state = unsafe { &mut *BIN_STATE.0.get() };
+    let now_ms = embassy_time::Instant::now().as_millis() as u32;
+
+    // Incomplete frame left over from a dropped UDP/BLE chunk must not swallow ASCII.
+    if state.pos > 0 {
+        let age = now_ms.wrapping_sub(state.last_ms);
+        if age > BIN_STALE_MS {
+            state.pos = 0;
+        }
+    }
 
     if state.pos == 0 {
         if byte == 0x02 {
             state.pos = 1;
+            state.last_ms = now_ms;
             return false;
         }
     } else if state.pos == 1 {
         if byte == 0x4D {
             state.pos = 2;
+            state.last_ms = now_ms;
             return false;
         } else {
             state.pos = 0;
+            // Fall through: treat this byte as possible ASCII start
         }
     } else {
         let idx = (state.pos - 2) as usize;
@@ -417,6 +437,7 @@ where
             state.buf[idx] = byte;
         }
         state.pos += 1;
+        state.last_ms = now_ms;
         if state.pos >= 10 {
             let seq = ((state.buf[0] as u16) << 8) | (state.buf[1] as u16);
             let mut bands = [0u8; crate::constants::LED_COUNT];
