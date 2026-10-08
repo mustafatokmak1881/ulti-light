@@ -57,6 +57,8 @@ struct DeviceStatus {
     ble_phase: BlePhaseDto,
     wifi_connected: bool,
     wifi_count: u32,
+    /// TCP control sessions currently established.
+    wifi_tcp_count: u32,
     /// "ip:42424" entries for each WiFi-discovered ESP
     wifi_devices: Vec<String>,
     wifi_device_infos: Vec<ulti_light::wifi_link::WifiDeviceInfo>,
@@ -73,6 +75,7 @@ impl From<DeviceLinkStatus> for DeviceStatus {
             ble_phase: s.ble_phase,
             wifi_connected: s.wifi_connected,
             wifi_count: s.wifi_count,
+            wifi_tcp_count: s.wifi_tcp_count,
             wifi_devices: s.wifi_devices,
             wifi_device_infos: s.wifi_device_infos,
         }
@@ -162,13 +165,13 @@ fn device_send_err(transport: TransportKind) -> String {
             "Could not send to the ESP32. Check the USB connection.".into()
         }
         TransportKind::Wifi => {
-            "Could not send to the ESP32. Check WiFi — same network as Ulti Light?".into()
+            "Could not send over WiFi. Wait for TCP control (port 42426) or check same LAN as Ulti Light.".into()
         }
         TransportKind::Ble => {
             "Bluetooth is only for WiFi setup, not runtime. Use USB or WiFi.".into()
         }
         TransportKind::None => {
-            "Device not connected. Plug USB or wait for WiFi discovery (ULTI-HERE).".into()
+            "Device not connected. Plug USB or wait for WiFi discovery (ULTI-HERE), then TCP control.".into()
         }
     }
 }

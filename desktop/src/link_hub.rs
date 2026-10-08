@@ -61,9 +61,11 @@ pub struct DeviceLinkStatus {
     pub ble_phase: BlePhaseDto,
     pub wifi_connected: bool,
     pub wifi_count: u32,
+    /// TCP control sessions (port 42426) currently up.
+    pub wifi_tcp_count: u32,
     /// Legacy string list "ip:port"
     pub wifi_devices: Vec<String>,
-    /// Live per-device status (IP, activity, HTTP URL).
+    /// Live per-device status (IP, activity, HTTP URL, tcp_connected).
     pub wifi_device_infos: Vec<WifiDeviceInfo>,
 }
 
@@ -152,6 +154,7 @@ impl LinkHub {
             ble_phase: self.ble.phase().into(),
             wifi_connected: self.wifi.is_connected(),
             wifi_count: self.wifi.device_count() as u32,
+            wifi_tcp_count: self.wifi.tcp_session_count() as u32,
             wifi_devices: self
                 .wifi
                 .device_ips()

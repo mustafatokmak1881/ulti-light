@@ -65,7 +65,7 @@ let diagBootstrapped = false;
 const DEVICE_MSG_WAITING =
   "Plug USB or wait for WiFi. Bluetooth is only used to push WiFi SSID/password to devices.";
 const DEVICE_MSG_DISCONNECTED =
-  "Device disconnected — check USB or WiFi (same network).";
+  "Device disconnected — check USB or WiFi/TCP (same network).";
 const BLE_MSG = {
   scanning: "Scanning Bluetooth — looking for Ulti Light devices…",
   connecting: "Ulti Light found — establishing Bluetooth connection…",
@@ -137,7 +137,7 @@ function deviceBannerMessage(status) {
   }
   return {
     text: serialEverConnected
-      ? "Device disconnected — check USB or WiFi."
+      ? "Device disconnected — check USB or WiFi/TCP."
       : "Plug USB, or Scan Bluetooth to push WiFi credentials.",
     tone: "warn",
   };
@@ -198,6 +198,7 @@ function activityBadge(activity) {
 function renderWifiDevices(status) {
   const infos = status?.wifi_device_infos ?? [];
   const legacy = status?.wifi_devices ?? [];
+  const tcpCount = status?.wifi_tcp_count ?? 0;
   if (!wifiDeviceList || !wifiDeviceItems) return;
 
   const devices =
@@ -213,6 +214,7 @@ function renderWifiDevices(status) {
             port: Number(port) || 42424,
             activity: "idle",
             http_url: `http://${ip}/`,
+            tcp_connected: false,
           };
         });
 
@@ -224,18 +226,27 @@ function renderWifiDevices(status) {
   wifiDeviceList.hidden = false;
   const countLabel =
     devices.length === 1 ? "1 UltiLight" : `${devices.length} UltiLight`;
+  const tcpLabel =
+    tcpCount > 0
+      ? ` · ${tcpCount} TCP control`
+      : " · TCP connecting…";
   wifiDeviceItems.innerHTML =
-    `<li class="wifi-count-row"><strong>${countLabel}</strong> connected</li>` +
+    `<li class="wifi-count-row"><strong>${countLabel}</strong> discovered${tcpLabel}</li>` +
     devices
       .map((d) => {
         const ip = d.ip || "?";
         const port = d.port || 42424;
         const href = d.http_url || `http://${ip}/`;
         const act = d.activity || "idle";
+        const tcpOk = d.tcp_connected === true;
+        const tcpBadge = tcpOk
+          ? `<span class="port-tag" style="color:#4ade80">TCP :42426</span>`
+          : `<span class="port-tag" style="opacity:.7">TCP…</span>`;
         return `<li class="wifi-device-row">
           <a href="${href}" target="_blank" rel="noopener">${ip}</a>
           ${activityBadge(act)}
-          <span class="port-tag">UDP :${port} · HTTP :80</span>
+          ${tcpBadge}
+          <span class="port-tag">UDP music :${port} · HTTP :80</span>
         </li>`;
       })
       .join("");
@@ -245,11 +256,15 @@ function wifiConnectionLabel(status) {
   const {
     wifi_connected: wifiConnected = false,
     wifi_count: wifiCount = 0,
+    wifi_tcp_count: wifiTcpCount = 0,
     transport = "none",
   } = status ?? {};
   if (wifiConnected && wifiCount > 0) {
     const n = wifiCount === 1 ? "1 UltiLight" : `${wifiCount} UltiLight`;
-    return { text: `Online · ${n}`, tone: "ok" };
+    if (wifiTcpCount > 0) {
+      return { text: `Online · ${n} · TCP control`, tone: "ok" };
+    }
+    return { text: `Discovered · ${n} · TCP connecting…`, tone: "info" };
   }
   if (transport === "wifi") {
     return { text: "Connected", tone: "ok" };
