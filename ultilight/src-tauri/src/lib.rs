@@ -407,6 +407,13 @@ fn connect_bluetooth(link: State<'_, AppLink>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn rescan_wifi(link: State<'_, AppLink>) -> Result<String, String> {
+    link.0.rescan_wifi();
+    log_app("WiFi rescan requested — waiting for ULTI-HERE + TCP reconnect");
+    Ok("Rescan started — waiting for ULTI-HERE (~3s) then TCP control".into())
+}
+
 /// Push WiFi SSID/password to every BLE-linked (and USB) device, then they join that AP.
 #[tauri::command]
 fn provision_wifi(
@@ -778,6 +785,7 @@ pub fn run() {
             export_diag_log_cmd,
             get_serial_status,
             connect_bluetooth,
+            rescan_wifi,
             provision_wifi,
             get_setup_status,
             list_idle_themes,

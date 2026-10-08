@@ -70,6 +70,8 @@ pub struct WifiLink {
     count: Arc<AtomicUsize>,
     tcp_count: Arc<AtomicUsize>,
     active: Arc<AtomicBool>,
+    /// Set by UI "Rescan" — RX thread rebinds sockets; TCP sessions dropped.
+    rescan_req: Arc<AtomicBool>,
 }
 
 fn open_tx_socket() -> std::io::Result<UdpSocket> {
@@ -129,6 +131,7 @@ impl WifiLink {
         let count = Arc::new(AtomicUsize::new(0));
         let tcp_count = Arc::new(AtomicUsize::new(0));
         let active = Arc::new(AtomicBool::new(true));
+        let rescan_req = Arc::new(AtomicBool::new(false));
 
         // Discovery RX + UDP TX refresh
         {
@@ -136,6 +139,7 @@ impl WifiLink {
             let connected = connected.clone();
             let count = count.clone();
             let tx_socket = socket.clone();
+            let rescan_req = rescan_req.clone();
             thread::Builder::new()
                 .name("wifi-rx".into())
                 .spawn(move || {
@@ -158,6 +162,34 @@ impl WifiLink {
                     let mut last_tx_refresh = Instant::now();
 
                     loop {
+                        if rescan_req.swap(false, Ordering::SeqCst) {
+                            eprintln!("[wifi] rescan requested — rebind UDP + clear discovery cache");
+                            if let Ok(mut d) = devices.lock() {
+                                d.clear();
+                                count.store(0, Ordering::Relaxed);
+                                connected.store(false, Ordering::Relaxed);
+                            }
+                            match open_rx_socket() {
+                                Ok(s) => {
+                                    listen = s;
+                                    last_rebind = Instant::now();
+                                    consecutive_fails = 0;
+                                    eprintln!("[wifi] announce listener rebound (rescan)");
+                                }
+                                Err(e) => eprintln!("[wifi] rescan RX bind failed: {e}"),
+                            }
+                            if let Ok(mut g) = tx_socket.lock() {
+                                match open_tx_socket() {
+                                    Ok(s) => {
+                                        *g = s;
+                                        last_tx_refresh = Instant::now();
+                                        eprintln!("[wifi] UDP TX rebound (rescan)");
+                                    }
+                                    Err(e) => eprintln!("[wifi] rescan TX bind failed: {e}"),
+                                }
+                            }
+                        }
+
                         let empty = count.load(Ordering::Relaxed) == 0;
                         let interval = if empty {
                             RX_REBIND_WHEN_EMPTY
@@ -281,12 +313,24 @@ impl WifiLink {
             let devices = devices.clone();
             let tcp = tcp.clone();
             let tcp_count = tcp_count.clone();
+            let rescan_req_tcp = rescan_req.clone();
             thread::Builder::new()
                 .name("wifi-tcp".into())
                 .spawn(move || {
                     eprintln!("[wifi] TCP control manager on port {CONTROL_PORT}");
                     loop {
                         thread::sleep(TCP_MANAGER_TICK);
+
+                        // Rescan drops TCP so manager reconnects after fresh ULTI-HERE.
+                        if rescan_req_tcp.load(Ordering::SeqCst) {
+                            if let Ok(mut map) = tcp.lock() {
+                                for (ip, s) in map.drain() {
+                                    let _ = s.stream.shutdown(Shutdown::Both);
+                                    eprintln!("[wifi] TCP closed on rescan {ip}");
+                                }
+                                tcp_count.store(0, Ordering::Relaxed);
+                            }
+                        }
 
                         let wanted: Vec<IpAddr> = devices
                             .lock()
@@ -384,7 +428,28 @@ impl WifiLink {
             count,
             tcp_count,
             active,
+            rescan_req,
         }
+    }
+
+    /// Clear discovery cache, rebind UDP sockets, drop TCP sessions.
+    /// Devices reappear on next `ULTI-HERE` (~3s); TCP reconnects automatically.
+    pub fn request_rescan(&self) {
+        self.rescan_req.store(true, Ordering::SeqCst);
+        // Also clear devices immediately so UI shows empty until rediscovery.
+        if let Ok(mut d) = self.devices.lock() {
+            d.clear();
+            self.count.store(0, Ordering::Relaxed);
+            self.connected.store(false, Ordering::Relaxed);
+        }
+        if let Ok(mut map) = self.tcp.lock() {
+            for (ip, s) in map.drain() {
+                let _ = s.stream.shutdown(Shutdown::Both);
+                eprintln!("[wifi] TCP closed (rescan) {ip}");
+            }
+            self.tcp_count.store(0, Ordering::Relaxed);
+        }
+        eprintln!("[wifi] rescan requested");
     }
 
     pub fn add_device(&self, ip: IpAddr) {

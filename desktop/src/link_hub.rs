@@ -90,6 +90,11 @@ impl LinkHub {
         self.ble.request_connect();
     }
 
+    /// Force WiFi rediscovery: clear device list, rebind UDP, drop TCP control sessions.
+    pub fn rescan_wifi(&self) {
+        self.wifi.request_rescan();
+    }
+
     pub fn wifi(&self) -> &WifiLink {
         &self.wifi
     }

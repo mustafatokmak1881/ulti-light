@@ -28,6 +28,7 @@ const wifiSsidInput = document.getElementById("wifi-ssid");
 const wifiPassInput = document.getElementById("wifi-pass");
 const wifiProvisionBtn = document.getElementById("wifi-provision-btn");
 const wifiProvisionMsg = document.getElementById("wifi-provision-msg");
+const wifiRescanBtn = document.getElementById("wifi-rescan-btn");
 const wifiDeviceList = document.getElementById("wifi-device-list");
 const wifiDeviceItems = document.getElementById("wifi-device-items");
 const statusDot = document.getElementById("status-dot");
@@ -371,6 +372,38 @@ async function connectBluetooth() {
       if (!bleConnectBtn) return;
     });
   }, 400);
+}
+
+async function rescanWifi() {
+  if (wifiRescanBtn) {
+    wifiRescanBtn.disabled = true;
+    wifiRescanBtn.textContent = "Scanning…";
+  }
+  if (wifiConnectionState) {
+    wifiConnectionState.textContent = "Rescanning…";
+  }
+  try {
+    const msg = await invoke("rescan_wifi");
+    if (wifiProvisionMsg && typeof msg === "string") {
+      // brief feedback without overwriting provision errors permanently
+    }
+  } catch (e) {
+    showError(e);
+  }
+  // Poll until ULTI-HERE / TCP comes back (or timeout)
+  let n = 0;
+  const tick = () => {
+    refreshSerialStatus().finally(() => {
+      n += 1;
+      if (n < 12) {
+        setTimeout(tick, 500);
+      } else if (wifiRescanBtn) {
+        wifiRescanBtn.disabled = false;
+        wifiRescanBtn.textContent = "Rescan";
+      }
+    });
+  };
+  setTimeout(tick, 300);
 }
 
 async function provisionWifi() {
@@ -977,3 +1010,4 @@ refresh();
 setInterval(refreshSerialStatus, 800);
 
 if (bleConnectBtn) bleConnectBtn.addEventListener("click", () => { connectBluetooth(); });
+if (wifiRescanBtn) wifiRescanBtn.addEventListener("click", () => { rescanWifi(); });
