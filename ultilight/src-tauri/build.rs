@@ -18,7 +18,7 @@ fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 }
 
 fn rounded_rect_sdf(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
-    let px = x - w * 0.5;
+     let px = x - w * 0.5;
     let py = y - h * 0.5;
     let hx = w * 0.5 - r;
     let hy = h * 0.5 - r;

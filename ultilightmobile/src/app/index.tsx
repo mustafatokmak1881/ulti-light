@@ -84,7 +84,7 @@ export default function HomeScreen() {
   const [musicBri, setMusicBri] = useState(BRIGHTNESS_DEFAULTS.music);
   const [ledMode, setLedMode] = useState<'auto' | 'music' | 'idle'>('auto');
 
-  const [ssid, setSsid] = useState('GS5');
+  const [ssid, setSsid] = useState('SUPERONLINE_WiFi_5G_1597');
   const [pass, setPass] = useState('');
   const [provisionMsg, setProvisionMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -385,7 +385,7 @@ export default function HomeScreen() {
                   style={styles.input}
                   value={ssid}
                   onChangeText={setSsid}
-                  placeholder="GS5"
+                  placeholder="SUPERONLINE_WiFi_5G_1597"
                   placeholderTextColor={Colors.muted}
                   maxLength={32}
                   autoCapitalize="none"

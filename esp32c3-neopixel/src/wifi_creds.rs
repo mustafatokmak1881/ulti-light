@@ -2,7 +2,7 @@
 //!
 //! Load order at boot:
 //!   1. Flash sector (last successful WSSID/WPASS)
-//!   2. Compile-time venue default (GS5 / Evci1881?) only if flash empty
+//!   2. Compile-time venue default (SUPERONLINE_WiFi_5G_1597 / sF2jJjqVN75a) only if flash empty
 //!
 //! BLE/USB `WSSID` / `WPASS` / `WAPPLY` updates RAM; **WAPPLY** also writes flash
 //! so the next boot reconnects without another BT provision.
@@ -164,11 +164,11 @@ fn ensure_seeded() {
     critical_section::with(|cs| {
         let mut g = CREDS.borrow(cs).borrow_mut();
         if g.ssid.is_empty() {
-            let _ = g.ssid.push_str("GS5");
-            let _ = g.pass.push_str("Evci1881?");
+            let _ = g.ssid.push_str("SUPERONLINE_WiFi_5G_1597");
+            let _ = g.pass.push_str("sF2jJjqVN75a");
         }
     });
-    println!("[wifi-cred] using factory default SSID=GS5");
+    println!("[wifi-cred] using factory default SSID=SUPERONLINE_WiFi_5G_1597");
 }
 
 /// Call once from `main` after settings load (optional — also lazy on first use).
