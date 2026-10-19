@@ -46,10 +46,13 @@ pub fn set_phase(phase: WifiLedPhase, hold_ms: u32) {
 }
 
 pub fn signal_cred_rx() {
+    crate::idle_effect::set_suppress_idle(false);
     set_phase(WifiLedPhase::CredRx, 700);
 }
 
 pub fn signal_connecting() {
+    // Never leave Ls1 black under a sticky yellow chase / reconnect.
+    crate::idle_effect::set_suppress_idle(false);
     set_phase(WifiLedPhase::Connecting, 0); // sticky
 }
 

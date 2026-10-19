@@ -4,8 +4,8 @@
 //!   1. Flash sector (last successful WSSID/WPASS)
 //!   2. Compile-time venue default (SUPERONLINE_WiFi_5G_1597 / sF2jJjqVN75a) only if flash empty
 //!
-//! BLE/USB `WSSID` / `WPASS` / `WAPPLY` updates RAM; **WAPPLY** also writes flash
-//! so the next boot reconnects without another BT provision.
+//! BLE/USB `WSSID` / `WPASS` / `WAPPLY` update RAM only.
+//! Flash is written after a successful STA join so wrong passwords are not persisted.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -210,13 +210,15 @@ pub fn set_pass(raw: &[u8]) {
 
 pub fn request_apply() {
     ensure_seeded();
-    // Persist so reboot uses these credentials without BT.
-    save_to_flash();
+    // RAM only — flash is written after a *successful* STA join (wifi_udp).
+    // Writing wrong passwords here caused long flash stalls + sticky bad creds.
     APPLY_REQ.store(true, Ordering::SeqCst);
     // ESP32-C3 (RV32IMC): core AtomicU32 has load/store but not RMW (fetch_add).
     let gen = CRED_GEN.load(Ordering::SeqCst).wrapping_add(1);
     CRED_GEN.store(gen, Ordering::SeqCst);
-    println!("[wifi-cred] apply requested (flash saved, gen={})", gen);
+    println!("[wifi-cred] apply requested (gen={}, flash deferred until join OK)", gen);
+    // Release music/game black ring immediately so WAPPLY never freezes on clear_leds.
+    crate::idle_effect::set_suppress_idle(false);
     crate::wifi_status::signal_cred_rx();
 }
 

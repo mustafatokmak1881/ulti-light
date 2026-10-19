@@ -148,6 +148,8 @@ async fn scan_and_log(
 
 async fn hard_disconnect(controller: &mut WifiController<'static>) {
     println!("[wifi] hard_disconnect: begin");
+    // Drop Ls1 black immediately — WiFi teardown can block the LED task briefly.
+    crate::idle_effect::set_suppress_idle(false);
     crate::wifi_status::signal_connecting();
     // disconnect_async already waits for link-down; bound it so we never hang.
     match embassy_futures::select::select(
@@ -171,7 +173,7 @@ async fn hard_disconnect(controller: &mut WifiController<'static>) {
         }
     }
     // Minimal settle so the driver accepts set_config on a new SSID.
-    Timer::after(Duration::from_millis(50)).await;
+    Timer::after(Duration::from_millis(30)).await;
     println!("[wifi] hard_disconnect: done");
 }
 

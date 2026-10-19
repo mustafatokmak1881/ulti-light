@@ -27,7 +27,8 @@ static SUPPRESS_IDLE: AtomicBool = AtomicBool::new(false);
 /// disconnects without sending Ls0 — otherwise the ring stays pure black.
 static LAST_HOST_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// If suppress is on and no host packet for this long → auto-clear (safety net).
-const STALE_SUPPRESS_MS: u32 = 45_000;
+/// Host gone (WiFi drop / wrong password) — release black ring quickly.
+const STALE_SUPPRESS_MS: u32 = 4_000;
 
 pub fn set_suppress_idle(on: bool) {
     let prev = SUPPRESS_IDLE.load(Ordering::Relaxed);
