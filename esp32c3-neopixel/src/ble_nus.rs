@@ -293,6 +293,11 @@ async fn gatt_events_task<P: PacketPool>(
 ) -> Result<(), Error> {
     ble_trace::stage("gatt_events_task started");
     let rx_handle = server.nus.rx.handle;
+    // Line assembly so WSSID/WPASS/WAPPLY can be applied *here* without competing
+    // with UDP music flooding BLE_RX. Binary music frames (0x02 0x4D …) pass through.
+    let mut line = [0u8; 128];
+    let mut line_len: usize = 0;
+    let mut binary_left: u8 = 0;
     let reason = loop {
         match conn.next().await {
             GattConnectionEvent::Disconnected { reason } => break reason,
@@ -304,7 +309,47 @@ async fn gatt_events_task<P: PacketPool>(
                             println!("[ble][stage] NUS RX: {} bytes", n);
                         }
                         for &b in write.data() {
-                            let _ = BLE_RX.try_send(b);
+                            if binary_left > 0 {
+                                let _ = BLE_RX.try_send(b);
+                                binary_left -= 1;
+                                continue;
+                            }
+                            // Start of binary music frame — pass 10 bytes raw to device_loop.
+                            if line_len == 0 && b == 0x02 {
+                                let _ = BLE_RX.try_send(b);
+                                binary_left = 9;
+                                continue;
+                            }
+                            if b == b'\r' {
+                                continue;
+                            }
+                            if b == b'\n' {
+                                if line_len > 0 {
+                                    let trimmed = trim_ble_line(&line[..line_len]);
+                                    if crate::wifi_creds::try_parse_line(trimmed) {
+                                        // Applied immediately (flash + APPLY flag). Do not
+                                        // enqueue — avoids drop when BLE_RX is full of music.
+                                        println!(
+                                            "[ble] wifi cmd applied ({} bytes) — bypass BLE_RX",
+                                            trimmed.len()
+                                        );
+                                    } else {
+                                        for &x in &line[..line_len] {
+                                            let _ = BLE_RX.try_send(x);
+                                        }
+                                        let _ = BLE_RX.try_send(b'\n');
+                                    }
+                                    line_len = 0;
+                                }
+                                continue;
+                            }
+                            if line_len < line.len() {
+                                line[line_len] = b;
+                                line_len += 1;
+                            } else {
+                                // Overflow — drop partial line.
+                                line_len = 0;
+                            }
                         }
                     }
                     _ => {}
@@ -321,6 +366,18 @@ async fn gatt_events_task<P: PacketPool>(
     };
     println!("[ble][warn] gatt connection closed: {:?}", reason);
     Ok(())
+}
+
+fn trim_ble_line(s: &[u8]) -> &[u8] {
+    let mut a = 0;
+    let mut b = s.len();
+    while a < b && (s[a] == b' ' || s[a] == b'\t') {
+        a += 1;
+    }
+    while b > a && (s[b - 1] == b' ' || s[b - 1] == b'\t') {
+        b -= 1;
+    }
+    &s[a..b]
 }
 
 async fn tx_notify_task<P: PacketPool>(
