@@ -66,6 +66,11 @@ const SILENCE_FLOOR: f32 = 0.006;
 /// Number of silence frames to burst when music ends or mode changes.
 /// BLE can drop packets; repeating ensures ESP exits music mode promptly.
 const SILENCE_BURST_COUNT: usize = 3;
+/// While music is allowed but audio is quiet, still poke the ESP often enough
+/// that `STALE_SUPPRESS_MS` (4s) never releases Ls1 back to ambient idle.
+const QUIET_HOST_KEEPALIVE_MS: u64 = 1500;
+/// Re-assert Ls1 (or Ls0) while suppress must stay on — must be < ESP STALE_SUPPRESS_MS.
+const SUPPRESS_RESYNC_MS: u64 = 2000;
 
 const BIN_STX: u8 = 0x02;
 const BIN_M: u8 = 0x4D;
@@ -462,11 +467,14 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
             thread::sleep(Duration::from_millis(tick_ms));
 
-            // Re-push mode when a WiFi device appears (full resync) or lightly every 45s.
+            // Re-push mode when a WiFi device appears (full resync).
             // Theme only on discovery — repeated `iN` would hit ESP flash save path.
+            // While Game/Music mode holds Ls1, re-assert suppress every SUPPRESS_RESYNC_MS
+            // so ESP STALE_SUPPRESS_MS (4s) cannot fall back to ambient idle.
             let wifi_n = link.wifi().device_count();
             let wifi_grew = wifi_n > last_wifi_count;
             last_wifi_count = wifi_n;
+            let need_suppress = !idle_ambient_allowed();
             if link.is_connected() && wifi_grew {
                 last_state_resync = Instant::now();
                 let _ = link.send_line_reliable(idle_suppress_wire_line());
@@ -475,10 +483,14 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
                 ));
                 eprintln!("[music] full state resync after WiFi discovery (n={wifi_n})");
             } else if link.is_connected()
-                && last_state_resync.elapsed() >= Duration::from_secs(45)
+                && last_state_resync.elapsed()
+                    >= Duration::from_millis(if need_suppress {
+                        SUPPRESS_RESYNC_MS
+                    } else {
+                        45_000
+                    })
             {
                 last_state_resync = Instant::now();
-                // Ls only — no flash write on ESP when already at same suppress state.
                 let _ = link.send_line_reliable(idle_suppress_wire_line());
             }
 
@@ -534,13 +546,22 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             let all_quiet = vu == 0 || levels.iter().all(|&l| l == 0);
 
             if all_quiet {
-                if last_sent.iter().any(|&l| l != 0) {
-                    // Burst silence to confirm music ended
-                    for _ in 0..SILENCE_BURST_COUNT {
+                let need_burst = last_sent.iter().any(|&l| l != 0);
+                let need_host_ping =
+                    last_send.elapsed() >= Duration::from_millis(QUIET_HOST_KEEPALIVE_MS);
+                if need_burst || need_host_ping {
+                    // Burst on edge; single frame on keepalive so ESP note_host_activity
+                    // keeps Ls1 from auto-releasing to ambient idle (Music/Game modes).
+                    let n = if need_burst { SILENCE_BURST_COUNT } else { 1 };
+                    for _ in 0..n {
                         let frame = encode_binary_frame(&silence, music_seq);
                         music_seq = music_seq.wrapping_add(1);
-                        let _ = link.send_raw(&frame);
-                        emit_music_mirror_levels(&silence, true);
+                        if link.send_raw(&frame) {
+                            emit_music_mirror_levels(&silence, true);
+                        } else {
+                            // UDP failed — TCP legacy silence so suppress still sees traffic.
+                            let _ = link.send_line("m0");
+                        }
                     }
                     last_sent = silence;
                     last_send = Instant::now();
@@ -568,7 +589,13 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
             let frame = encode_binary_frame(&levels, music_seq);
             music_seq = music_seq.wrapping_add(1);
-            if link.send_raw(&frame) {
+            let mut sent = link.send_raw(&frame);
+            if !sent {
+                // UDP music path failed (filter / no route) — drive spectrum over TCP control.
+                let hex = encode_legacy_hex(&levels.map(|l| l.saturating_mul(17)));
+                sent = link.send_line(&hex);
+            }
+            if sent {
                 emit_music_mirror_levels(&levels, true);
                 last_sent = levels;
                 last_send = Instant::now();

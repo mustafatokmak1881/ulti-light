@@ -658,8 +658,16 @@ fn set_led_mode_cmd(
     let m = LedMode::from_str(&mode);
     save_led_mode(&db, m)?;
     // Tell ESP whether idle ambient is allowed (Ls0) or suppressed (Ls1).
+    // Send twice so a single lost UDP/TCP packet cannot leave the ring on idle
+    // theme after switching to Music/Game only.
     let line = ulti_light::music_react::idle_suppress_wire_line();
     let _ = try_send_line(&link.0, line);
+    let _ = try_send_line(&link.0, line);
+    // Music only: clear any ambient theme pulse with an explicit silence level
+    // so the ring goes dark until spectrum frames arrive.
+    if matches!(m, LedMode::Music | LedMode::Game) {
+        let _ = try_send_line(&link.0, "m0");
+    }
     log_app(&format!("LED mode → {} ({})", m.as_str(), line));
     Ok(m.as_str().to_string())
 }
