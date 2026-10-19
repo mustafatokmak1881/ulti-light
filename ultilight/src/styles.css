@@ -728,20 +728,20 @@ h1 {
 
 
 /* WiFi SSID picker (scan + select) */
-.wifi-ssid-row {
+.wifi-network-row {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
 }
-.wifi-ssid-picker {
+.wifi-network-picker {
   display: flex;
   gap: 0.5rem;
   align-items: center;
 }
-.wifi-ssid-picker .theme-select {
+.wifi-network-picker .theme-select {
   flex: 1;
   min-width: 0;
 }
-.wifi-ssid-picker .link-btn {
+.wifi-network-picker .link-btn {
   flex-shrink: 0;
 }

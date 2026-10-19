@@ -24,8 +24,8 @@ const usbConnectionState = document.getElementById("usb-connection-state");
 const bleConnectionState = document.getElementById("ble-connection-state");
 const bleConnectBtn = document.getElementById("ble-connect-btn");
 const wifiConnectionState = document.getElementById("wifi-connection-state");
-const wifiSsidSelect = document.getElementById("wifi-ssid");
-const wifiSsidScanBtn = document.getElementById("wifi-ssid-scan-btn");
+const wifiNetworkSelect = document.getElementById("wifi-network");
+const wifiNetworkScanBtn = document.getElementById("wifi-network-scan-btn");
 const wifiPassInput = document.getElementById("wifi-pass");
 const wifiProvisionBtn = document.getElementById("wifi-provision-btn");
 const wifiProvisionMsg = document.getElementById("wifi-provision-msg");
@@ -416,28 +416,28 @@ function formatSsidOption(net) {
 }
 
 async function scanWifiSsids() {
-  if (!wifiSsidSelect) return;
-  if (wifiSsidScanBtn) {
-    wifiSsidScanBtn.disabled = true;
-    wifiSsidScanBtn.textContent = "Scanning…";
+  if (!wifiNetworkSelect) return;
+  if (wifiNetworkScanBtn) {
+    wifiNetworkScanBtn.disabled = true;
+    wifiNetworkScanBtn.textContent = "Scanning…";
   }
   if (wifiProvisionMsg) wifiProvisionMsg.textContent = "Scanning nearby WiFi…";
-  const prev = (wifiSsidSelect.value || "").trim();
+  const prev = (wifiNetworkSelect.value || "").trim();
   try {
     const list = await invoke("scan_wifi_networks");
-    wifiSsidSelect.innerHTML = "";
+    wifiNetworkSelect.innerHTML = "";
     if (!Array.isArray(list) || list.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
       opt.textContent = "No networks found";
-      wifiSsidSelect.appendChild(opt);
+      wifiNetworkSelect.appendChild(opt);
       if (wifiProvisionMsg) wifiProvisionMsg.textContent = "No WiFi networks found.";
       return;
     }
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.textContent = `Select network (${list.length})…`;
-    wifiSsidSelect.appendChild(placeholder);
+    wifiNetworkSelect.appendChild(placeholder);
     let restored = false;
     for (const net of list) {
       if (!net?.ssid) continue;
@@ -448,9 +448,9 @@ async function scanWifiSsids() {
         opt.selected = true;
         restored = true;
       }
-      wifiSsidSelect.appendChild(opt);
+      wifiNetworkSelect.appendChild(opt);
     }
-    if (!restored) wifiSsidSelect.value = "";
+    if (!restored) wifiNetworkSelect.value = "";
     if (wifiProvisionMsg) {
       wifiProvisionMsg.textContent = `${list.length} network(s) — pick one, enter password, push.`;
     }
@@ -459,15 +459,15 @@ async function scanWifiSsids() {
     if (wifiProvisionMsg) wifiProvisionMsg.textContent = t;
     showError(t);
   } finally {
-    if (wifiSsidScanBtn) {
-      wifiSsidScanBtn.disabled = false;
-      wifiSsidScanBtn.textContent = "Scan";
+    if (wifiNetworkScanBtn) {
+      wifiNetworkScanBtn.disabled = false;
+      wifiNetworkScanBtn.textContent = "Scan";
     }
   }
 }
 
 async function provisionWifi() {
-  const ssid = (wifiSsidSelect?.value || "").trim();
+  const ssid = (wifiNetworkSelect?.value || "").trim();
   const password = wifiPassInput?.value || "";
   if (!ssid) {
     if (wifiProvisionMsg) wifiProvisionMsg.textContent = "Select a WiFi network (Scan first).";
@@ -1071,7 +1071,7 @@ setInterval(refreshSerialStatus, 800);
 
 if (bleConnectBtn) bleConnectBtn.addEventListener("click", () => { connectBluetooth(); });
 if (wifiRescanBtn) wifiRescanBtn.addEventListener("click", () => { rescanWifi(); });
-if (wifiSsidScanBtn) wifiSsidScanBtn.addEventListener("click", () => { scanWifiSsids(); });
+if (wifiNetworkScanBtn) wifiNetworkScanBtn.addEventListener("click", () => { scanWifiSsids(); });
 if (wifiProvisionBtn) wifiProvisionBtn.addEventListener("click", () => { provisionWifi(); });
 // Populate SSID list on startup (user only selects + enters password).
 setTimeout(() => { scanWifiSsids().catch(() => {}); }, 600);
