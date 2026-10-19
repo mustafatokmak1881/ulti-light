@@ -108,7 +108,6 @@ where
     W: SmartLedsWrite,
     W::Color: From<RGB8>,
 {
-    let mut phase_u = PHASE.load(Ordering::SeqCst);
     let hold = HOLD_MS_LEFT.load(Ordering::SeqCst);
     let now = millis_now();
     let last = LAST_TICK_MS.load(Ordering::SeqCst);
@@ -121,27 +120,20 @@ where
             if dt >= hold {
                 PHASE.store(0, Ordering::SeqCst);
                 HOLD_MS_LEFT.store(0, Ordering::SeqCst);
-                phase_u = 0;
             } else {
                 HOLD_MS_LEFT.store(hold - dt, Ordering::SeqCst);
             }
         }
     }
 
-    phase_u = PHASE.load(Ordering::SeqCst);
+    let mut phase_u = PHASE.load(Ordering::SeqCst);
 
     // Offline gate: never hand the ring to ambient idle.
+    // Keep CredRx (1) and sticky Fail (4); everything else → yellow chase.
     if !link_up() {
-        if phase_u == 0 || phase_u == 3 {
-            // Ok expired or idle while still offline → keep showing offline state.
-            // Prefer fail blink if we already failed once; else yellow chase.
-            phase_u = if phase_u == 4 { 4 } else { 2 };
-            // Do not clobber an active CredRx flash mid-provision.
-            if PHASE.load(Ordering::SeqCst) != 1 {
-                PHASE.store(phase_u, Ordering::SeqCst);
-            } else {
-                phase_u = 1;
-            }
+        if phase_u != 1 && phase_u != 4 {
+            phase_u = 2;
+            PHASE.store(2, Ordering::SeqCst);
         }
     } else if phase_u == 0 {
         // Linked and no timed overlay → ambient idle OK.
