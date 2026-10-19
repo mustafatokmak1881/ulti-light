@@ -952,15 +952,11 @@ pub fn run() {
             let _ = mark_setup_done(&db);
             app.manage(db);
 
-            // One-shot: if ESP USB is present and firmware binary exists, espflash once.
+            // Every launch: if ESP USB is present, flash firmware (supports swapping units).
             {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    // Slight delay so USB enumeration settles after app start.
+                std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_millis(1200));
-                    if let Some(db) = handle.try_state::<AppDb>() {
-                        esp_autoflash::maybe_autoflash_once(&db);
-                    }
+                    esp_autoflash::maybe_autoflash_on_launch();
                 });
             }
 

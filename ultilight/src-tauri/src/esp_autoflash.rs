@@ -1,16 +1,11 @@
-//! One-shot firmware program on first app launch when an ESP USB port is present.
+//! Auto-program ESP firmware on every app launch when a USB serial port is present.
 //!
-//! Looks for a release ELF under `esp32c2/` or `esp32c3-neopixel/` (workspace or
-//! next to the executable), then runs `espflash flash` once. Result is stored in
-//! SQLite (`esp_autoflash_done`) so it never repeats.
+//! Different units may be plugged in each time, so we do **not** skip after one success.
+//! Looks for a release ELF under `src-tauri/firmware/`, `esp32c2/`, or `esp32c3-neopixel/`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-
-use crate::db::AppDb;
-
-const DB_KEY: &str = "esp_autoflash_done";
 
 /// Espressif USB-JTAG/serial and common USB-UART bridges used with SuperMini boards.
 const ESP_VIDS: &[u16] = &[
@@ -22,22 +17,11 @@ const ESP_VIDS: &[u16] = &[
 ];
 
 /// Call from Tauri `setup` on a background thread.
-pub fn maybe_autoflash_once(db: &AppDb) {
-    match db.get(DB_KEY) {
-        Ok(Some(v)) if v == "1" => {
-            eprintln!("[espflash] skip — already programmed once on this PC");
-            return;
-        }
-        Ok(_) => {}
-        Err(e) => {
-            eprintln!("[espflash] db read failed: {e}");
-            return;
-        }
-    }
-
+/// Flashes every detected ESP USB port (or skips quietly if none / no firmware).
+pub fn maybe_autoflash_on_launch() {
     let Some(firmware) = resolve_firmware() else {
         eprintln!(
-            "[espflash] no firmware binary found (looked for esp32c2 / esp32c3-neopixel release builds)"
+            "[espflash] no firmware binary found (looked for firmware/ esp32c2 / esp32c3-neopixel)"
         );
         return;
     };
@@ -51,32 +35,29 @@ pub fn maybe_autoflash_once(db: &AppDb) {
         }
     };
     if ports.is_empty() {
-        eprintln!("[espflash] no ESP USB serial port — will retry next launch until done");
+        eprintln!("[espflash] no ESP USB serial port — skip this launch");
         return;
     }
 
-    // Prefer Espressif VID if present.
-    let port = ports
-        .iter()
-        .find(|p| p.vid == Some(0x303A))
-        .or_else(|| ports.first())
-        .map(|p| p.name.clone())
-        .unwrap();
+    // Prefer Espressif VID first, then others.
+    let mut ordered = ports;
+    ordered.sort_by_key(|p| if p.vid == Some(0x303A) { 0 } else { 1 });
 
-    eprintln!("[espflash] programming {} → port {port} (one-shot)…", firmware.display());
-    match run_espflash(&port, &firmware) {
-        Ok(()) => {
-            if let Err(e) = db.set(DB_KEY, "1") {
-                eprintln!("[espflash] flash OK but failed to mark done: {e}");
-            } else {
-                eprintln!("[espflash] OK — marked esp_autoflash_done");
+    for p in &ordered {
+        eprintln!(
+            "[espflash] programming {} → port {} …",
+            firmware.display(),
+            p.name
+        );
+        match run_espflash(&p.name, &firmware) {
+            Ok(()) => {
+                eprintln!("[espflash] OK on {}", p.name);
+                ulti_light::log_app(&format!("ESP firmware flashed on {}", p.name));
             }
-            ulti_light::log_app("ESP firmware auto-flashed once via espflash");
-        }
-        Err(e) => {
-            eprintln!("[espflash] failed: {e}");
-            ulti_light::log_app(&format!("ESP autoflash failed: {e}"));
-            // Do not set DB flag — retry next app start if a port is present.
+            Err(e) => {
+                eprintln!("[espflash] failed on {}: {e}", p.name);
+                ulti_light::log_app(&format!("ESP autoflash failed on {}: {e}", p.name));
+            }
         }
     }
 }
@@ -100,12 +81,10 @@ fn list_esp_ports() -> Result<Vec<PortInfo>, String> {
                 }
             }
             _ => {
-                // Some Windows drivers expose Uncategorized — still try if name looks like COM.
                 #[cfg(windows)]
                 {
                     let n = p.port_name.to_ascii_uppercase();
                     if n.starts_with("COM") {
-                        // Skip pure Bluetooth COM if we can; otherwise leave for last resort.
                         out.push(PortInfo {
                             name: p.port_name,
                             vid: None,
@@ -115,7 +94,7 @@ fn list_esp_ports() -> Result<Vec<PortInfo>, String> {
             }
         }
     }
-    // USB VID matches first; drop anonymous COM if we already have VID matches.
+    // Prefer ports with known USB VID; drop anonymous COM if we have any VID match.
     if out.iter().any(|p| p.vid.is_some()) {
         out.retain(|p| p.vid.is_some());
     }
@@ -137,23 +116,32 @@ fn resolve_firmware() -> Option<PathBuf> {
                 candidates.push(dir.join("esp32c3-neopixel").join(name));
                 candidates.push(dir.join(name));
             }
-            // Dev: target/debug → walk up to repo root
-            candidates.push(dir.join("../../../esp32c2/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"));
-            candidates.push(dir.join("../../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"));
-            candidates.push(dir.join("../../../../esp32c2/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"));
-            candidates.push(dir.join("../../../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"));
+            candidates.push(
+                dir.join("../../../esp32c2/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"),
+            );
+            candidates.push(
+                dir.join(
+                    "../../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial",
+                ),
+            );
+            candidates.push(
+                dir.join("../../../../esp32c2/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"),
+            );
+            candidates.push(dir.join(
+                "../../../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial",
+            ));
         }
     }
 
-    // Compile-time path from src-tauri crate
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in firmware_file_names() {
-        // Preferred: src-tauri/firmware/esp32c3-serial (bundled copy)
         candidates.push(manifest.join("firmware").join(name));
         candidates.push(manifest.join("../../esp32c2").join(name));
         candidates.push(manifest.join("../../esp32c3-neopixel").join(name));
         candidates.push(
-            manifest.join("../../esp32c2/target/riscv32imc-unknown-none-elf/release").join(name),
+            manifest
+                .join("../../esp32c2/target/riscv32imc-unknown-none-elf/release")
+                .join(name),
         );
         candidates.push(
             manifest
@@ -198,7 +186,6 @@ fn firmware_file_names() -> &'static [&'static str] {
 }
 
 fn run_espflash(port: &str, firmware: &Path) -> Result<(), String> {
-    // Prefer `espflash` on PATH (cargo install espflash).
     let mut cmd = Command::new("espflash");
     cmd.arg("flash")
         .arg("--port")
@@ -208,7 +195,6 @@ fn run_espflash(port: &str, firmware: &Path) -> Result<(), String> {
         .arg("--non-interactive")
         .arg(firmware.as_os_str());
 
-    // Avoid hanging forever if the tool waits on stdin.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -225,7 +211,6 @@ fn run_espflash(port: &str, firmware: &Path) -> Result<(), String> {
         if !stdout.trim().is_empty() {
             eprintln!("[espflash] {stdout}");
         }
-        // Give USB-serial a moment to re-enumerate after reset.
         std::thread::sleep(Duration::from_millis(800));
         return Ok(());
     }
