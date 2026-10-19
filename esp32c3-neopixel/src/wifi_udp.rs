@@ -149,55 +149,81 @@ async fn scan_and_log(
 async fn hard_disconnect(controller: &mut WifiController<'static>) {
     println!("[wifi] hard_disconnect: begin");
     crate::wifi_status::signal_connecting();
-    let _ = controller.disconnect_async().await;
-    // Already-down links never fire wait_for_disconnect — always time-box.
+    // disconnect_async already waits for link-down; bound it so we never hang.
     match embassy_futures::select::select(
-        controller.wait_for_disconnect_async(),
-        Timer::after(Duration::from_millis(600)),
+        controller.disconnect_async(),
+        Timer::after(Duration::from_millis(400)),
     )
     .await
     {
         embassy_futures::select::Either::First(Ok(info)) => {
             println!(
-                "[wifi] hard_disconnect: event reason={:?} rssi={}",
+                "[wifi] hard_disconnect: ok reason={:?} rssi={}",
                 info.reason, info.rssi
             );
         }
         embassy_futures::select::Either::First(Err(e)) => {
-            println!("[wifi] hard_disconnect: wait err {:?}", e);
+            println!("[wifi] hard_disconnect: err {:?}", e);
         }
         embassy_futures::select::Either::Second(_) => {
-            println!("[wifi] hard_disconnect: settle timeout");
+            println!("[wifi] hard_disconnect: timeout — second try");
             let _ = controller.disconnect_async().await;
         }
     }
-    Timer::after(Duration::from_millis(250)).await;
+    // Minimal settle so the driver accepts set_config on a new SSID.
+    Timer::after(Duration::from_millis(50)).await;
     println!("[wifi] hard_disconnect: done");
 }
 
-/// STA state machine: provision → hard disconnect → join → health → auto-rejoin.
+/// True when a new WAPPLY is pending or gen advanced past what we last joined with.
+#[inline]
+fn apply_requested(last_applied_gen: u32) -> bool {
+    let pending = crate::wifi_creds::apply_pending();
+    let gen = crate::wifi_creds::cred_generation();
+    pending || (gen != last_applied_gen && gen > 0)
+}
+
+/// STA state machine: provision → hard disconnect → set_config → join → health → auto-rejoin.
+///
+/// Design goals for credential changes (WAPPLY):
+/// 1. Tear down the old link at most once per credential generation.
+/// 2. Immediately set_config + connect with the new SSID (no multi-second gaps).
+/// 3. connect_async is cancellable by a new APPLY or a hard timeout.
+/// 4. Health loop exits with `already_torn` so the outer loop does not disconnect twice.
 async fn wifi_controller_task(controller: &mut WifiController<'static>) {
     let mut attempt: u32 = 0;
     let mut was_connected = false;
     let mut last_applied_gen: u32 = 0;
-    // After WAPPLY, skip AP scan so rejoin is snappy (creds already known good enough).
+    // Credential generation we already tore the link down for (skip duplicate disconnect).
+    let mut last_torn_gen: u32 = 0;
+    // Health loop already called hard_disconnect for the pending APPLY.
+    let mut already_torn = false;
+    // After WAPPLY, skip AP scan so rejoin is snappy.
     let mut skip_scan = false;
 
     loop {
-        // ── 1) New WiFi user/pass (WAPPLY): kill old STA immediately ──
-        let pending = crate::wifi_creds::apply_pending();
+        // ── 1) New WiFi user/pass (WAPPLY): kill old STA at most once per gen ──
         let gen = crate::wifi_creds::cred_generation();
+        let pending = crate::wifi_creds::apply_pending();
         let creds_changed = pending || (gen != last_applied_gen && gen > 0);
         if creds_changed {
-            crate::ulti_log::stage("wifi", "WAPPLY — hard disconnect + rejoin");
-            println!(
-                "[wifi] credentials updated (pending={} gen={} last={}) — tear down old link",
-                pending, gen, last_applied_gen
-            );
-            // Cyan flash (cred accepted) then yellow chase during disconnect/join.
-            crate::wifi_status::signal_cred_rx();
-            Timer::after(Duration::from_millis(200)).await;
-            hard_disconnect(controller).await;
+            if !already_torn && last_torn_gen != gen {
+                crate::ulti_log::stage("wifi", "WAPPLY — hard disconnect + rejoin");
+                println!(
+                    "[wifi] credentials updated (pending={} gen={} last={}) — tear down old link",
+                    pending, gen, last_applied_gen
+                );
+                crate::wifi_status::signal_cred_rx();
+                // No artificial delay — disconnect immediately.
+                hard_disconnect(controller).await;
+                last_torn_gen = gen;
+            } else {
+                println!(
+                    "[wifi] credentials gen={} already torn (already_torn={}) — skip disconnect",
+                    gen, already_torn
+                );
+            }
+            already_torn = false;
             crate::wifi_status::signal_connecting();
             attempt = 0;
             was_connected = false;
@@ -224,7 +250,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
         if ssid.is_empty() {
             println!("[wifi] empty SSID — wait for WSSID/WPASS/WAPPLY");
             crate::wifi_status::signal_fail();
-            if interruptible_wait_secs(5).await {
+            if interruptible_wait_secs(5, last_applied_gen).await {
                 continue;
             }
             continue;
@@ -240,10 +266,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             } else if !seen {
                 println!("[wifi] target not in scan — connect may fail");
             }
-            // Mid-scan provision → restart with new creds
-            if crate::wifi_creds::apply_pending()
-                && crate::wifi_creds::cred_generation() != last_applied_gen
-            {
+            if apply_requested(last_applied_gen) {
                 println!("[wifi] APPLY during scan — restart");
                 skip_scan = true;
                 continue;
@@ -253,7 +276,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             skip_scan = false;
         }
 
-        // ── 4) set_config + connect ──
+        // ── 4) set_config immediately, then interruptible connect ──
         println!("[wifi] set_config(Station)...");
         let station_cfg = StationConfig::default()
             .with_ssid(ssid.as_str())
@@ -263,7 +286,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             crate::ulti_log::fail("wifi", "set_config failed");
             println!("[wifi] set_config failed: {:?}", e);
             crate::wifi_status::signal_fail();
-            if interruptible_wait_secs(2).await {
+            if interruptible_wait_secs(2, last_applied_gen).await {
                 skip_scan = true;
                 attempt = 0;
             }
@@ -273,22 +296,73 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
         let attempt_gen = crate::wifi_creds::cred_generation();
         println!("[wifi] connect_async… (gen={})", attempt_gen);
 
-        match controller.connect_async().await {
-            Ok(_info) => {
+        // select: connect finishes OR new APPLY OR hard timeout (12s).
+        // Cancelling connect_async aborts the in-flight association.
+        let connect_result: Result<Result<_, _>, ConnectAbort> = {
+            match embassy_futures::select::select(
+                controller.connect_async(),
+                async {
+                    let deadline = embassy_time::Instant::now() + Duration::from_secs(12);
+                    loop {
+                        Timer::after(Duration::from_millis(50)).await;
+                        if apply_requested(last_applied_gen)
+                            && crate::wifi_creds::cred_generation() != attempt_gen
+                        {
+                            return ConnectAbort::Apply;
+                        }
+                        // Also abort if a sticky APPLY arrived with same gen mid-connect
+                        // after we already cleared (shouldn't), or pending flipped for retry.
+                        if crate::wifi_creds::apply_pending()
+                            && crate::wifi_creds::cred_generation() != attempt_gen
+                        {
+                            return ConnectAbort::Apply;
+                        }
+                        if embassy_time::Instant::now() >= deadline {
+                            return ConnectAbort::Timeout;
+                        }
+                    }
+                },
+            )
+            .await
+            {
+                embassy_futures::select::Either::First(r) => Ok(r),
+                embassy_futures::select::Either::Second(abort) => Err(abort),
+            }
+        };
+
+        match connect_result {
+            Ok(Ok(_info)) => {
+                // If APPLY raced in as we connected, treat as stale and tear down.
+                if apply_requested(last_applied_gen)
+                    && crate::wifi_creds::cred_generation() != attempt_gen
+                {
+                    println!(
+                        "[wifi] connected but newer APPLY gen={} — tear down",
+                        crate::wifi_creds::cred_generation()
+                    );
+                    hard_disconnect(controller).await;
+                    last_torn_gen = crate::wifi_creds::cred_generation();
+                    already_torn = true;
+                    was_connected = false;
+                    skip_scan = true;
+                    attempt = 0;
+                    continue;
+                }
+
                 crate::ulti_log::ok("wifi", "STA connected");
                 println!("[wifi] connected to {} (attempt #{})", ssid.as_str(), attempt);
                 last_applied_gen = attempt_gen;
+                last_torn_gen = attempt_gen;
                 crate::wifi_creds::clear_apply();
                 crate::wifi_status::signal_ok();
                 crate::wifi_creds::save_to_flash();
                 request_immediate_announce();
                 attempt = 0;
+                was_connected = true;
 
-                // ── 5) Health: poll APPLY ~100ms + link drop ──
+                // ── 5) Health: poll APPLY ~50ms + link drop ──
                 loop {
-                    if crate::wifi_creds::apply_pending()
-                        || crate::wifi_creds::cred_generation() != last_applied_gen
-                    {
+                    if apply_requested(last_applied_gen) {
                         println!(
                             "[wifi] APPLY while connected (gen={} last={}) — instant tear-down",
                             crate::wifi_creds::cred_generation(),
@@ -296,13 +370,15 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                         );
                         crate::wifi_status::signal_cred_rx();
                         hard_disconnect(controller).await;
+                        last_torn_gen = crate::wifi_creds::cred_generation();
+                        already_torn = true;
                         was_connected = false;
                         skip_scan = true;
                         break;
                     }
                     match embassy_futures::select::select(
                         controller.wait_for_disconnect_async(),
-                        Timer::after(Duration::from_millis(100)),
+                        Timer::after(Duration::from_millis(50)),
                     )
                     .await
                     {
@@ -315,7 +391,6 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                             );
                             crate::wifi_status::signal_fail();
                             was_connected = true;
-                            // Fast path: skip scan, short backoff outside
                             skip_scan = true;
                             break;
                         }
@@ -330,7 +405,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                     }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 crate::ulti_log::fail("wifi", "connect_async failed");
                 match &e {
                     esp_radio::wifi::WifiError::Disconnected(info) => {
@@ -346,8 +421,7 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                 }
                 crate::wifi_status::signal_fail();
 
-                // APPLY mid-fail → no long backoff
-                if crate::wifi_creds::apply_pending() {
+                if apply_requested(last_applied_gen) {
                     skip_scan = true;
                     attempt = 0;
                     continue;
@@ -370,7 +444,44 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                     18
                 };
                 println!("[wifi] backoff {}s (interruptible)", wait);
-                if interruptible_wait_secs(wait).await {
+                if interruptible_wait_secs(wait, last_applied_gen).await {
+                    skip_scan = true;
+                    attempt = 0;
+                    was_connected = false;
+                }
+            }
+            Err(ConnectAbort::Apply) => {
+                println!("[wifi] APPLY during connect — abort association");
+                crate::wifi_status::signal_cred_rx();
+                // Drop partial association so the next set_config is clean.
+                let _ = controller.disconnect_async().await;
+                Timer::after(Duration::from_millis(30)).await;
+                last_torn_gen = crate::wifi_creds::cred_generation();
+                already_torn = true;
+                skip_scan = true;
+                attempt = 0;
+                was_connected = false;
+            }
+            Err(ConnectAbort::Timeout) => {
+                println!("[wifi] connect timeout (12s) — abort");
+                crate::ulti_log::fail("wifi", "connect timeout");
+                let _ = controller.disconnect_async().await;
+                Timer::after(Duration::from_millis(30)).await;
+                crate::wifi_status::signal_fail();
+                if apply_requested(last_applied_gen) {
+                    skip_scan = true;
+                    attempt = 0;
+                    continue;
+                }
+                let wait = if attempt < 3 {
+                    2
+                } else if attempt < 8 {
+                    5
+                } else {
+                    10
+                };
+                println!("[wifi] backoff {}s after timeout (interruptible)", wait);
+                if interruptible_wait_secs(wait, last_applied_gen).await {
                     skip_scan = true;
                     attempt = 0;
                     was_connected = false;
@@ -380,18 +491,24 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
     }
 }
 
-/// Sleep up to `secs`; return true if sticky APPLY arrived (restart join).
-async fn interruptible_wait_secs(secs: u64) -> bool {
+#[derive(Clone, Copy)]
+enum ConnectAbort {
+    Apply,
+    Timeout,
+}
+
+/// Sleep up to `secs`; return true if APPLY / gen change arrived (restart join).
+async fn interruptible_wait_secs(secs: u64, last_applied_gen: u32) -> bool {
     let mut left = secs;
     while left > 0 {
-        if crate::wifi_creds::apply_pending() {
+        if apply_requested(last_applied_gen) {
             println!("[wifi] APPLY during backoff — abort, rejoin");
             return true;
         }
         Timer::after(Duration::from_secs(1)).await;
         left -= 1;
     }
-    crate::wifi_creds::apply_pending()
+    apply_requested(last_applied_gen)
 }
 
 async fn udp_task(stack: embassy_net::Stack<'_>) {
