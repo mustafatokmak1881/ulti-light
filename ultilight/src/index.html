@@ -40,10 +40,22 @@
           <p class="muted" style="font-size:0.8rem;margin:0.35rem 0 0">Click IP → status page (HTTP :80). Music UDP :42424 · Control TCP :42426</p>
         </div>
         <div class="wifi-provision" id="wifi-provision">
+<<<<<<< HEAD
           <label class="field-row" for="wifi-ssid">
             <span class="section-label">WiFi SSID</span>
             <input type="text" id="wifi-ssid" class="theme-select" maxlength="32" placeholder="SUPERONLINE_WiFi_5G_1597" autocomplete="off" />
           </label>
+=======
+          <div class="field-row wifi-ssid-row">
+            <span class="section-label">WiFi network</span>
+            <div class="wifi-ssid-picker">
+              <select id="wifi-ssid" class="theme-select" aria-label="WiFi SSID">
+                <option value="">Scan to list networks…</option>
+              </select>
+              <button type="button" class="link-btn" id="wifi-ssid-scan-btn" title="Scan nearby WiFi">Scan</button>
+            </div>
+          </div>
+>>>>>>> 37e5cb097da497d41372f0ef970633036aaf9dfc
           <label class="field-row" for="wifi-pass">
             <span class="section-label">Password</span>
             <input type="password" id="wifi-pass" class="theme-select" maxlength="63" placeholder="••••••••" autocomplete="off" />

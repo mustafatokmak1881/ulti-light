@@ -358,7 +358,8 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
                 crate::wifi_creds::save_to_flash();
                 request_immediate_announce();
                 attempt = 0;
-                was_connected = true;
+                // was_connected is set when the health loop ends (link drop vs APPLY),
+                // so the next outer-loop attempt can choose a short backoff.
 
                 // ── 5) Health: poll APPLY ~50ms + link drop ──
                 loop {
