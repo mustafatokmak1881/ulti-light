@@ -1,4 +1,5 @@
 mod db;
+mod esp_autoflash;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -950,6 +951,18 @@ pub fn run() {
             // No first-run gate: mark ready and always run the bridge.
             let _ = mark_setup_done(&db);
             app.manage(db);
+
+            // One-shot: if ESP USB is present and firmware binary exists, espflash once.
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    // Slight delay so USB enumeration settles after app start.
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    if let Some(db) = handle.try_state::<AppDb>() {
+                        esp_autoflash::maybe_autoflash_once(&db);
+                    }
+                });
+            }
 
             let link = LinkHub::start();
             idle_theme::set(theme);
