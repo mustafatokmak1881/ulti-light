@@ -20,7 +20,6 @@ const hideBtn = document.getElementById("hide-btn");
 const errorEl = document.getElementById("error");
 const deviceBanner = document.getElementById("device-banner");
 const usbBanner = deviceBanner;
-const usbConnectionState = document.getElementById("usb-connection-state");
 const bleConnectionState = document.getElementById("ble-connection-state");
 const bleConnectBtn = document.getElementById("ble-connect-btn");
 const wifiConnectionState = document.getElementById("wifi-connection-state");
@@ -65,9 +64,9 @@ let lastTransport = "none";
 let diagBootstrapped = false;
 
 const DEVICE_MSG_WAITING =
-  "Plug USB or wait for WiFi. Bluetooth is only used to push WiFi SSID/password to devices.";
+  "Wait for WiFi (same network), or Scan Bluetooth to push WiFi credentials.";
 const DEVICE_MSG_DISCONNECTED =
-  "Device disconnected — check USB or WiFi/TCP (same network).";
+  "Device disconnected — check WiFi/TCP (same network as this PC).";
 const BLE_MSG = {
   scanning: "Scanning Bluetooth — looking for Ulti Light devices…",
   connecting: "Ulti Light found — establishing Bluetooth connection…",
@@ -76,15 +75,11 @@ const BLE_MSG = {
   unavailable: "Bluetooth is off or no adapter — turn on Bluetooth in Windows Settings.",
   idle: "Bluetooth idle — press Connect to scan and link.",
 };
-const USB_MSG = {
-  parallel: "USB auto-detects when plugged in. Bluetooth only links after Connect.",
-};
-
 const TRANSPORT_LABEL = {
-  usb: "USB",
+  usb: "WiFi",
   ble: "Bluetooth (setup)",
   wifi: "WiFi",
-  both: "USB + WiFi",
+  both: "WiFi",
   none: "none",
 };
 
@@ -111,7 +106,6 @@ function hideDeviceBanner() {
 function deviceBannerMessage(status) {
   const {
     connected = false,
-    usb_connected: usbConnected = false,
     wifi_connected: wifiConnected = false,
     ble_phase: blePhase = "idle",
   } = status ?? {};
@@ -123,24 +117,24 @@ function deviceBannerMessage(status) {
     return { text: "Scanning Bluetooth — will push WiFi credentials after link…", tone: "info" };
   }
   if (blePhase === "connecting") {
-    return { text: "Bluetooth linking — ready to push WiFi SSID/password…", tone: "info" };
+    return { text: "Bluetooth linking — ready to push WiFi credentials…", tone: "info" };
   }
   if (blePhase === "failed") {
-    return { text: "Bluetooth scan failed. Retry Scan, or use USB.", tone: "warn" };
+    return { text: "Bluetooth scan failed. Retry Scan.", tone: "warn" };
   }
   if (blePhase === "unavailable") {
-    return { text: "Bluetooth off — turn on for WiFi provisioning, or use USB.", tone: "warn" };
+    return { text: "Bluetooth off — turn on to provision WiFi credentials.", tone: "warn" };
   }
   if (blePhase === "not_found") {
     return { text: "No Ulti Light on Bluetooth. Power the device and Scan again.", tone: "warn" };
   }
-  if (usbConnected || wifiConnected) {
+  if (wifiConnected) {
     return null;
   }
   return {
     text: serialEverConnected
-      ? "Device disconnected — check USB or WiFi/TCP."
-      : "Plug USB, or Scan Bluetooth to push WiFi credentials.",
+      ? "Device disconnected — check WiFi/TCP (same network)."
+      : "Scan Bluetooth to push WiFi credentials, then wait for WiFi.",
     tone: "warn",
   };
 }
@@ -163,29 +157,17 @@ function subtitleLabel(status) {
   const {
     connected = false,
     transport = "none",
-    usb_connected: usbConnected = false,
     wifi_connected: wifiConnected = false,
     ble_phase: blePhase = "idle",
   } = status ?? {};
   if (!setupDone) return "Setup";
-  if (connected && transport === "wifi") return "Connected over WiFi";
-  if (connected && transport === "usb") return "Connected over USB";
-  if (connected) return "Connected (USB + WiFi)";
+  if (connected) return "Connected over WiFi";
   if (blePhase === "scanning") return "Scanning Bluetooth (WiFi setup)";
   if (blePhase === "connecting") return "Linking Bluetooth (WiFi setup)";
   if (wifiConnected) return "WiFi devices online";
-  if (usbConnected) return "USB active";
-  return "Waiting for USB or WiFi";
+  return "Waiting for WiFi";
 }
 
-function usbConnectionLabel(status) {
-  const { usb_connected: usbConnected = false, usb_count: usbCount = 0 } = status ?? {};
-  if (usbConnected) {
-    const n = usbCount > 1 ? ` (${usbCount})` : "";
-    return { text: `Connected${n}`, tone: "ok" };
-  }
-  return { text: "Not plugged in", tone: "idle" };
-}
 
 
 function activityBadge(activity) {
@@ -312,7 +294,6 @@ function applyConnectionState(el, { text, tone }) {
 }
 
 function syncConnectionPanel(status) {
-  applyConnectionState(usbConnectionState, usbConnectionLabel(status));
   applyConnectionState(wifiConnectionState, wifiConnectionLabel(status));
   applyConnectionState(bleConnectionState, bleConnectionLabel(status));
   renderWifiDevices(status);
@@ -604,7 +585,7 @@ async function applyFxBrightness(level, persist) {
 }
 
 function bindBrightnessSliders() {
-  // Debounce BLE/USB writes while dragging — UI updates instantly, device gets final value.
+  // Debounce WiFi writes while dragging — UI updates instantly, device gets final value.
   const timers = { idle: null, fx: null, music: null };
   const pending = { idle: null, fx: null, music: null };
   const DEBOUNCE_MS = 80;

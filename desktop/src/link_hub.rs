@@ -1,6 +1,6 @@
-//! USB-serial + WiFi transport hub. BLE is provisioning-only (WiFi credentials).
+//! WiFi runtime + BLE provisioning hub (no USB-serial).
 //!
-//! Runtime TX goes over **USB and/or WiFi**:
+//! Runtime TX goes over **WiFi only**:
 //! - WiFi **music** → UDP 42424
 //! - WiFi **commands** → TCP 42426 (autoconnect + state sync)
 //! - Discovery → UDP 42425 `ULTI-HERE`
@@ -10,18 +10,18 @@
 use serde::Serialize;
 
 use crate::ble_link::{BleLink, BlePhase};
-use crate::serial_link::AutoSerialPort;
 use crate::wifi_link::{WifiDeviceInfo, WifiLink};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TransportKind {
     None,
+    /// Legacy — USB-serial removed from runtime; never reported.
     Usb,
     /// Kept for serde compatibility; operational path never reports pure Ble.
     Ble,
     Wifi,
-    /// USB and/or WiFi both active (or mixed with leftover BLE phase UI).
+    /// Legacy mixed USB+WiFi; never reported after USB removal.
     Both,
 }
 
@@ -55,6 +55,7 @@ impl From<BlePhase> for BlePhaseDto {
 pub struct DeviceLinkStatus {
     pub connected: bool,
     pub transport: TransportKind,
+    /// Always false — USB-serial is no longer a runtime transport.
     pub usb_connected: bool,
     pub usb_count: u32,
     pub ble_count: u32,
@@ -71,7 +72,6 @@ pub struct DeviceLinkStatus {
 
 #[derive(Clone)]
 pub struct LinkHub {
-    usb: AutoSerialPort,
     ble: BleLink,
     wifi: WifiLink,
 }
@@ -79,7 +79,6 @@ pub struct LinkHub {
 impl LinkHub {
     pub fn start() -> Self {
         Self {
-            usb: AutoSerialPort::start(),
             ble: BleLink::start(),
             wifi: WifiLink::start(),
         }
@@ -121,7 +120,7 @@ impl LinkHub {
             return Err("Password too long (max 63)".into());
         }
         if !self.ble.is_connected() {
-            return Err("No Bluetooth device connected — press Connect first".into());
+            return Err("No Bluetooth device connected — press Scan first".into());
         }
         let n = self.ble.connected_count();
         let line_ssid = format!("WSSID:{ssid}");
@@ -140,12 +139,6 @@ impl LinkHub {
         }
         // Give the ESP time to hard-disconnect before the host expects a new ULTI-HERE.
         std::thread::sleep(std::time::Duration::from_millis(200));
-        // Also push over USB if any are plugged in (same venue setup path).
-        if self.usb.is_connected() {
-            let _ = self.usb.send_line_reliable(&line_ssid);
-            let _ = self.usb.send_line_reliable(&line_pass);
-            let _ = self.usb.send_line_reliable("WAPPLY");
-        }
         Ok(n)
     }
 
@@ -153,8 +146,8 @@ impl LinkHub {
         DeviceLinkStatus {
             connected: self.is_connected(),
             transport: self.transport(),
-            usb_connected: self.usb.is_connected(),
-            usb_count: self.usb.connected_count() as u32,
+            usb_connected: false,
+            usb_count: 0,
             ble_count: self.ble.connected_count() as u32,
             ble_phase: self.ble.phase().into(),
             wifi_connected: self.wifi.is_connected(),
@@ -170,74 +163,36 @@ impl LinkHub {
         }
     }
 
-    /// Operational link = USB or WiFi (BLE is not a runtime transport).
+    /// Operational link = WiFi only (BLE is provisioning, not runtime).
     pub fn is_connected(&self) -> bool {
-        self.usb.is_connected() || self.wifi.is_connected()
+        self.wifi.is_connected()
     }
 
     pub fn transport(&self) -> TransportKind {
-        let u = self.usb.is_connected();
-        let w = self.wifi.is_connected();
-        match (u, w) {
-            (false, false) => TransportKind::None,
-            (true, false) => TransportKind::Usb,
-            (false, true) => TransportKind::Wifi,
-            (true, true) => TransportKind::Both,
+        if self.wifi.is_connected() {
+            TransportKind::Wifi
+        } else {
+            TransportKind::None
         }
     }
 
     pub fn send_line_reliable(&self, line: &str) -> bool {
-        let mut ok = false;
-        if self.usb.is_connected() {
-            ok |= self.usb.send_line_reliable(line);
-        }
-        if self.wifi.is_connected() {
-            ok |= self.wifi.send_line_reliable(line);
-        }
-        ok
+        self.wifi.is_connected() && self.wifi.send_line_reliable(line)
     }
 
     pub fn send_line(&self, line: &str) -> bool {
-        let mut ok = false;
-        if self.usb.is_connected() {
-            ok |= self.usb.send_line(line);
-        }
-        if self.wifi.is_connected() {
-            ok |= self.wifi.send_line(line);
-        }
-        ok
+        self.wifi.is_connected() && self.wifi.send_line(line)
     }
 
     pub fn send_raw(&self, data: &[u8]) -> bool {
-        let mut ok = false;
-        if self.usb.is_connected() {
-            ok |= self.usb.send_raw(data);
-        }
-        if self.wifi.is_connected() {
-            ok |= self.wifi.send_raw(data);
-        }
-        ok
+        self.wifi.is_connected() && self.wifi.send_raw(data)
     }
 
     pub fn send_lines_concatenated(&self, lines: &[&str]) -> bool {
-        let mut ok = false;
-        if self.usb.is_connected() {
-            ok |= self.usb.send_lines_concatenated(lines);
-        }
-        if self.wifi.is_connected() {
-            ok |= self.wifi.send_lines_concatenated(lines);
-        }
-        ok
+        self.wifi.is_connected() && self.wifi.send_lines_concatenated(lines)
     }
 
     pub fn send_lines_reliable(&self, lines: &[&str]) -> bool {
-        let mut ok = false;
-        if self.usb.is_connected() {
-            ok |= self.usb.send_lines_reliable(lines);
-        }
-        if self.wifi.is_connected() {
-            ok |= self.wifi.send_lines_reliable(lines);
-        }
-        ok
+        self.wifi.is_connected() && self.wifi.send_lines_reliable(lines)
     }
 }

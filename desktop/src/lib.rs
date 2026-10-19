@@ -1,4 +1,4 @@
-//! Ulti Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (USB-serial).
+//! Ulti Light desktop bridge — LoL + CS2 → ESP32-C3 NeoPixel (WiFi runtime, BLE provision).
 //! Also drives idle themes from system audio (music reactivity).
 mod bridge;
 mod diag_log;

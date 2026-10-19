@@ -168,10 +168,10 @@ fn device_send_err(transport: TransportKind) -> String {
             "Could not send over WiFi. Wait for TCP control (port 42426) or check same LAN as Ulti Light.".into()
         }
         TransportKind::Ble => {
-            "Bluetooth is only for WiFi setup, not runtime. Use USB or WiFi.".into()
+            "Bluetooth is only for WiFi setup, not runtime. Wait for WiFi (ULTI-HERE + TCP).".into()
         }
         TransportKind::None => {
-            "Device not connected. Plug USB or wait for WiFi discovery (ULTI-HERE), then TCP control.".into()
+            "Device not connected. Wait for WiFi discovery (ULTI-HERE), then TCP control — or Scan BT to provision WiFi.".into()
         }
     }
 }
@@ -325,10 +325,10 @@ fn background_launch() -> bool {
 
 fn transport_label(kind: TransportKind) -> &'static str {
     match kind {
-        TransportKind::Usb => "USB",
+        TransportKind::Usb => "USB (unused)",
         TransportKind::Ble => "Bluetooth (setup only)",
         TransportKind::Wifi => "WiFi",
-        TransportKind::Both => "USB+WiFi",
+        TransportKind::Both => "WiFi",
         TransportKind::None => "none",
     }
 }
