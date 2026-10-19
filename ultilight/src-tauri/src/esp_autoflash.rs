@@ -148,6 +148,8 @@ fn resolve_firmware() -> Option<PathBuf> {
     // Compile-time path from src-tauri crate
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in firmware_file_names() {
+        // Preferred: src-tauri/firmware/esp32c3-serial (bundled copy)
+        candidates.push(manifest.join("firmware").join(name));
         candidates.push(manifest.join("../../esp32c2").join(name));
         candidates.push(manifest.join("../../esp32c3-neopixel").join(name));
         candidates.push(
