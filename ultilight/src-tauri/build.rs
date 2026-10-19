@@ -245,8 +245,46 @@ fn ensure_windows_icon() {
     }
 }
 
+
+fn sync_esp_firmware() {
+    // Prefer freshly built ESP release ELF → src-tauri/firmware for autoflash.
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let candidates = [
+        manifest
+            .join("../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"),
+        manifest
+            .join("../../esp32c2/target/riscv32imc-unknown-none-elf/release/esp32c3-serial"),
+    ];
+    let dst_dir = manifest.join("firmware");
+    let dst = dst_dir.join("esp32c3-serial");
+    let Some(src) = candidates.into_iter().find(|p| p.is_file()) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", src.display());
+    let needs = match (src.metadata(), dst.metadata()) {
+        (Ok(sm), Ok(dm)) => match (sm.modified(), dm.modified()) {
+            (Ok(st), Ok(dt)) => st > dt,
+            _ => true,
+        },
+        (Ok(_), Err(_)) => true,
+        _ => false,
+    };
+    if !needs {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dst_dir);
+    match std::fs::copy(&src, &dst) {
+        Ok(n) => println!(
+            "cargo:warning=synced ESP firmware → firmware/esp32c3-serial ({n} bytes from {})",
+            src.display()
+        ),
+        Err(e) => println!("cargo:warning=ESP firmware sync failed: {e}"),
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    sync_esp_firmware();
     ensure_windows_icon();
     tauri_build::build();
 }

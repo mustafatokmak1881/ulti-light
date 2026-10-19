@@ -8,8 +8,11 @@
 //! | Fail       | red blink       | join failed / link lost (sticky) |
 //!
 //! Ambient idle is **blocked until STA is linked**. While offline the ring
-//! always shows connecting (yellow) or fail (red) — never the theme pulse —
-//! so the user can tell the device is not on WiFi yet.
+//! shows connecting (yellow) or fail (red) — never a permanent cyan lock.
+//!
+//! Hold timers advance even after long task stalls (previously `dt >= 5000`
+//! froze CredRx forever → solid light-blue ring that ignored host commands
+//! visually while WiFi was still reconnecting).
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
@@ -63,7 +66,6 @@ pub fn signal_cred_rx() {
 }
 
 pub fn signal_connecting() {
-    // Never leave Ls1 black under a sticky yellow chase / reconnect.
     crate::idle_effect::set_suppress_idle(false);
     set_link_up(false);
     set_phase(WifiLedPhase::Connecting, 0); // sticky until Ok/Fail
@@ -75,10 +77,9 @@ pub fn signal_ok() {
 }
 
 pub fn signal_fail() {
-    // Host is gone or join failed — clear Ls1 black, stay on red until reconnect.
     crate::idle_effect::set_suppress_idle(false);
     set_link_up(false);
-    // Sticky fail: do **not** fall through to ambient idle (user must see offline).
+    // Sticky fail until connecting/ok — ambient idle stays blocked offline.
     set_phase(WifiLedPhase::Fail, 0);
 }
 
@@ -100,9 +101,6 @@ pub fn phase_name() -> &'static str {
 }
 
 /// Paint status overlay. `true` = skip normal idle/music for this frame.
-///
-/// While STA is down, always returns `true` (connecting or fail look) so ambient
-/// idle never runs and the user can trust the ring as a link indicator.
 pub fn render_overlay<W>(led: &mut W) -> bool
 where
     W: SmartLedsWrite,
@@ -113,30 +111,45 @@ where
     let last = LAST_TICK_MS.load(Ordering::SeqCst);
     let dt = now.wrapping_sub(last);
 
-    // Advance hold timer for timed phases (CredRx, Ok).
-    if dt > 0 && dt < 5000 {
+    // Always advance timed phases — including after long stalls (dt can be >> 5s
+    // when WiFi/BLE blocked the executor). Old code ignored dt >= 5000 and left
+    // CredRx (cyan) stuck forever.
+    if hold > 0 && dt > 0 {
         LAST_TICK_MS.store(now, Ordering::SeqCst);
-        if hold > 0 {
-            if dt >= hold {
-                PHASE.store(0, Ordering::SeqCst);
-                HOLD_MS_LEFT.store(0, Ordering::SeqCst);
-            } else {
-                HOLD_MS_LEFT.store(hold - dt, Ordering::SeqCst);
-            }
+        if dt >= hold {
+            PHASE.store(0, Ordering::SeqCst);
+            HOLD_MS_LEFT.store(0, Ordering::SeqCst);
+        } else {
+            HOLD_MS_LEFT.store(hold - dt, Ordering::SeqCst);
         }
+    } else if dt > 0 {
+        // Keep wall-clock baseline fresh even for sticky phases.
+        LAST_TICK_MS.store(now, Ordering::SeqCst);
     }
 
     let mut phase_u = PHASE.load(Ordering::SeqCst);
 
-    // Offline gate: never hand the ring to ambient idle.
-    // Keep CredRx (1) and sticky Fail (4); everything else → yellow chase.
+    // Offline gate: never hand the ring to ambient idle while STA is down.
+    // CredRx is brief only — after hold expires it must not stay cyan.
     if !link_up() {
-        if phase_u != 1 && phase_u != 4 {
-            phase_u = 2;
-            PHASE.store(2, Ordering::SeqCst);
+        match phase_u {
+            4 => {
+                // Sticky fail stays red.
+            }
+            1 => {
+                // CredRx still timing → cyan flash; if hold already 0, fall through.
+                if HOLD_MS_LEFT.load(Ordering::SeqCst) == 0 {
+                    phase_u = 2;
+                    PHASE.store(2, Ordering::SeqCst);
+                }
+            }
+            _ => {
+                phase_u = 2;
+                PHASE.store(2, Ordering::SeqCst);
+            }
         }
     } else if phase_u == 0 {
-        // Linked and no timed overlay → ambient idle OK.
+        // Linked and no timed overlay → ambient idle / music OK.
         return false;
     }
 
@@ -146,7 +159,7 @@ where
 
     match phase_u {
         1 => {
-            // cyan flash
+            // cyan flash — provision ack only
             if (t / 2) % 2 == 0 {
                 for px in frame.iter_mut() {
                     *px = RGB8::new(0, 90, 110);
@@ -154,7 +167,7 @@ where
             }
         }
         2 => {
-            // yellow chase = connecting / offline waiting to join
+            // yellow chase = connecting / offline
             let i = (t as usize / 2) % LED_COUNT;
             frame[i] = RGB8::new(140, 90, 0);
             frame[(i + 1) % LED_COUNT] = RGB8::new(50, 30, 0);
@@ -165,7 +178,6 @@ where
             }
         }
         4 => {
-            // red blink = not on WiFi (sticky until connecting/ok)
             if (t / 3) % 2 == 0 {
                 for px in frame.iter_mut() {
                     *px = RGB8::new(140, 0, 0);

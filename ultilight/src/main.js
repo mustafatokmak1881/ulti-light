@@ -454,6 +454,14 @@ async function provisionWifi() {
     if (wifiProvisionMsg) wifiProvisionMsg.textContent = "Select a WiFi network (Scan first).";
     return;
   }
+  // Empty = open network. Non-empty must be ≥8 (WPA); 1–7 freezes some ESP units on cyan.
+  if (password.length > 0 && password.length < 8) {
+    if (wifiProvisionMsg) {
+      wifiProvisionMsg.textContent =
+        "Open WiFi: leave password empty. WPA: at least 8 characters.";
+    }
+    return;
+  }
   if (wifiProvisionBtn) wifiProvisionBtn.disabled = true;
   if (wifiProvisionMsg) wifiProvisionMsg.textContent = "Sending over Bluetooth…";
   try {

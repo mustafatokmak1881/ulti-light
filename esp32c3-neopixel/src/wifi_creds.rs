@@ -204,7 +204,14 @@ pub fn set_pass(raw: &[u8]) {
         g.pass.clear();
         let _ = g.pass.push_str(s);
     });
-    println!("[wifi-cred] password set ({} bytes)", s.len());
+    if !s.is_empty() && s.len() < 8 {
+        println!(
+            "[wifi-cred] password set ({} bytes) — WARNING: WPA needs 8-63 (join will fail)",
+            s.len()
+        );
+    } else {
+        println!("[wifi-cred] password set ({} bytes)", s.len());
+    }
     crate::wifi_status::signal_cred_rx();
 }
 

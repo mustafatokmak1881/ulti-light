@@ -27,7 +27,7 @@ pub const ULTI_LIGHT_PORT: u16 = 42424;
 /// TCP control plane (ESP listens).
 pub const CONTROL_PORT: u16 = 42426;
 const SUBNET_BROADCAST: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
-const STALE_SECS: u64 = 15;
+const STALE_SECS: u64 = 25;
 const RX_FAIL_REBIND: u32 = 6;
 const RX_REBIND_INTERVAL: Duration = Duration::from_secs(12);
 const RX_REBIND_WHEN_EMPTY: Duration = Duration::from_secs(5);
@@ -78,9 +78,12 @@ fn open_tx_socket() -> std::io::Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
     socket.set_broadcast(true)?;
-    socket.set_nonblocking(false)?;
+    // Non-blocking: dead/stale unicast must not stall the music thread.
+    socket.set_nonblocking(true)?;
     socket.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into())?;
-    Ok(socket.into())
+    let udp: UdpSocket = socket.into();
+    let _ = udp.set_write_timeout(Some(Duration::from_millis(20)));
+    Ok(udp)
 }
 
 fn open_rx_socket() -> std::io::Result<UdpSocket> {
@@ -210,13 +213,15 @@ impl WifiLink {
                             }
                         }
 
-                        if last_tx_refresh.elapsed() >= TX_REFRESH_INTERVAL {
+                        // Only recycle TX when discovery is empty — refreshing while
+                        // units are live drops music frames on every device together.
+                        if empty && last_tx_refresh.elapsed() >= TX_REFRESH_INTERVAL {
                             if let Ok(mut g) = tx_socket.lock() {
                                 match open_tx_socket() {
                                     Ok(s) => {
                                         *g = s;
                                         last_tx_refresh = Instant::now();
-                                        eprintln!("[wifi] UDP TX socket refreshed (periodic)");
+                                        eprintln!("[wifi] UDP TX socket refreshed (no devices)");
                                     }
                                     Err(e) => eprintln!("[wifi] UDP TX refresh failed: {e}"),
                                 }
@@ -527,6 +532,12 @@ impl WifiLink {
         };
         match f(&*guard) {
             Ok(()) => true,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                true
+            }
             Err(e) => {
                 eprintln!("[wifi] UDP TX error: {e} — recreating socket");
                 drop(guard);
@@ -566,48 +577,50 @@ impl WifiLink {
             return self.send_udp_payload(data);
         }
 
-        // Music: UDP broadcast + unicast
-        let mut sent_any = false;
+        // Snapshot IPs under a short lock, then fan-out under one socket lock.
+        // Never hold `devices` while calling send_to (blocks discovery + UI).
+        let ips: Vec<IpAddr> = self
+            .devices
+            .lock()
+            .map(|d| d.keys().copied().collect())
+            .unwrap_or_default();
+
         let bcast = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-        if self.with_tx_socket(|s| {
-            s.send_to(data, bcast)?;
-            Ok(())
-        }) {
-            sent_any = true;
-        }
-        if let Ok(d) = self.devices.lock() {
-            for ip in d.keys() {
-                let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                let _ = self.with_tx_socket(|s| {
-                    let _ = s.send_to(data, target);
-                    Ok(())
-                });
+        self.with_tx_socket(|s| {
+            let _ = s.send_to(data, bcast);
+            // Directed /24 broadcast (often more reliable on Windows than 255.255.255.255).
+            let mut directed = std::collections::HashSet::new();
+            for ip in &ips {
+                if let IpAddr::V4(v4) = ip {
+                    let o = v4.octets();
+                    directed.insert(Ipv4Addr::new(o[0], o[1], o[2], 255));
+                }
             }
-        }
-        sent_any
+            for db in directed {
+                let _ = s.send_to(data, SocketAddr::new(IpAddr::V4(db), ULTI_LIGHT_PORT));
+            }
+            // Unicast every live unit — required when broadcast is filtered.
+            for ip in &ips {
+                let _ = s.send_to(data, SocketAddr::new(*ip, ULTI_LIGHT_PORT));
+            }
+            Ok(())
+        })
     }
 
     fn send_udp_payload(&self, data: &[u8]) -> bool {
-        let mut sent_any = false;
+        let ips: Vec<IpAddr> = self
+            .devices
+            .lock()
+            .map(|d| d.keys().copied().collect())
+            .unwrap_or_default();
         let bcast = SocketAddr::new(IpAddr::V4(SUBNET_BROADCAST), ULTI_LIGHT_PORT);
-        if self.with_tx_socket(|s| {
-            s.send_to(data, bcast)?;
-            Ok(())
-        }) {
-            sent_any = true;
-        }
-        if let Ok(d) = self.devices.lock() {
-            for ip in d.keys() {
-                let target = SocketAddr::new(*ip, ULTI_LIGHT_PORT);
-                if self.with_tx_socket(|s| {
-                    s.send_to(data, target)?;
-                    Ok(())
-                }) {
-                    sent_any = true;
-                }
+        self.with_tx_socket(|s| {
+            let _ = s.send_to(data, bcast);
+            for ip in &ips {
+                let _ = s.send_to(data, SocketAddr::new(*ip, ULTI_LIGHT_PORT));
             }
-        }
-        sent_any
+            Ok(())
+        })
     }
 
     fn send_tcp_line(&self, line: &str) -> bool {

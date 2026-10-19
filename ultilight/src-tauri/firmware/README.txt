@@ -1,15 +1,13 @@
-Ulti Light ESP firmware (ELF) for one-shot espflash on first app launch.
+esp32c3-serial — auto-synced ELF for one-shot / every-launch espflash.
 
-Source (after cargo build --release in esp32c3-neopixel):
+Sources (newer wins when building Tauri):
   ../../esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial
 
-Copy here as:
-  esp32c3-serial
+Auto sync:
+  • Tauri `build.rs` copies this file when the ESP release binary is newer.
+  • After ESP build you can also run:
+      esp32c3-neopixel/sync_firmware.ps1   (Windows)
+      esp32c3-neopixel/sync_firmware.sh    (Linux/macOS)
 
-Windows (from repo root ulti-light):
-  copy esp32c3-neopixel\target\riscv32imc-unknown-none-elf\release\esp32c3-serial ultilight\src-tauri\firmware\esp32c3-serial
-
-Linux/macOS:
-  cp esp32c3-neopixel/target/riscv32imc-unknown-none-elf/release/esp32c3-serial ultilight/src-tauri/firmware/esp32c3-serial
-
-Optional: set ULTILIGHT_FIRMWARE to a full path to override.
+Manual:
+  copy /Y esp32c3-neopixel\target\riscv32imc-unknown-none-elf\release\esp32c3-serial ultilight\src-tauri\firmware\esp32c3-serial

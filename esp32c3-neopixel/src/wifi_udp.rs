@@ -9,7 +9,7 @@ use embassy_net::{Config as NetConfig, IpEndpoint, Ipv4Address, StackResources};
 use embassy_time::{Duration, Timer};
 use esp_println::println;
 use esp_radio::wifi::{
-    sta::StationConfig, Config as WifiConfig, Interface, WifiController,
+    sta::StationConfig, AuthenticationMethod, Config as WifiConfig, Interface, WifiController,
 };
 use esp_radio::wifi::scan::ScanConfig;
 use static_cell::StaticCell;
@@ -258,6 +258,27 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
             continue;
         }
 
+        // WPA/WPA2 requires 8..=63; empty = open network. Length 1..7 can panic or
+        // lock the radio driver → stuck cyan CredRx / frozen LED (user-visible hang).
+        let plen = pass.len();
+        if plen > 0 && plen < 8 {
+            println!(
+                "[wifi] password too short ({} bytes) — need 8-63 or empty (open)",
+                plen
+            );
+            crate::ulti_log::fail("wifi", "password too short");
+            crate::wifi_status::signal_fail();
+            crate::wifi_creds::clear_apply();
+            last_applied_gen = crate::wifi_creds::cred_generation();
+            // Stay on fail overlay until next valid WAPPLY (interruptible).
+            if interruptible_wait_secs(4, last_applied_gen).await {
+                skip_scan = true;
+                attempt = 0;
+                continue;
+            }
+            continue;
+        }
+
         crate::wifi_status::signal_connecting();
 
         // ── 3) Optional scan (skip after provision for instant rejoin) ──
@@ -280,9 +301,17 @@ async fn wifi_controller_task(controller: &mut WifiController<'static>) {
 
         // ── 4) set_config immediately, then interruptible connect ──
         println!("[wifi] set_config(Station)...");
-        let station_cfg = StationConfig::default()
-            .with_ssid(ssid.as_str())
-            .with_password(String::from(pass.as_str()));
+        // Empty password → open network (Auth None). Default is Wpa2Personal.
+        let station_cfg = if pass.is_empty() {
+            println!("[wifi] open network (no password)");
+            StationConfig::default()
+                .with_ssid(ssid.as_str())
+                .with_auth_method(AuthenticationMethod::None)
+        } else {
+            StationConfig::default()
+                .with_ssid(ssid.as_str())
+                .with_password(String::from(pass.as_str()))
+        };
 
         if let Err(e) = controller.set_config(&WifiConfig::Station(station_cfg)) {
             crate::ulti_log::fail("wifi", "set_config failed");

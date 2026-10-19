@@ -119,6 +119,12 @@ impl LinkHub {
         if password.len() > 63 {
             return Err("Password too long (max 63)".into());
         }
+        // Empty = open network. Non-empty WPA must be 8..=63 (1..=7 locks ESP on cyan).
+        if !password.is_empty() && password.len() < 8 {
+            return Err(
+                "Open WiFi: leave password empty. WPA: at least 8 characters.".into(),
+            );
+        }
         if !self.ble.is_connected() {
             return Err("No Bluetooth device connected — press Scan first".into());
         }
