@@ -725,3 +725,23 @@ h1 {
   align-items: center;
   gap: 0.15rem 0.35rem;
 }
+
+
+/* WiFi SSID picker (scan + select) */
+.wifi-ssid-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.wifi-ssid-picker {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.wifi-ssid-picker .theme-select {
+  flex: 1;
+  min-width: 0;
+}
+.wifi-ssid-picker .link-btn {
+  flex-shrink: 0;
+}

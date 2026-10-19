@@ -425,6 +425,139 @@ fn provision_wifi(
     Ok(format!("WiFi credentials sent to {n} Bluetooth device(s)"))
 }
 
+/// Nearby WiFi AP seen by the PC (Windows: netsh wlan show networks).
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiNetworkInfo {
+    pub ssid: String,
+    /// 0–100 when known
+    pub signal: Option<u8>,
+    pub secured: bool,
+}
+
+/// Scan WiFi networks visible to this PC so the user can pick an SSID (no typing).
+#[tauri::command]
+fn scan_wifi_networks() -> Result<Vec<WifiNetworkInfo>, String> {
+    #[cfg(windows)]
+    {
+        scan_wifi_networks_windows()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("WiFi network scan is only available on Windows".into())
+    }
+}
+
+#[cfg(windows)]
+fn scan_wifi_networks_windows() -> Result<Vec<WifiNetworkInfo>, String> {
+    use std::collections::BTreeMap;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    // CREATE_NO_WINDOW — avoid flashing a console on each scan.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let output = Command::new("netsh")
+        .args(["wlan", "show", "networks", "mode=bssid"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed to run netsh: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "netsh failed (is WiFi on?): {}",
+            err.trim().chars().take(200).collect::<String>()
+        ));
+    }
+
+    // netsh often emits OEM code page; lossy UTF-8 is fine for SSIDs we care about.
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut by_ssid: BTreeMap<String, WifiNetworkInfo> = BTreeMap::new();
+    let mut current: Option<String> = None;
+
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let trimmed = line.trim();
+
+        // "SSID 1 : Name" or localized variants — key is "SSID" + digits + ":"
+        if let Some(rest) = ssid_line_value(trimmed) {
+            let ssid = rest.trim().to_string();
+            if ssid.is_empty() {
+                current = None;
+                continue;
+            }
+            current = Some(ssid.clone());
+            by_ssid.entry(ssid.clone()).or_insert_with(|| WifiNetworkInfo {
+                ssid,
+                signal: None,
+                secured: true,
+            });
+            continue;
+        }
+
+        let Some(ref key) = current else { continue };
+
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("signal") || lower.starts_with("sinyal") {
+            if let Some(pct) = parse_signal_percent(trimmed) {
+                if let Some(entry) = by_ssid.get_mut(key) {
+                    entry.signal = Some(match entry.signal {
+                        Some(old) if old >= pct => old,
+                        _ => pct,
+                    });
+                }
+            }
+        } else if lower.starts_with("authentication")
+            || lower.starts_with("kimlik doğrulama")
+            || lower.starts_with("kimlik dogrulama")
+        {
+            let open = lower.contains("open") || lower.contains("açık") || lower.contains("acik");
+            if let Some(entry) = by_ssid.get_mut(key) {
+                if open {
+                    entry.secured = false;
+                }
+            }
+        }
+    }
+
+    let mut list: Vec<WifiNetworkInfo> = by_ssid.into_values().collect();
+    // Strongest first, then name.
+    list.sort_by(|a, b| {
+        b.signal
+            .cmp(&a.signal)
+            .then_with(|| a.ssid.to_ascii_lowercase().cmp(&b.ssid.to_ascii_lowercase()))
+    });
+    if list.is_empty() {
+        return Err("No WiFi networks found. Turn on WiFi and try again.".into());
+    }
+    Ok(list)
+}
+
+#[cfg(windows)]
+fn ssid_line_value(line: &str) -> Option<&str> {
+    // Accept "SSID 1 : Foo", "SSID : Foo"
+    let upper = line.to_ascii_uppercase();
+    if !upper.starts_with("SSID") {
+        return None;
+    }
+    // Must not be "BSSID …"
+    if upper.starts_with("BSSID") {
+        return None;
+    }
+    let colon = line.find(':')?;
+    Some(line[colon + 1..].trim())
+}
+
+#[cfg(windows)]
+fn parse_signal_percent(line: &str) -> Option<u8> {
+    let colon = line.find(':')?;
+    let rest = line[colon + 1..].trim();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u8>().ok().map(|v| v.min(100))
+}
+
+
 #[tauri::command]
 fn get_device_status(link: State<'_, AppLink>) -> DeviceStatus {
     track_esp_link(&link.0);
@@ -787,6 +920,7 @@ pub fn run() {
             connect_bluetooth,
             rescan_wifi,
             provision_wifi,
+            scan_wifi_networks,
             get_setup_status,
             list_idle_themes,
             get_idle_theme,
