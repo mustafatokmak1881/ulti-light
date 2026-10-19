@@ -26,6 +26,9 @@ const wifiConnectionState = document.getElementById("wifi-connection-state");
 const wifiNetworkSelect = document.getElementById("wifi-network");
 const wifiNetworkScanBtn = document.getElementById("wifi-network-scan-btn");
 const wifiPassInput = document.getElementById("wifi-pass");
+/** Last provisioned credentials (restored from app DB). */
+let lastWifiSsid = "";
+let lastWifiPassword = "";
 const wifiProvisionBtn = document.getElementById("wifi-provision-btn");
 const wifiProvisionMsg = document.getElementById("wifi-provision-msg");
 const wifiRescanBtn = document.getElementById("wifi-rescan-btn");
@@ -396,6 +399,27 @@ function formatSsidOption(net) {
   return bits ? `${name}  (${bits})` : name;
 }
 
+
+function applySavedWifiCredentials() {
+  if (wifiPassInput && lastWifiPassword !== undefined && lastWifiPassword !== null) {
+    wifiPassInput.value = lastWifiPassword;
+  }
+  if (!wifiNetworkSelect || !lastWifiSsid) return;
+  const exists = Array.from(wifiNetworkSelect.options).some((o) => o.value === lastWifiSsid);
+  if (!exists) {
+    const opt = document.createElement("option");
+    opt.value = lastWifiSsid;
+    opt.textContent = `${lastWifiSsid}  (last used)`;
+    // Insert after placeholder if present
+    if (wifiNetworkSelect.options.length > 0) {
+      wifiNetworkSelect.add(opt, 1);
+    } else {
+      wifiNetworkSelect.appendChild(opt);
+    }
+  }
+  wifiNetworkSelect.value = lastWifiSsid;
+}
+
 async function scanWifiSsids() {
   if (!wifiNetworkSelect) return;
   if (wifiNetworkScanBtn) {
@@ -420,16 +444,25 @@ async function scanWifiSsids() {
     placeholder.textContent = `Select network (${list.length})…`;
     wifiNetworkSelect.appendChild(placeholder);
     let restored = false;
+    const prefer = prev || lastWifiSsid || "";
     for (const net of list) {
       if (!net?.ssid) continue;
       const opt = document.createElement("option");
       opt.value = net.ssid;
       opt.textContent = formatSsidOption(net);
-      if (prev && net.ssid === prev) {
+      if (prefer && net.ssid === prefer) {
         opt.selected = true;
         restored = true;
       }
       wifiNetworkSelect.appendChild(opt);
+    }
+    if (!restored && lastWifiSsid) {
+      const opt = document.createElement("option");
+      opt.value = lastWifiSsid;
+      opt.textContent = `${lastWifiSsid}  (last used)`;
+      wifiNetworkSelect.appendChild(opt);
+      wifiNetworkSelect.value = lastWifiSsid;
+      restored = true;
     }
     if (!restored) wifiNetworkSelect.value = "";
     if (wifiProvisionMsg) {
@@ -466,6 +499,8 @@ async function provisionWifi() {
   if (wifiProvisionMsg) wifiProvisionMsg.textContent = "Sending over Bluetooth…";
   try {
     const msg = await invoke("provision_wifi", { ssid, password });
+    lastWifiSsid = ssid;
+    lastWifiPassword = password;
     if (wifiProvisionMsg) wifiProvisionMsg.textContent = msg;
   } catch (e) {
     const t = typeof e === "string" ? e : e?.message || String(e);
@@ -1006,6 +1041,9 @@ async function refresh() {
     syncLedModeUi(selectedLedMode);
     syncBrightnessUi();
     syncCs2GunshotUi();
+    lastWifiSsid = status.wifi_ssid || "";
+    lastWifiPassword = status.wifi_password || "";
+    applySavedWifiCredentials();
     // Bridge starts with the app — no separate setup gate.
     setupDone = true;
     showRunning(status.autostart_enabled, selectedTheme);

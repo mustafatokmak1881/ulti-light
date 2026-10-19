@@ -97,6 +97,10 @@ struct SetupStatus {
     music_brightness: u8,
     /// auto | game | music | off
     led_mode: String,
+    /// Last provisioned WiFi SSID (empty if never set).
+    wifi_ssid: String,
+    /// Last provisioned WiFi password (local app DB only).
+    wifi_password: String,
 }
 
 #[derive(Serialize)]
@@ -418,11 +422,16 @@ fn rescan_wifi(link: State<'_, AppLink>) -> Result<String, String> {
 /// Push WiFi SSID/password to every BLE-linked (and USB) device, then they join that AP.
 #[tauri::command]
 fn provision_wifi(
+    db: State<'_, AppDb>,
     link: State<'_, AppLink>,
     ssid: String,
     password: String,
 ) -> Result<String, String> {
     let n = link.0.provision_wifi(&ssid, &password)?;
+    // Remember for next launch (local SQLite only).
+    let _ = db.set("wifi_ssid", ssid.trim());
+    let _ = db.set("wifi_password", &password);
+    log_app(&format!("WiFi credentials saved for SSID "{}"", ssid.trim()));
     Ok(format!("WiFi credentials sent to {n} Bluetooth device(s)"))
 }
 
@@ -601,6 +610,16 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
     let idle_theme = load_idle_theme(&db);
     let (idle_brightness, fx_brightness, music_brightness) = load_all_brightness(&db);
     let led_mode = load_led_mode(&db);
+    let wifi_ssid = db
+        .get("wifi_ssid")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let wifi_password = db
+        .get("wifi_password")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     Ok(SetupStatus {
         setup_done: is_setup_done(&db),
         autostart_enabled,
@@ -613,6 +632,8 @@ fn get_setup_status(app: AppHandle, db: State<'_, AppDb>) -> Result<SetupStatus,
         cs2_gunshot_random_vivid: load_cs2_gunshot_random_vivid(&db),
         music_brightness,
         led_mode: led_mode.as_str().to_string(),
+        wifi_ssid,
+        wifi_password,
     })
 }
 
