@@ -476,7 +476,12 @@ async function provisionWifi() {
   }
 }
 
+let _statusRefreshInFlight = false;
+
 async function refreshSerialStatus() {
+  // Skip overlapping polls — prevents IPC queue pile-up when a call is slow.
+  if (_statusRefreshInFlight) return;
+  _statusRefreshInFlight = true;
   try {
     const status = await invoke("get_device_status");
     syncDeviceUi(status);
@@ -487,6 +492,8 @@ async function refreshSerialStatus() {
     } catch {
       syncDeviceUi({ connected: false, transport: "none", usb_connected: false, ble_phase: "idle" });
     }
+  } finally {
+    _statusRefreshInFlight = false;
   }
 }
 
@@ -1056,7 +1063,7 @@ try { bindLedDiagnostic(); } catch (_) {}
 try { bindDiagPanel(); } catch (_) {}
 listen("settings-opened", () => refresh());
 refresh();
-setInterval(refreshSerialStatus, 800);
+setInterval(refreshSerialStatus, 2000);
 
 if (bleConnectBtn) bleConnectBtn.addEventListener("click", () => { connectBluetooth(); });
 if (wifiRescanBtn) wifiRescanBtn.addEventListener("click", () => { rescanWifi(); });

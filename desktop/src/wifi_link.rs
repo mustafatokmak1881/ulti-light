@@ -32,8 +32,9 @@ const RX_FAIL_REBIND: u32 = 6;
 const RX_REBIND_INTERVAL: Duration = Duration::from_secs(12);
 const RX_REBIND_WHEN_EMPTY: Duration = Duration::from_secs(5);
 const TX_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
-const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-const TCP_RW_TIMEOUT: Duration = Duration::from_secs(5);
+// Keep TCP I/O short so UI status polls never wait behind dead sockets.
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
+const TCP_RW_TIMEOUT: Duration = Duration::from_millis(250);
 const TCP_HEARTBEAT: Duration = Duration::from_secs(5);
 const TCP_MANAGER_TICK: Duration = Duration::from_millis(400);
 
@@ -486,19 +487,21 @@ impl WifiLink {
     }
 
     pub fn device_ips(&self) -> Vec<IpAddr> {
-        self.devices
-            .lock()
-            .map(|d| d.keys().copied().collect())
-            .unwrap_or_default()
+        // try_lock: never block the UI poll behind a TCP write.
+        match self.devices.try_lock() {
+            Ok(d) => d.keys().copied().collect(),
+            Err(_) => Vec::new(),
+        }
     }
 
     pub fn device_infos(&self) -> Vec<WifiDeviceInfo> {
-        let Ok(d) = self.devices.lock() else {
+        // try_lock on both maps so a stuck TCP write cannot freeze get_device_status.
+        let Ok(d) = self.devices.try_lock() else {
             return Vec::new();
         };
         let tcp_ips: std::collections::HashSet<IpAddr> = self
             .tcp
-            .lock()
+            .try_lock()
             .map(|m| m.keys().copied().collect())
             .unwrap_or_default();
         let mut list: Vec<WifiDeviceInfo> = d
