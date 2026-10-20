@@ -431,7 +431,7 @@ fn provision_wifi(
     // Remember for next launch (local SQLite only).
     let _ = db.set("wifi_ssid", ssid.trim());
     let _ = db.set("wifi_password", &password);
-    log_app(&format!("WiFi credentials saved for SSID "{}"", ssid.trim()));
+    log_app(&format!("WiFi credentials saved for SSID `{}`", ssid.trim()));
     Ok(format!("WiFi credentials sent to {n} Bluetooth device(s)"))
 }
 
