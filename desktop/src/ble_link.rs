@@ -82,6 +82,8 @@ pub struct BleLink {
     phase: Arc<AtomicU8>,
     count: Arc<AtomicUsize>,
     scan_req: Arc<AtomicBool>,
+    /// Drop current peers and scan again (WAPPLY / explicit rescan).
+    reconnect_req: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
 }
 
@@ -92,6 +94,7 @@ impl BleLink {
         let count = Arc::new(AtomicUsize::new(0));
         let paused = Arc::new(AtomicBool::new(false));
         let scan_req = Arc::new(AtomicBool::new(true));
+        let reconnect_req = Arc::new(AtomicBool::new(false));
         let latest_music = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(BLE_TX_QUEUE_CAP);
         let (prio_tx, prio_rx) = mpsc::sync_channel::<Vec<u8>>(32);
@@ -101,8 +104,21 @@ impl BleLink {
             let count = count.clone();
             let paused = paused.clone();
             let scan_req = scan_req.clone();
+            let reconnect_req = reconnect_req.clone();
             let latest_music = latest_music.clone();
-            move || ble_runtime(connected, phase, count, paused, scan_req, rx, prio_rx, latest_music)
+            move || {
+                ble_runtime(
+                    connected,
+                    phase,
+                    count,
+                    paused,
+                    scan_req,
+                    reconnect_req,
+                    rx,
+                    prio_rx,
+                    latest_music,
+                )
+            }
         });
         Self {
             tx,
@@ -112,6 +128,7 @@ impl BleLink {
             phase,
             count,
             scan_req,
+            reconnect_req,
             paused,
         }
     }
@@ -125,11 +142,9 @@ impl BleLink {
     }
 
     pub fn request_connect(&self) {
-        if self.connected.load(Ordering::Relaxed) {
-            eprintln!("[ble] request_connect ignored — already linked");
-            return;
-        }
-        eprintln!("[ble] connect requested — will scan once");
+        // Always allow — needed after WAPPLY when the ESP drops BLE mid-session.
+        eprintln!("[ble] connect requested — drop peers if any, then scan");
+        self.reconnect_req.store(true, Ordering::Relaxed);
         self.scan_req.store(true, Ordering::Relaxed);
     }
 
@@ -234,6 +249,7 @@ fn ble_runtime(
     count: Arc<AtomicUsize>,
     paused: Arc<AtomicBool>,
     scan_req: Arc<AtomicBool>,
+    reconnect_req: Arc<AtomicBool>,
     rx: mpsc::Receiver<Vec<u8>>,
     prio_rx: mpsc::Receiver<Vec<u8>>,
     latest_music: Arc<Mutex<Option<MusicSlot>>>,
@@ -270,10 +286,33 @@ fn ble_runtime(
             }
 
             if !peers.is_empty() {
+                if reconnect_req.swap(false, Ordering::Relaxed) {
+                    eprintln!(
+                        "[ble] reconnect requested — disconnecting {} peer(s)",
+                        peers.len()
+                    );
+                    for p in peers.drain(..) {
+                        let _ = p.peripheral.disconnect().await;
+                    }
+                    connected.store(false, Ordering::Relaxed);
+                    count.store(0, Ordering::Relaxed);
+                    BlePhase::Idle.store(&phase);
+                    scan_req.store(true, Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    continue;
+                }
                 connected.store(true, Ordering::Relaxed);
                 count.store(peers.len(), Ordering::Relaxed);
                 BlePhase::Connected.store(&phase);
-                if multi_session_loop(&mut peers, &rx, &prio_rx, &paused, &count, &latest_music)
+                if multi_session_loop(
+                    &mut peers,
+                    &rx,
+                    &prio_rx,
+                    &paused,
+                    &reconnect_req,
+                    &count,
+                    &latest_music,
+                )
                     .await
                     .is_err()
                 {
@@ -572,6 +611,7 @@ async fn multi_session_loop(
     rx: &mpsc::Receiver<Vec<u8>>,
     prio_rx: &mpsc::Receiver<Vec<u8>>,
     paused: &AtomicBool,
+    reconnect_req: &AtomicBool,
     count: &AtomicUsize,
     latest_music: &Mutex<Option<MusicSlot>>,
 ) -> Result<(), ()> {
@@ -579,6 +619,9 @@ async fn multi_session_loop(
 
     loop {
         if paused.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if reconnect_req.load(Ordering::Relaxed) {
             return Ok(());
         }
         if peers.is_empty() {

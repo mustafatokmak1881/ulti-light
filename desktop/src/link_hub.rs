@@ -143,8 +143,15 @@ impl LinkHub {
         if !self.ble.send_line_reliable("WAPPLY") {
             return Err("Failed to send WAPPLY over Bluetooth".into());
         }
-        // Give the ESP time to hard-disconnect before the host expects a new ULTI-HERE.
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        // ESP tears down STA (+ often BLE) on WAPPLY. Clear stale WiFi discovery/TCP
+        // and force a BLE rescan so a second provision does not leave the UI dead.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        self.wifi.request_rescan();
+        self.ble.request_connect();
+        eprintln!(
+            "[link] provision done — WiFi rescan + BLE reconnect armed ({} device(s))",
+            n
+        );
         Ok(n)
     }
 

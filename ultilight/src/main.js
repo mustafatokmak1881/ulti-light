@@ -501,7 +501,25 @@ async function provisionWifi() {
     const msg = await invoke("provision_wifi", { ssid, password });
     lastWifiSsid = ssid;
     lastWifiPassword = password;
-    if (wifiProvisionMsg) wifiProvisionMsg.textContent = msg;
+    if (wifiProvisionMsg) {
+      wifiProvisionMsg.textContent =
+        msg + " — ESP rejoining WiFi; rescanning BLE/WiFi…";
+    }
+    // ESP drops links on WAPPLY; poll status while it comes back.
+    try {
+      await invoke("rescan_wifi");
+    } catch (_) {}
+    try {
+      await invoke("connect_bluetooth");
+    } catch (_) {}
+    let n = 0;
+    const tick = () => {
+      refreshSerialStatus().finally(() => {
+        n += 1;
+        if (n < 16) setTimeout(tick, 500);
+      });
+    };
+    setTimeout(tick, 400);
   } catch (e) {
     const t = typeof e === "string" ? e : e?.message || String(e);
     if (wifiProvisionMsg) wifiProvisionMsg.textContent = t;
