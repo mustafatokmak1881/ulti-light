@@ -171,9 +171,11 @@ async fn main(_spawner: embassy_executor::Spawner) {
 
                         match esp_now.send(&BROADCAST_ADDRESS, &payload) {
                             Ok(waiter) => {
-                                // Drop waiter without busy-wait (callback still runs).
-                                // For low-rate music frames this is fine.
-                                let _ = waiter;
+                                // CRITICAL: SendWaiter::drop busy-waits for the TX callback.
+                                // If the radio is slow/unready that freezes this task and
+                                // USB Serial stops being polled → Windows error 121 timeouts.
+                                // Music is lossy; fire-and-forget is correct here.
+                                core::mem::forget(waiter);
                                 if last_log.elapsed() > Duration::from_millis(500) {
                                     println!(
                                         "[master] TX seq={} B={} M={} T={}",

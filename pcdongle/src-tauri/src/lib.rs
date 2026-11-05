@@ -129,12 +129,21 @@ fn list_candidate_ports(force: &str) -> Vec<String> {
 
 fn open_serial(path: &str) -> Result<Box<dyn serialport::SerialPort>, String> {
     let mut p = serialport::new(path, BAUD)
-        .timeout(Duration::from_millis(30))
+        // Windows ERROR_SEM_TIMEOUT (121) is common with short timeouts on USB-JTAG.
+        .timeout(Duration::from_millis(200))
         .open()
         .map_err(|e| format!("open {path}: {e}"))?;
-    // Do not toggle DTR — ESP32-C3 USB-JTAG resets on DTR edges.
+    // Do not toggle DTR/RTS — ESP32-C3 USB-Serial/JTAG resets on those edges.
     let _ = p.write_data_terminal_ready(false);
     let _ = p.write_request_to_send(false);
+    // Clear any stale bytes from boot log so they do not fill the host buffer.
+    let mut trash = [0u8; 256];
+    for _ in 0..4 {
+        match p.read(&mut trash) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
     Ok(p)
 }
 
@@ -353,16 +362,22 @@ fn run_audio_session(
     let mut last_send = Instant::now();
     let min_interval = Duration::from_millis(8);
     let mut miss_scans: u8 = 0;
+    let mut write_fail_streak: u8 = 0;
+    let mut last_presence_check = Instant::now();
 
     while st.enabled.load(Ordering::SeqCst) && !st.stop_audio.load(Ordering::SeqCst) {
-        // Detect unplug (debounced)
-        if !port_still_present(path) {
-            miss_scans = miss_scans.saturating_add(1);
-            if miss_scans >= 4 {
-                return Err(format!("Cihaz çıkarıldı: {path}"));
+        // Poll device presence only every ~500ms — available_ports() is heavy on Windows
+        // and can itself disturb flaky USB-serial links.
+        if last_presence_check.elapsed() > Duration::from_millis(500) {
+            last_presence_check = Instant::now();
+            if !port_still_present(path) {
+                miss_scans = miss_scans.saturating_add(1);
+                if miss_scans >= 6 {
+                    return Err(format!("Cihaz çıkarıldı: {path}"));
+                }
+            } else {
+                miss_scans = 0;
             }
-        } else {
-            miss_scans = 0;
         }
 
         let mut latest = None;
@@ -411,8 +426,23 @@ fn run_audio_session(
         *st.levels.lock() = [b, m, t];
 
         let packet = [HDR, b, m, t, FTR];
-        if let Err(e) = port.write_all(&packet) {
-            return Err(format!("Serial yazma hatası: {e}"));
+        // Retry a few times on Windows SEM_TIMEOUT (121) instead of tearing the session down.
+        // A single timeout is common right after open / during brief USB stalls.
+        match port.write_all(&packet) {
+            Ok(()) => {
+                write_fail_streak = 0;
+                let _ = port.flush();
+            }
+            Err(e) => {
+                write_fail_streak = write_fail_streak.saturating_add(1);
+                *st.last_error.lock() = format!("Serial yazma: {e} (deneme {write_fail_streak})");
+                if write_fail_streak >= 8 {
+                    return Err(format!("Serial yazma arka arkaya başarısız: {e}"));
+                }
+                // Back off briefly; do not reconnect yet.
+                thread::sleep(Duration::from_millis(30));
+                continue;
+            }
         }
 
         last_send = Instant::now();
