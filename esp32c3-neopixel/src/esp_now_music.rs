@@ -29,9 +29,11 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 /// Latest B/M/T frame if a new seq arrived since last take.
 /// Returns `(bass, mid, treble)`.
 pub fn try_take() -> Option<(u8, u8, u8)> {
-    if !PENDING.swap(false, Ordering::AcqRel) {
+    // ESP32-C3: AtomicBool::swap is not always available — load+store like the rest of the crate.
+    if !PENDING.load(Ordering::Acquire) {
         return None;
     }
+    PENDING.store(false, Ordering::Release);
     Some((
         BASS.load(Ordering::Relaxed),
         MID.load(Ordering::Relaxed),
@@ -87,7 +89,7 @@ fn accept_frame(data: &[u8]) {
 }
 
 /// Forever task: drain ESP-NOW RX queue into shared B/M/T atomics.
-pub async fn run(mut esp_now: EspNow<'static>) {
+pub async fn run(esp_now: EspNow<'static>) {
     match esp_now.set_channel(ESPNOW_CHANNEL) {
         Ok(()) => {
             println!("[espnow] channel={ESPNOW_CHANNEL} — listening for master music");
