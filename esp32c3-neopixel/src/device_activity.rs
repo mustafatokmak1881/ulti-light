@@ -1,5 +1,6 @@
 //! What the LED ring is doing right now (reported in ULTI-HERE + HTTP).
 
+#![allow(dead_code)]
 use core::sync::atomic::{AtomicU8, Ordering};
 
 #[repr(u8)]

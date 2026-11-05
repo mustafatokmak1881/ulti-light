@@ -14,6 +14,7 @@
 //! froze CredRx forever → solid light-blue ring that ignored host commands
 //! visually while WiFi was still reconnecting).
 
+#![allow(dead_code)]
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_time::{Duration, Instant};

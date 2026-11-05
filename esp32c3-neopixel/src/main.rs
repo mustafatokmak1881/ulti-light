@@ -11,7 +11,6 @@
 
 extern crate alloc;
 
-mod ble_nus;
 mod champion_registry;
 mod constants;
 mod death_effect;

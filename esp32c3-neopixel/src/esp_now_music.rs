@@ -169,7 +169,7 @@ fn accept_frame(data: &[u8]) {
 }
 
 /// Forever task: drain ESP-NOW RX into music atomics + command channel.
-pub async fn run(mut esp_now: EspNow<'static>) {
+pub async fn run(esp_now: EspNow<'static>) {
     match esp_now.set_channel(ESPNOW_CHANNEL) {
         Ok(()) => {
             println!("[espnow] channel set to {}", ESPNOW_CHANNEL);

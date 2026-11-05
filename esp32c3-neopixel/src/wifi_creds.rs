@@ -7,6 +7,7 @@
 //! BLE/USB `WSSID` / `WPASS` / `WAPPLY` update RAM; **WAPPLY always writes flash**
 //! so the next boot retries the last entered network until new credentials arrive.
 
+#![allow(dead_code)]
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
