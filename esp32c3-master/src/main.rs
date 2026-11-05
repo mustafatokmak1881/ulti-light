@@ -16,29 +16,54 @@
 
 extern crate alloc;
 
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx};
+use esp_hal::usb_serial_jtag::UsbSerialJtag;
 use esp_hal::Blocking;
 use esp_println::println;
-use esp_radio::esp_now::{EspNow, BROADCAST_ADDRESS};
-use esp_radio::wifi::{WifiController, WifiDevice, WifiEvent, WifiStaDevice};
-use static_cell::StaticCell;
+use esp_radio::esp_now::BROADCAST_ADDRESS;
 
 // Packet from PC
 const HDR: u8 = 0xAA;
 const FTR: u8 = 0x55;
-const PACKET_LEN: usize = 5;
 
-// ESP-NOW payload we send to slaves
+// ESP-NOW payload → slaves
 // [0x55][0x4C]['M'][bass][mid][treble][seq]
 const NOW_MAGIC0: u8 = 0x55;
-const NOW_MAGIC1: u8 = 0x4C; // 'L' for UltiLight
+const NOW_MAGIC1: u8 = 0x4C;
 const NOW_TYPE_MUSIC: u8 = b'M';
 
+/// Fixed channel so master + slaves meet without an AP.
+const ESPNOW_CHANNEL: u8 = 1;
+
+const USB_TX_SPINS: u32 = 20_000;
+
 esp_bootloader_esp_idf::esp_app_desc!();
+
+fn usb_write(tx: &mut esp_hal::usb_serial_jtag::UsbSerialJtagTx<'_, Blocking>, data: &[u8]) {
+    for &b in data {
+        let mut spins = 0u32;
+        loop {
+            match tx.write_byte_nb(b) {
+                Ok(()) => break,
+                Err(nb::Error::WouldBlock) => {
+                    spins = spins.saturating_add(1);
+                    if spins >= USB_TX_SPINS {
+                        let _ = tx.flush_tx_nb();
+                        return;
+                    }
+                }
+                Err(nb::Error::Other(_)) => {
+                    let _ = tx.flush_tx_nb();
+                    return;
+                }
+            }
+        }
+    }
+    let _ = tx.flush_tx_nb();
+}
 
 #[esp_rtos::main]
 async fn main(_spawner: embassy_executor::Spawner) {
@@ -61,65 +86,45 @@ async fn main(_spawner: embassy_executor::Spawner) {
     );
 
     // --- USB Serial ---
-    let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
+    let serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let (mut usb_rx, mut usb_tx) = serial.split();
-    let _ = usb_tx.write(b"[master] USB ready\r\n");
+    usb_write(&mut usb_tx, b"[master] USB ready\r\n");
 
-    // --- WiFi radio for ESP-NOW ---
-    // We only need the radio; no STA join, no credentials.
-    let (mut controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default()) {
+    // --- WiFi radio (needed by ESP-NOW). Default config is STA; no join/credentials. ---
+    // Keep `controller` alive for the whole lifetime of the radio.
+    let (_controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default())
+    {
         Ok(w) => w,
         Err(e) => {
             println!("[master] wifi::new failed: {:?}", e);
+            usb_write(&mut usb_tx, b"[master] wifi::new FAILED\r\n");
             loop {
                 Timer::after(Duration::from_secs(5)).await;
             }
         }
     };
 
-    // Start radio in a minimal way suitable for ESP-NOW
-    // (exact API may vary slightly with esp-radio version)
-    if let Err(e) = controller.set_mode(esp_radio::wifi::WifiMode::Sta) {
-        println!("[master] set_mode failed: {:?}", e);
+    let mut esp_now = interfaces.esp_now;
+
+    // Meet slaves on a fixed channel (no AP association).
+    match esp_now.set_channel(ESPNOW_CHANNEL) {
+        Ok(()) => println!("[master] ESP-NOW channel={}", ESPNOW_CHANNEL),
+        Err(e) => println!("[master] set_channel failed: {:?}", e),
     }
-    if let Err(e) = controller.start() {
-        println!("[master] controller.start failed: {:?}", e);
-    }
 
-    // ESP-NOW
-    let mut esp_now = match EspNow::new(interfaces.esp_now) {
-        Ok(e) => e,
-        Err(e) => {
-            println!("[master] EspNow::new failed: {:?}", e);
-            loop {
-                Timer::after(Duration::from_secs(5)).await;
-            }
-        }
-    };
-
-    // Optional: add broadcast peer (some stacks require it)
-    let _ = esp_now.set_pmk(&[0u8; 16]); // open / no encryption for simplicity
-    let _ = esp_now.add_peer(esp_radio::esp_now::PeerInfo {
-        interface: esp_radio::esp_now::EspNowWifiInterface::Sta,
-        peer_address: BROADCAST_ADDRESS,
-        lmk: None,
-        channel: None,
-        encrypt: false,
-    });
-
+    // Broadcast peer is already added inside EspNow::new_internal().
     println!("[master] ESP-NOW ready — broadcasting music frames");
-    let _ = usb_tx.write(b"[master] ESP-NOW ready\r\n");
+    usb_write(&mut usb_tx, b"[master] ESP-NOW ready\r\n");
 
     let mut rx_buf = [0u8; 64];
-    let mut parse_state = 0u8; // 0=wait HDR, 1=bass, 2=mid, 3=treble, 4=wait FTR
+    let mut parse_state = 0u8;
     let mut bass = 0u8;
     let mut mid = 0u8;
     let mut treb = 0u8;
     let mut seq: u8 = 0;
-    let mut last_tx = embassy_time::Instant::now();
+    let mut last_log = Instant::now();
 
     loop {
-        // Read available USB bytes
         let mut n = 0;
         while n < rx_buf.len() {
             match usb_rx.read_byte() {
@@ -153,7 +158,6 @@ async fn main(_spawner: embassy_executor::Spawner) {
                 }
                 4 => {
                     if b == FTR {
-                        // Valid packet → ESP-NOW broadcast
                         seq = seq.wrapping_add(1);
                         let payload = [
                             NOW_MAGIC0,
@@ -166,14 +170,16 @@ async fn main(_spawner: embassy_executor::Spawner) {
                         ];
 
                         match esp_now.send(&BROADCAST_ADDRESS, &payload) {
-                            Ok(_) => {
-                                // rate-limit logs
-                                if last_tx.elapsed() > Duration::from_millis(500) {
+                            Ok(waiter) => {
+                                // Drop waiter without busy-wait (callback still runs).
+                                // For low-rate music frames this is fine.
+                                let _ = waiter;
+                                if last_log.elapsed() > Duration::from_millis(500) {
                                     println!(
                                         "[master] TX seq={} B={} M={} T={}",
                                         seq, bass, mid, treb
                                     );
-                                    last_tx = embassy_time::Instant::now();
+                                    last_log = Instant::now();
                                 }
                             }
                             Err(e) => {
@@ -187,7 +193,6 @@ async fn main(_spawner: embassy_executor::Spawner) {
             }
         }
 
-        // Small yield so other tasks / radio can breathe
         Timer::after(Duration::from_millis(1)).await;
     }
 }
