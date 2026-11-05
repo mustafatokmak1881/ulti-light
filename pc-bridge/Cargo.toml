@@ -1,0 +1,10 @@
+[package]
+name = "ultilight_bridge"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cpal = "0.15"
+rustfft = "6.2"
+serialport = "4.3"
+clap = { version = "4", features = ["derive"] }
