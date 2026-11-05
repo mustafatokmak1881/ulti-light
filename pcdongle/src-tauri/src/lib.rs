@@ -234,16 +234,20 @@ struct Status {
 fn get_status() -> Status {
     let st = state();
     let levels = *st.levels.lock();
+    let port = st.port_name.lock().clone();
+    let force_port = st.force_port.lock().clone();
+    let status = st.status_text.lock().clone();
+    let error = st.last_error.lock().clone();
     Status {
         enabled: st.enabled.load(Ordering::SeqCst),
         running: st.running.load(Ordering::SeqCst),
-        port: st.port_name.lock().clone(),
-        force_port: st.force_port.lock().clone(),
+        port,
+        force_port,
         bass: levels[0],
         mid: levels[1],
         treble: levels[2],
-        status: st.status_text.lock().clone(),
-        error: st.last_error.lock().clone(),
+        status,
+        error,
     }
 }
 
