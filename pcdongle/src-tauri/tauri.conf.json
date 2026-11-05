@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "pcdongle",
+  "productName": "UltiLight Music Dongle",
   "version": "0.1.0",
-  "identifier": "com.root.pcdongle",
+  "identifier": "com.ultilight.pcdongle",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,9 +10,10 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "pcdongle",
-        "width": 800,
-        "height": 600
+        "title": "UltiLight Music Dongle",
+        "width": 440,
+        "height": 520,
+        "resizable": false
       }
     ],
     "security": {
