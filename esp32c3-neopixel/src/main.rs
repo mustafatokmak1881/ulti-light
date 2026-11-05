@@ -32,6 +32,7 @@ mod http_info;
 mod ws2812_rmt;
 mod wifi_udp;
 mod tcp_control;
+mod esp_now_music;
 
 use core::cell::UnsafeCell;
 use dispatch::dispatch_line;
@@ -103,8 +104,8 @@ async fn main(_spawner: Spawner) {
         software_interrupt.software_interrupt0,
     );
 
-    crate::ulti_log::stage("boot", "ULTI-LIGHT start (USB+BLE+WiFi)");
-    println!("[neopixel] ULTI-LIGHT | USB + BLE + WiFi | tag=2026-10-06-stage-log");
+    crate::ulti_log::stage("boot", "ULTI-LIGHT start (USB+BLE+WiFi+ESP-NOW)");
+    println!("[neopixel] ULTI-LIGHT | USB + BLE + WiFi + ESP-NOW | tag=2026-11-06-espnow-rx");
 
     crate::ulti_log::stage("boot", "init RMT + GPIO21 NeoPixel");
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("rmt");
@@ -191,10 +192,17 @@ async fn main(_spawner: Spawner) {
                 use esp_hal::rng::Rng;
                 let rng = Rng::new();
                 let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-                crate::ulti_log::stage("run", "join(device_loop + WiFi) without BLE");
+                crate::ulti_log::stage("run", "join(device_loop + WiFi + ESP-NOW) without BLE");
                 join(
                     device_loop(&mut led, &mut usb_rx, &mut usb_tx),
-                    crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
+                    join(
+                        crate::wifi_udp::run_wifi_udp(
+                            wifi_controller,
+                            wifi_interfaces.station,
+                            seed,
+                        ),
+                        crate::esp_now_music::run(wifi_interfaces.esp_now),
+                    ),
                 )
                 .await;
             } else {
@@ -211,18 +219,21 @@ async fn main(_spawner: Spawner) {
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     if let Some((wifi_controller, wifi_interfaces)) = wifi_part {
-        crate::ulti_log::stage("run", "join(device_loop + BLE + WiFi UDP+HTTP)");
+        crate::ulti_log::stage("run", "join(device_loop + BLE + WiFi UDP+HTTP + ESP-NOW)");
         crate::wifi_status::signal_connecting();
         join(
             join(
                 device_loop(&mut led, &mut usb_rx, &mut usb_tx),
                 ble_nus::run(connector),
             ),
-            crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
+            join(
+                crate::wifi_udp::run_wifi_udp(wifi_controller, wifi_interfaces.station, seed),
+                crate::esp_now_music::run(wifi_interfaces.esp_now),
+            ),
         )
         .await;
     } else {
-        crate::ulti_log::stage("run", "join(device_loop + BLE) without WiFi");
+        crate::ulti_log::stage("run", "join(device_loop + BLE) without WiFi/ESP-NOW");
         join(device_loop(&mut led, &mut usb_rx, &mut usb_tx), ble_nus::run(connector)).await;
     }
     crate::ulti_log::warn("run", "join returned (unexpected)");
@@ -337,6 +348,13 @@ where
                 &mut acc,
                 &mut idle,
             );
+        }
+
+        // ESP-NOW music from pcdongle → master dongle (B/M/T → 12-band spectrum).
+        if let Some((bass, mid, treb)) = crate::esp_now_music::try_take() {
+            let bands = crate::esp_now_music::bands_from_bmt(bass, mid, treb);
+            idle.set_music_spectrum(&bands);
+            crate::idle_effect::note_host_activity();
         }
 
         // Publish activity for ULTI-HERE / HTTP status page.
