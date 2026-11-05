@@ -1,14 +1,17 @@
-//! UltiLight PC Dongle (Tauri)
+//! UltiLight PC Dongle (Tauri) — Music only
 //!
-//! Music-only path:
-//!   System audio → FFT (Bass/Mid/Treble) → USB Serial → ESP32-C3 Master → ESP-NOW → LED slaves
+//! System audio → FFT → USB Serial → ESP32-C3 Master → ESP-NOW → LED slaves
 //!
-//! Game / idle / control stay on the main UltiLight app (BLE/USB). This app only feeds music.
+//! Auto-discovery mirrors desktop/src/serial_link.rs:
+//!   - Prefer Espressif VID 0x303A
+//!   - Continuous scan / reconnect
+//!   - Optional manual port override
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::Serialize;
+use serialport::SerialPortType;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -18,55 +21,127 @@ use std::time::{Duration, Instant};
 const FFT_SIZE: usize = 512;
 const HDR: u8 = 0xAA;
 const FTR: u8 = 0x55;
+const VID_ESPRESSIF: u16 = 0x303A;
+const BAUD: u32 = 115_200;
 
 // ---------------------------------------------------------------------------
 // Shared state
 // ---------------------------------------------------------------------------
 
 struct BridgeState {
+    /// User wants the bridge active (auto-connect when device appears).
+    enabled: AtomicBool,
     running: AtomicBool,
-    /// Last levels for UI: [bass, mid, treble]
     levels: Mutex<[u8; 3]>,
+    /// Currently open / target port name
     port_name: Mutex<String>,
+    /// Manual override (empty = auto)
+    force_port: Mutex<String>,
     last_error: Mutex<String>,
-    stop_flag: AtomicBool,
+    status_text: Mutex<String>,
+    stop_audio: AtomicBool,
 }
 
 impl BridgeState {
     fn new() -> Self {
         Self {
+            enabled: AtomicBool::new(false),
             running: AtomicBool::new(false),
             levels: Mutex::new([0; 3]),
             port_name: Mutex::new(String::new()),
+            force_port: Mutex::new(String::new()),
             last_error: Mutex::new(String::new()),
-            stop_flag: AtomicBool::new(false),
+            status_text: Mutex::new("Kapalı".into()),
+            stop_audio: AtomicBool::new(false),
         }
     }
 }
 
-static STATE: once_cell_polyfill::OnceCell<Arc<BridgeState>> = once_cell_polyfill::OnceCell::new();
-
-// tiny once_cell replacement so we don't add another dep
-mod once_cell_polyfill {
-    use std::sync::OnceLock;
-    pub struct OnceCell<T>(OnceLock<T>);
-    impl<T> OnceCell<T> {
-        pub const fn new() -> Self {
-            Self(OnceLock::new())
-        }
-        pub fn get_or_init<F: FnOnce() -> T>(&self, f: F) -> &T {
-            self.0.get_or_init(f)
-        }
-        pub fn get(&self) -> Option<&T> {
-            self.0.get()
-        }
-    }
-}
+static STATE: std::sync::OnceLock<Arc<BridgeState>> = std::sync::OnceLock::new();
 
 fn state() -> Arc<BridgeState> {
     STATE
         .get_or_init(|| Arc::new(BridgeState::new()))
         .clone()
+}
+
+// ---------------------------------------------------------------------------
+// Port discovery (same scoring idea as serial_link.rs)
+// ---------------------------------------------------------------------------
+
+fn normalize_serial_path(path: &str) -> String {
+    #[cfg(target_os = "macos")]
+    if path.starts_with("/dev/tty.") {
+        return path.replace("/dev/tty.", "/dev/cu.");
+    }
+    path.to_string()
+}
+
+fn port_score(port_name: &str, ty: &SerialPortType) -> u8 {
+    match ty {
+        SerialPortType::UsbPort(u) => {
+            if u.vid == VID_ESPRESSIF {
+                return 100;
+            }
+            let m = u.manufacturer.as_deref().unwrap_or("");
+            let prod = u.product.as_deref().unwrap_or("");
+            if m.contains("Espressif") || prod.contains("Espressif") {
+                return 90;
+            }
+            if prod.contains("JTAG") || prod.contains("Serial") || prod.contains("CDC") {
+                return 50;
+            }
+            10
+        }
+        #[cfg(target_os = "macos")]
+        _ if port_name.contains("usbmodem") => 30,
+        #[cfg(target_os = "linux")]
+        _ if port_name.starts_with("/dev/ttyACM") || port_name.starts_with("/dev/ttyUSB") => 25,
+        #[cfg(target_os = "windows")]
+        _ if port_name.to_ascii_uppercase().starts_with("COM") => 15,
+        _ => 0,
+    }
+}
+
+/// Ranked candidate ports (best first). Respects force_port if set.
+fn list_candidate_ports(force: &str) -> Vec<String> {
+    if !force.trim().is_empty() {
+        return vec![normalize_serial_path(force.trim())];
+    }
+    let Ok(ports) = serialport::available_ports() else {
+        return Vec::new();
+    };
+    let mut scored: Vec<(u8, String)> = Vec::new();
+    for p in ports {
+        #[cfg(target_os = "macos")]
+        if p.port_name.starts_with("/dev/tty.") {
+            continue;
+        }
+        let score = port_score(&p.port_name, &p.port_type);
+        if score == 0 {
+            continue;
+        }
+        scored.push((score, normalize_serial_path(&p.port_name)));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, n)| n).collect()
+}
+
+fn open_serial(path: &str) -> Result<Box<dyn serialport::SerialPort>, String> {
+    let mut p = serialport::new(path, BAUD)
+        .timeout(Duration::from_millis(30))
+        .open()
+        .map_err(|e| format!("open {path}: {e}"))?;
+    // Do not toggle DTR — ESP32-C3 USB-JTAG resets on DTR edges.
+    let _ = p.write_data_terminal_ready(false);
+    let _ = p.write_request_to_send(false);
+    Ok(p)
+}
+
+fn port_still_present(name: &str) -> bool {
+    serialport::available_ports()
+        .ok()
+        .is_some_and(|ports| ports.iter().any(|p| normalize_serial_path(&p.port_name) == name))
 }
 
 // ---------------------------------------------------------------------------
@@ -77,93 +152,81 @@ fn state() -> Arc<BridgeState> {
 struct PortInfo {
     name: String,
     port_type: String,
+    score: u8,
 }
 
 #[tauri::command]
 fn list_ports() -> Result<Vec<PortInfo>, String> {
     let ports = serialport::available_ports().map_err(|e| e.to_string())?;
-    Ok(ports
+    let mut out: Vec<PortInfo> = ports
         .into_iter()
-        .map(|p| {
-            let port_type = match p.port_type {
-                serialport::SerialPortType::UsbPort(info) => {
+        .filter_map(|p| {
+            #[cfg(target_os = "macos")]
+            if p.port_name.starts_with("/dev/tty.") {
+                return None;
+            }
+            let score = port_score(&p.port_name, &p.port_type);
+            if score == 0 {
+                return None;
+            }
+            let port_type = match &p.port_type {
+                SerialPortType::UsbPort(info) => {
                     format!(
                         "USB {}",
-                        info.product.unwrap_or_else(|| "device".into())
+                        info.product.as_deref().unwrap_or("device")
                     )
                 }
-                serialport::SerialPortType::PciPort => "PCI".into(),
-                serialport::SerialPortType::BluetoothPort => "Bluetooth".into(),
+                SerialPortType::PciPort => "PCI".into(),
+                SerialPortType::BluetoothPort => "Bluetooth".into(),
                 _ => "Other".into(),
             };
-            PortInfo {
-                name: p.port_name,
+            Some(PortInfo {
+                name: normalize_serial_path(&p.port_name),
                 port_type,
-            }
+                score,
+            })
         })
-        .collect())
+        .collect();
+    out.sort_by(|a, b| b.score.cmp(&a.score).then(a.name.cmp(&b.name)));
+    Ok(out)
 }
 
+/// Enable auto music bridge. Empty port = automatic Espressif discovery.
 #[tauri::command]
 fn start_bridge(port: String) -> Result<(), String> {
     let st = state();
-    if st.running.load(Ordering::SeqCst) {
-        return Err("Bridge already running".into());
-    }
-    if port.trim().is_empty() {
-        return Err("Port name is empty".into());
-    }
-
-    st.stop_flag.store(false, Ordering::SeqCst);
+    *st.force_port.lock() = port.trim().to_string();
     *st.last_error.lock() = String::new();
-    *st.port_name.lock() = port.clone();
-
-    let st2 = st.clone();
-    thread::Builder::new()
-        .name("music-bridge".into())
-        .spawn(move || {
-            if let Err(e) = run_bridge_loop(st2.clone(), port) {
-                *st2.last_error.lock() = e;
-            }
-            st2.running.store(false, Ordering::SeqCst);
-            *st2.levels.lock() = [0; 3];
-        })
-        .map_err(|e| e.to_string())?;
-
-    // Give the thread a moment to open the port / audio
-    thread::sleep(Duration::from_millis(80));
-    if !st.running.load(Ordering::SeqCst) {
-        let err = st.last_error.lock().clone();
-        return Err(if err.is_empty() {
-            "Failed to start bridge".into()
-        } else {
-            err
-        });
-    }
+    st.stop_audio.store(false, Ordering::SeqCst);
+    st.enabled.store(true, Ordering::SeqCst);
+    *st.status_text.lock() = if port.trim().is_empty() {
+        "Cihaz aranıyor…".into()
+    } else {
+        format!("Bağlanıyor: {}", port.trim())
+    };
     Ok(())
 }
 
 #[tauri::command]
 fn stop_bridge() -> Result<(), String> {
     let st = state();
-    st.stop_flag.store(true, Ordering::SeqCst);
-    // Wait briefly for clean exit
-    for _ in 0..50 {
-        if !st.running.load(Ordering::SeqCst) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    st.enabled.store(false, Ordering::SeqCst);
+    st.stop_audio.store(true, Ordering::SeqCst);
+    *st.status_text.lock() = "Kapalı".into();
+    *st.levels.lock() = [0; 3];
     Ok(())
 }
 
 #[derive(Serialize)]
 struct Status {
+    enabled: bool,
     running: bool,
     port: String,
+    force_port: String,
     bass: u8,
     mid: u8,
     treble: u8,
+    status: String,
     error: String,
 }
 
@@ -172,31 +235,92 @@ fn get_status() -> Status {
     let st = state();
     let levels = *st.levels.lock();
     Status {
+        enabled: st.enabled.load(Ordering::SeqCst),
         running: st.running.load(Ordering::SeqCst),
         port: st.port_name.lock().clone(),
+        force_port: st.force_port.lock().clone(),
         bass: levels[0],
         mid: levels[1],
         treble: levels[2],
+        status: st.status_text.lock().clone(),
         error: st.last_error.lock().clone(),
     }
 }
 
 // ---------------------------------------------------------------------------
-// Bridge worker
+// Supervisor: scan → open → run audio until unplug / stop
 // ---------------------------------------------------------------------------
 
-fn run_bridge_loop(st: Arc<BridgeState>, port_name: String) -> Result<(), String> {
-    // Serial
-    let mut port = serialport::new(&port_name, 115_200)
-        .timeout(Duration::from_millis(20))
-        .open()
-        .map_err(|e| format!("Serial open failed ({port_name}): {e}"))?;
+fn supervisor_loop(st: Arc<BridgeState>) {
+    loop {
+        if !st.enabled.load(Ordering::SeqCst) {
+            st.running.store(false, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(200));
+            continue;
+        }
 
-    // Audio
+        let force = st.force_port.lock().clone();
+        let candidates = list_candidate_ports(&force);
+
+        if candidates.is_empty() {
+            *st.status_text.lock() = "Cihaz aranıyor…".into();
+            st.running.store(false, Ordering::SeqCst);
+            *st.port_name.lock() = String::new();
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+
+        let mut connected = false;
+        for path in candidates {
+            if !st.enabled.load(Ordering::SeqCst) {
+                break;
+            }
+            match open_serial(&path) {
+                Ok(port) => {
+                    *st.port_name.lock() = path.clone();
+                    *st.status_text.lock() = format!("Bağlı: {path}");
+                    *st.last_error.lock() = String::new();
+                    st.running.store(true, Ordering::SeqCst);
+                    st.stop_audio.store(false, Ordering::SeqCst);
+
+                    // Blocks until unplug / stop / write failure
+                    if let Err(e) = run_audio_session(st.clone(), port, &path) {
+                        *st.last_error.lock() = e;
+                    }
+
+                    st.running.store(false, Ordering::SeqCst);
+                    *st.levels.lock() = [0; 3];
+                    if st.enabled.load(Ordering::SeqCst) {
+                        *st.status_text.lock() = "Bağlantı koptu — yeniden aranıyor…".into();
+                    }
+                    connected = true;
+                    break;
+                }
+                Err(e) => {
+                    *st.last_error.lock() = e;
+                }
+            }
+        }
+
+        if !connected {
+            *st.status_text.lock() = "Cihaz aranıyor…".into();
+            thread::sleep(Duration::from_millis(450));
+        } else {
+            // Brief pause before re-scan after disconnect
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+}
+
+fn run_audio_session(
+    st: Arc<BridgeState>,
+    mut port: Box<dyn serialport::SerialPort>,
+    path: &str,
+) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
-        .ok_or("No default input device (enable Stereo Mix / loopback)?")?;
+        .ok_or("Ses giriş cihazı yok (Stereo Mix / loopback)?")?;
     let config = device
         .default_input_config()
         .map_err(|e| format!("Audio config: {e}"))?;
@@ -204,8 +328,7 @@ fn run_bridge_loop(st: Arc<BridgeState>, port_name: String) -> Result<(), String
     let channels = config.channels() as usize;
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(4);
-
-    let err_fn = |err| eprintln!("[pcdongle] audio stream error: {err}");
+    let err_fn = |err| eprintln!("[pcdongle] audio error: {err}");
 
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => {
@@ -217,19 +340,27 @@ fn run_bridge_loop(st: Arc<BridgeState>, port_name: String) -> Result<(), String
         cpal::SampleFormat::U16 => {
             build_stream::<u16>(&device, &config.into(), tx, channels, err_fn)?
         }
-        other => return Err(format!("Unsupported sample format: {other:?}")),
+        other => return Err(format!("Unsupported format: {other:?}")),
     };
     stream.play().map_err(|e| format!("stream.play: {e}"))?;
-
-    st.running.store(true, Ordering::SeqCst);
 
     let mut planner = FftPlanner::new();
     let fft = planner.plan_fft_forward(FFT_SIZE);
     let mut last_send = Instant::now();
     let min_interval = Duration::from_millis(8);
+    let mut miss_scans: u8 = 0;
 
-    while !st.stop_flag.load(Ordering::SeqCst) {
-        // Keep only the newest audio chunk
+    while st.enabled.load(Ordering::SeqCst) && !st.stop_audio.load(Ordering::SeqCst) {
+        // Detect unplug (debounced)
+        if !port_still_present(path) {
+            miss_scans = miss_scans.saturating_add(1);
+            if miss_scans >= 4 {
+                return Err(format!("Cihaz çıkarıldı: {path}"));
+            }
+        } else {
+            miss_scans = 0;
+        }
+
         let mut latest = None;
         while let Ok(chunk) = rx.try_recv() {
             latest = Some(chunk);
@@ -273,13 +404,11 @@ fn run_bridge_loop(st: Arc<BridgeState>, port_name: String) -> Result<(), String
         let b = (bass * 12.0).clamp(0.0, 255.0) as u8;
         let m = (mid * 8.0).clamp(0.0, 255.0) as u8;
         let t = (treb * 6.0).clamp(0.0, 255.0) as u8;
-
         *st.levels.lock() = [b, m, t];
 
         let packet = [HDR, b, m, t, FTR];
         if let Err(e) = port.write_all(&packet) {
-            *st.last_error.lock() = format!("Serial write: {e}");
-            // keep trying; dongle may be re-plugged
+            return Err(format!("Serial yazma hatası: {e}"));
         }
 
         last_send = Instant::now();
@@ -316,7 +445,7 @@ where
                     buffer.push(sample.to_sample::<f32>());
                     if buffer.len() >= FFT_SIZE * channels {
                         let chunk: Vec<f32> = buffer.drain(..FFT_SIZE * channels).collect();
-                        let _ = tx.try_send(chunk); // drop if UI thread is slow
+                        let _ = tx.try_send(chunk);
                     }
                 }
             },
@@ -332,8 +461,14 @@ where
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Background supervisor: auto-scan + reconnect
+    let st = state();
+    thread::Builder::new()
+        .name("dongle-supervisor".into())
+        .spawn(move || supervisor_loop(st))
+        .ok();
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_ports,
             start_bridge,

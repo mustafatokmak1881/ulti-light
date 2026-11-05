@@ -1,50 +1,42 @@
 const { invoke } = window.__TAURI__.core;
 
-const portSelect = () => document.getElementById("port-select");
-const statusLine = () => document.getElementById("status-line");
-const errorLine = () => document.getElementById("error-line");
-const btnStart = () => document.getElementById("btn-start");
-const btnStop = () => document.getElementById("btn-stop");
+const el = (id) => document.getElementById(id);
 
 async function refreshPorts() {
   try {
     const ports = await invoke("list_ports");
-    const sel = portSelect();
+    const sel = el("port-select");
     const prev = sel.value;
     sel.innerHTML = "";
-    if (!ports.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "Port bulunamadı";
-      sel.appendChild(opt);
-      return;
-    }
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "Otomatik (Espressif)";
+    sel.appendChild(auto);
     for (const p of ports) {
       const opt = document.createElement("option");
       opt.value = p.name;
-      opt.textContent = `${p.name} (${p.port_type})`;
+      const tag = p.score >= 90 ? "★ " : "";
+      opt.textContent = `${tag}${p.name} (${p.port_type})`;
       sel.appendChild(opt);
     }
-    if (prev) sel.value = prev;
+    // restore previous selection if still present
+    if ([...sel.options].some((o) => o.value === prev)) {
+      sel.value = prev;
+    }
   } catch (e) {
-    errorLine().textContent = String(e);
+    el("error-line").textContent = String(e);
   }
 }
 
 async function startBridge() {
-  errorLine().textContent = "";
-  const port = portSelect().value;
-  if (!port) {
-    errorLine().textContent = "Bir seri port seçin";
-    return;
-  }
+  el("error-line").textContent = "";
+  const port = el("port-select").value; // "" = auto
   try {
     await invoke("start_bridge", { port });
-    btnStart().disabled = true;
-    btnStop().disabled = false;
-    statusLine().textContent = `Çalışıyor → ${port}`;
+    el("btn-start").disabled = true;
+    el("btn-stop").disabled = false;
   } catch (e) {
-    errorLine().textContent = String(e);
+    el("error-line").textContent = String(e);
   }
 }
 
@@ -52,17 +44,16 @@ async function stopBridge() {
   try {
     await invoke("stop_bridge");
   } catch (e) {
-    errorLine().textContent = String(e);
+    el("error-line").textContent = String(e);
   }
-  btnStart().disabled = false;
-  btnStop().disabled = true;
-  statusLine().textContent = "Durduruldu";
+  el("btn-start").disabled = false;
+  el("btn-stop").disabled = true;
 }
 
 function setBar(id, valId, value) {
   const pct = Math.round((value / 255) * 100);
-  document.getElementById(id).style.width = pct + "%";
-  document.getElementById(valId).textContent = value;
+  el(id).style.width = pct + "%";
+  el(valId).textContent = value;
 }
 
 async function pollStatus() {
@@ -71,27 +62,27 @@ async function pollStatus() {
     setBar("bar-bass", "val-bass", s.bass);
     setBar("bar-mid", "val-mid", s.mid);
     setBar("bar-treble", "val-treble", s.treble);
-    if (s.running) {
-      btnStart().disabled = true;
-      btnStop().disabled = false;
-      statusLine().textContent = `Çalışıyor → ${s.port}`;
+    el("status-line").textContent = s.status || (s.enabled ? "…" : "Kapalı");
+    if (s.error) el("error-line").textContent = s.error;
+
+    if (s.enabled) {
+      el("btn-start").disabled = true;
+      el("btn-stop").disabled = false;
     } else {
-      btnStart().disabled = false;
-      btnStop().disabled = true;
-      if (statusLine().textContent.startsWith("Çalışıyor")) {
-        statusLine().textContent = "Durdu";
-      }
+      el("btn-start").disabled = false;
+      el("btn-stop").disabled = true;
     }
-    if (s.error) errorLine().textContent = s.error;
-  } catch (_) {
-    /* ignore transient */
-  }
+  } catch (_) {}
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("btn-refresh").addEventListener("click", refreshPorts);
-  btnStart().addEventListener("click", startBridge);
-  btnStop().addEventListener("click", stopBridge);
+  el("btn-refresh").addEventListener("click", refreshPorts);
+  el("btn-start").addEventListener("click", startBridge);
+  el("btn-stop").addEventListener("click", stopBridge);
   refreshPorts();
-  setInterval(pollStatus, 100);
+  setInterval(pollStatus, 120);
+  // Keep port list reasonably fresh while idle
+  setInterval(() => {
+    if (!el("btn-start").disabled) refreshPorts();
+  }, 3000);
 });

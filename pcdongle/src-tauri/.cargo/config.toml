@@ -1,0 +1,6 @@
+[build]
+# Lower parallelism — compiling the `windows` crate OOMs on some machines
+jobs = 2
+
+[term]
+quiet = false
