@@ -9,7 +9,7 @@ esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32c3"] }
 esp-backtrace = { version = "0.19.0", features = ["esp32c3", "panic-handler", "println"] }
 esp-println = { version = "0.17.0", features = ["esp32c3", "jtag-serial", "log-04"], default-features = false }
 # BLE + WiFi via the same radio stack (esp-wifi 0.13 is incompatible with esp-hal 1.1)
-esp-radio = { version = "0.18.0", features = ["esp32c3", "ble", "wifi", "log-04", "unstable"] }
+esp-radio = { version = "0.18.0", features = ["esp32c3", "ble", "wifi", "esp-now", "log-04", "unstable"] }
 esp-rtos = { version = "0.3.0", features = ["embassy", "esp-alloc", "esp-radio", "log-04", "esp32c3"] }
 esp-alloc = { version = "0.10.0" }
 embassy-executor = { version = "0.10.0", features = ["executor-thread"] }
