@@ -456,7 +456,7 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
 
         let mut last_device_check = Instant::now();
         let mut last_state_resync = Instant::now() - Duration::from_secs(30);
-        let mut last_wifi_count = link.wifi().device_count();
+        let mut last_usb_count = if link.is_connected() { 1 } else { 0 };
         loop {
             // Runtime path is USB/WiFi only — always near-realtime ticks.
             let on_ble = false;
@@ -471,9 +471,10 @@ fn run_loop(link: LinkHub) -> Result<(), String> {
             // Theme only on discovery — repeated `iN` would hit ESP flash save path.
             // While Game/Music mode holds Ls1, re-assert suppress every SUPPRESS_RESYNC_MS
             // so ESP STALE_SUPPRESS_MS (4s) cannot fall back to ambient idle.
-            let wifi_n = link.wifi().device_count();
-            let wifi_grew = wifi_n > last_wifi_count;
-            last_wifi_count = wifi_n;
+            let usb_n = if link.is_connected() { 1 } else { 0 };
+            let wifi_grew = usb_n > last_usb_count;
+            last_usb_count = usb_n;
+            let wifi_n = usb_n;
             let need_suppress = !idle_ambient_allowed();
             if link.is_connected() && wifi_grew {
                 last_state_resync = Instant::now();

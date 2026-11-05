@@ -1,39 +1,19 @@
-# ESP32-C3 Master Dongle (ESP-NOW) — Music only
+# ESP32-C3 Master Dongle — full ESP-NOW bridge
 
-This dongle exists **only for music-reactive lighting**.
+PC talks **USB Serial-JTAG** to this dongle only. Every command and music frame is broadcast via **ESP-NOW** to all UltiLight LED slaves.
 
-- Game effects (LoL / CS2 LCU events)
-- Idle themes
-- Brightness / theme commands
+No WiFi credentials, no BLE, no AP — pure peer-to-peer on fixed channel **1**.
 
-…continue to use the existing USB / BLE paths. They do **not** go through this dongle.
+## USB → ESP-NOW
 
-## What it does
+| USB (from desktop) | ESP-NOW payload |
+|--------------------|-----------------|
+| `[0xAA][b][m][t][0x55]` | `[0x55][0x4C]['M'][b][m][t][seq]` |
+| `[0x02][0x4D][seq16][6 packed]` | `[0x55][0x4C]['S'][seq16][6b][seq8]` |
+| ASCII line + `\n` (e.g. `Q`, `i3`, `Bi50`) | `[0x55][0x4C]['C'][len][bytes…][seq]` |
+| `ULTI-LIGHT:PROBE` | USB reply only: `ULTI-LIGHT:OK` |
 
-1. PC bridge captures system audio → FFT → Bass / Mid / Treble
-2. Sends compact packets over USB Serial-JTAG to this Master
-3. Master broadcasts them via **ESP-NOW** to all LED slaves
-4. Slaves feed the values into the existing music-reactive LED path
-
-No WiFi SSID / password required.
-
-## Packet (PC → this dongle)
-
-```
-[0xAA] [bass:u8] [mid:u8] [treble:u8] [0x55]
-```
-
-## ESP-NOW payload (this dongle → slaves)
-
-```
-[0x55] [0x4C] ['M'] [bass] [mid] [treble] [seq]
-```
-
-- Magic: `0x55 0x4C` ("UL")
-- Type: `'M'` = music frame only
-- seq: rolling counter (slave can drop duplicates / reorder)
-
-## Build
+## Build / flash
 
 ```bash
 cd esp32c3-master
@@ -41,8 +21,4 @@ cargo build --release
 # flash with espflash / probe-rs
 ```
 
-## Notes
-
-- Broadcast address is used (all slaves receive).
-- Encryption disabled for simplicity.
-- `esp-radio` 0.18 ESP-NOW API may need small adjustments on first build.
+Slaves (`esp32c3-neopixel`) must run the pure ESP-NOW firmware on the same channel.

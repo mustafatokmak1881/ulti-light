@@ -1,4 +1,4 @@
-//! Reply path: USB serial (non-blocking) + BLE NUS TX (when connected).
+//! Reply path: USB serial (non-blocking). ESP-NOW is RX-only on slaves.
 
 use embedded_io::{ErrorType, Write};
 use esp_hal::usb_serial_jtag::UsbSerialJtagTx;
@@ -22,8 +22,6 @@ impl ErrorType for MuxTx<'_, '_> {
 
 impl Write for MuxTx<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        // BLE first so wall-powered + phone still gets replies if USB FIFO stalls.
-        crate::ble_nus::queue_tx(buf);
         let _ = usb_tx::write_nb(self.usb, buf);
         Ok(buf.len())
     }

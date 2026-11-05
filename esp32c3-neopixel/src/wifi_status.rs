@@ -60,6 +60,14 @@ pub fn link_up() -> bool {
     LINK_UP.load(Ordering::SeqCst)
 }
 
+/// True while provision / join UI owns the ring — ESP-NOW music must not fight it.
+pub fn blocks_music() -> bool {
+    if link_up() {
+        return false;
+    }
+    matches!(PHASE.load(Ordering::SeqCst), 1 | 2) // CredRx | Connecting
+}
+
 pub fn signal_cred_rx() {
     crate::idle_effect::set_suppress_idle(false);
     set_phase(WifiLedPhase::CredRx, 700);
