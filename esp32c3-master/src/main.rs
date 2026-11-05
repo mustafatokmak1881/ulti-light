@@ -1,9 +1,13 @@
-//! ESP32-C3 Master Dongle
+//! ESP32-C3 Master Dongle — Music path only
 //!
-//! Receives audio FFT packets from PC over USB Serial-JTAG:
+//! Receives audio FFT packets from the PC bridge over USB Serial-JTAG:
 //!   [0xAA][bass][mid][treble][0x55]
 //!
-//! Forwards them via ESP-NOW broadcast to all UltiLight LED slaves.
+//! Broadcasts them via ESP-NOW to all UltiLight LED slaves.
+//!
+//! Scope: MUSIC REACTIVE ONLY.
+//! Game effects, idle themes and control commands stay on the
+//! existing USB / BLE paths and never go through this dongle.
 //!
 //! No WiFi credentials, no AP, pure peer-to-peer.
 
