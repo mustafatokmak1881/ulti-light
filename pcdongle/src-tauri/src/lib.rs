@@ -10,7 +10,9 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
 use rustfft::{num_complex::Complex, FftPlanner};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
 use serialport::SerialPortType;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +25,140 @@ const HDR: u8 = 0xAA;
 const FTR: u8 = 0x55;
 const VID_ESPRESSIF: u16 = 0x303A;
 const BAUD: u32 = 115_200;
+
+// ---------------------------------------------------------------------------
+// User settings (persisted locally + pushed to ESP as Bm…)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BandMode {
+    All,
+    Bass,
+    Mid,
+    Treble,
+    Peak,
+}
+
+impl BandMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Bass => "bass",
+            Self::Mid => "mid",
+            Self::Treble => "treble",
+            Self::Peak => "peak",
+        }
+    }
+
+    fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "bass" => Self::Bass,
+            "mid" => Self::Mid,
+            "treble" => Self::Treble,
+            "peak" => Self::Peak,
+            _ => Self::All,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub mode: BandMode,
+    /// Music brightness 0..=100 for each mode (mapped to ESP `Bm`).
+    pub brightness_all: u8,
+    pub brightness_bass: u8,
+    pub brightness_mid: u8,
+    pub brightness_treble: u8,
+    pub brightness_peak: u8,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            mode: BandMode::All,
+            brightness_all: 70,
+            brightness_bass: 70,
+            brightness_mid: 70,
+            brightness_treble: 70,
+            brightness_peak: 70,
+        }
+    }
+}
+
+impl AppSettings {
+    fn clamp(mut self) -> Self {
+        let c = |v: u8| v.min(100);
+        self.brightness_all = c(self.brightness_all);
+        self.brightness_bass = c(self.brightness_bass);
+        self.brightness_mid = c(self.brightness_mid);
+        self.brightness_treble = c(self.brightness_treble);
+        self.brightness_peak = c(self.brightness_peak);
+        self
+    }
+
+    fn brightness_for_mode(&self) -> u8 {
+        match self.mode {
+            BandMode::All => self.brightness_all,
+            BandMode::Bass => self.brightness_bass,
+            BandMode::Mid => self.brightness_mid,
+            BandMode::Treble => self.brightness_treble,
+            BandMode::Peak => self.brightness_peak,
+        }
+    }
+
+    fn bm_line(&self) -> String {
+        format!("Bm{}", self.brightness_for_mode())
+    }
+}
+
+fn settings_path() -> PathBuf {
+    if let Ok(base) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(base).join("UltiLight").join("pcdongle-settings.json");
+    }
+    if let Ok(base) = std::env::var("HOME") {
+        return PathBuf::from(base)
+            .join(".config")
+            .join("UltiLight")
+            .join("pcdongle-settings.json");
+    }
+    PathBuf::from("pcdongle-settings.json")
+}
+
+fn load_settings() -> AppSettings {
+    let path = settings_path();
+    match fs::read_to_string(&path) {
+        Ok(s) => serde_json::from_str::<AppSettings>(&s)
+            .unwrap_or_default()
+            .clamp(),
+        Err(_) => AppSettings::default(),
+    }
+}
+
+fn save_settings(s: &AppSettings) {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(s) {
+        let _ = fs::write(path, json);
+    }
+}
+
+/// Map FFT/peak into the 3-band packet according to selected mode.
+fn filter_bands(mode: BandMode, b: u8, m: u8, t: u8, peak: f32) -> [u8; 3] {
+    match mode {
+        BandMode::All => [b, m, t],
+        BandMode::Bass => [b, 0, 0],
+        BandMode::Mid => [0, m, 0],
+        BandMode::Treble => [0, 0, t],
+        BandMode::Peak => {
+            let p = (peak.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [p, p, p]
+        }
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Shared state
@@ -51,6 +187,10 @@ struct BridgeState {
     last_packet_hex: Mutex<String>,
     /// Peak mono amplitude 0..1 (is there signal at all?).
     peak_level: Mutex<f32>,
+    /// Band mode + per-mode brightness (also mirrored on disk).
+    settings: Mutex<AppSettings>,
+    /// ASCII lines to push over serial (e.g. `Bm70\r\n`) when the port is open.
+    pending_lines: Mutex<Vec<String>>,
 }
 
 impl BridgeState {
@@ -70,7 +210,24 @@ impl BridgeState {
             fft_frames: std::sync::atomic::AtomicU64::new(0),
             last_packet_hex: Mutex::new(String::new()),
             peak_level: Mutex::new(0.0),
+            settings: Mutex::new(load_settings()),
+            pending_lines: Mutex::new(Vec::new()),
         }
+    }
+
+    fn queue_line(&self, line: &str) {
+        let mut g = self.pending_lines.lock();
+        // Keep only the latest brightness/mode pushes if the queue backs up.
+        if g.len() > 16 {
+            g.remove(0);
+        }
+        g.push(line.trim_end_matches(['', '
+']).to_string());
+    }
+
+    fn queue_bm_for_current(&self) {
+        let line = self.settings.lock().bm_line();
+        self.queue_line(&line);
     }
 }
 
@@ -253,17 +410,15 @@ struct Status {
     treble: u8,
     status: String,
     error: String,
-    /// Default output device used for WASAPI loopback capture.
     capture_device: String,
     sample_rate: u32,
-    /// Packets successfully written to the master dongle.
     tx_packets: u64,
-    /// FFT frames computed from captured audio.
     fft_frames: u64,
-    /// Last serial payload as hex (AA BB CC DD 55).
     last_packet_hex: String,
-    /// Instantaneous peak mono amplitude 0..1 after capture.
     peak: f32,
+    mode: String,
+    brightness: u8,
+    settings: AppSettings,
 }
 
 #[tauri::command]
@@ -276,6 +431,7 @@ fn get_status() -> Status {
     let capture_device = st.capture_device.lock().clone();
     let last_packet_hex = st.last_packet_hex.lock().clone();
     let peak = *st.peak_level.lock();
+    let settings = st.settings.lock().clone();
     Status {
         enabled: st.enabled.load(Ordering::SeqCst),
         running: st.running.load(Ordering::SeqCst),
@@ -291,7 +447,58 @@ fn get_status() -> Status {
         fft_frames: st.fft_frames.load(Ordering::Relaxed),
         last_packet_hex,
         peak,
+        mode: settings.mode.as_str().to_string(),
+        brightness: settings.brightness_for_mode(),
+        settings,
     }
+}
+
+#[tauri::command]
+fn get_settings() -> AppSettings {
+    state().settings.lock().clone()
+}
+
+/// Update band mode and/or one brightness slider; persist + push `Bm` to ESP.
+#[tauri::command]
+fn set_settings(settings: AppSettings) -> Result<AppSettings, String> {
+    let st = state();
+    let s = settings.clamp();
+    {
+        *st.settings.lock() = s.clone();
+    }
+    save_settings(&s);
+    st.queue_bm_for_current();
+    Ok(s)
+}
+
+#[tauri::command]
+fn set_band_mode(mode: String) -> Result<AppSettings, String> {
+    let st = state();
+    let mut s = st.settings.lock().clone();
+    s.mode = BandMode::from_str(&mode);
+    s = s.clamp();
+    *st.settings.lock() = s.clone();
+    save_settings(&s);
+    st.queue_bm_for_current();
+    Ok(s)
+}
+
+#[tauri::command]
+fn set_brightness(value: u8) -> Result<AppSettings, String> {
+    let st = state();
+    let mut s = st.settings.lock().clone();
+    let v = value.min(100);
+    match s.mode {
+        BandMode::All => s.brightness_all = v,
+        BandMode::Bass => s.brightness_bass = v,
+        BandMode::Mid => s.brightness_mid = v,
+        BandMode::Treble => s.brightness_treble = v,
+        BandMode::Peak => s.brightness_peak = v,
+    }
+    *st.settings.lock() = s.clone();
+    save_settings(&s);
+    st.queue_bm_for_current();
+    Ok(s)
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +536,8 @@ fn supervisor_loop(st: Arc<BridgeState>) {
                     *st.last_error.lock() = String::new();
                     st.running.store(true, Ordering::SeqCst);
                     st.stop_audio.store(false, Ordering::SeqCst);
+                    // Push current music brightness into ESP flash via master bridge.
+                    st.queue_bm_for_current();
 
                     // Blocks until unplug / stop / write failure
                     if let Err(e) = run_audio_session(st.clone(), port, &path) {
@@ -513,10 +722,30 @@ fn run_audio_session(
         let mid = band_energy(&input, bass_end, mid_end);
         let treb = band_energy(&input, mid_end, treb_end);
 
-        let b = (bass * 12.0).clamp(0.0, 255.0) as u8;
-        let m = (mid * 8.0).clamp(0.0, 255.0) as u8;
-        let t = (treb * 6.0).clamp(0.0, 255.0) as u8;
+        let b_raw = (bass * 12.0).clamp(0.0, 255.0) as u8;
+        let m_raw = (mid * 8.0).clamp(0.0, 255.0) as u8;
+        let t_raw = (treb * 6.0).clamp(0.0, 255.0) as u8;
+        let mode = st.settings.lock().mode;
+        let [b, m, t] = filter_bands(mode, b_raw, m_raw, t_raw, peak);
         *st.levels.lock() = [b, m, t];
+
+        // Flush pending ASCII (Bm…) before the music frame so ESP applies brightness first.
+        {
+            let lines: Vec<String> = {
+                let mut q = st.pending_lines.lock();
+                q.drain(..).collect()
+            };
+            for line in lines {
+                let mut payload = line.into_bytes();
+                payload.push(b'\r');
+                payload.push(b'\n');
+                if let Err(e) = port.write_all(&payload) {
+                    *st.last_error.lock() = format!("Serial cmd: {e}");
+                } else {
+                    let _ = port.flush();
+                }
+            }
+        }
 
         let packet = [HDR, b, m, t, FTR];
         let hex = format!(
@@ -527,6 +756,7 @@ fn run_audio_session(
 
         // Retry a few times on Windows SEM_TIMEOUT (121) instead of tearing the session down.
         match port.write_all(&packet) {
+
             Ok(()) => {
                 write_fail_streak = 0;
                 let _ = port.flush();
@@ -605,7 +835,11 @@ pub fn run() {
             list_ports,
             start_bridge,
             stop_bridge,
-            get_status
+            get_status,
+            get_settings,
+            set_settings,
+            set_band_mode,
+            set_brightness
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

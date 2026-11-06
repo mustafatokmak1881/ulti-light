@@ -2,6 +2,98 @@ const { invoke } = window.__TAURI__.core;
 
 const el = (id) => document.getElementById(id);
 
+const MODE_HINTS = {
+  all: "All: bass + mid + treble birlikte (mevcut davranış)",
+  bass: "Sadece bass → mid/treble 0",
+  mid: "Sadece mid → bass/treble 0",
+  treble: "Sadece treble → bass/mid 0",
+  peak: "Sadece peak (genel ses seviyesi) → üç bant eşit",
+};
+
+let currentMode = "all";
+let brightnessByMode = {
+  all: 70,
+  bass: 70,
+  mid: 70,
+  treble: 70,
+  peak: 70,
+};
+let brightnessTimer = null;
+let settingsReady = false;
+
+function brightnessKey(mode) {
+  return `brightness_${mode}`;
+}
+
+function applyModeUi(mode) {
+  currentMode = mode;
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+  el("mode-label").textContent = mode;
+  el("mode-hint").textContent = MODE_HINTS[mode] || "";
+  const v = brightnessByMode[mode] ?? 70;
+  el("brightness").value = String(v);
+  el("brightness-val").textContent = String(v);
+}
+
+async function loadSettings() {
+  try {
+    const s = await invoke("get_settings");
+    brightnessByMode = {
+      all: s.brightness_all,
+      bass: s.brightness_bass,
+      mid: s.brightness_mid,
+      treble: s.brightness_treble,
+      peak: s.brightness_peak,
+    };
+    applyModeUi(s.mode || "all");
+    settingsReady = true;
+  } catch (e) {
+    el("error-line").textContent = String(e);
+    settingsReady = true;
+  }
+}
+
+async function changeMode(mode) {
+  applyModeUi(mode);
+  try {
+    const s = await invoke("set_band_mode", { mode });
+    brightnessByMode = {
+      all: s.brightness_all,
+      bass: s.brightness_bass,
+      mid: s.brightness_mid,
+      treble: s.brightness_treble,
+      peak: s.brightness_peak,
+    };
+    applyModeUi(s.mode);
+  } catch (e) {
+    el("error-line").textContent = String(e);
+  }
+}
+
+function onBrightnessInput() {
+  const v = Number(el("brightness").value);
+  el("brightness-val").textContent = String(v);
+  brightnessByMode[currentMode] = v;
+  if (!settingsReady) return;
+  clearTimeout(brightnessTimer);
+  brightnessTimer = setTimeout(async () => {
+    try {
+      const s = await invoke("set_brightness", { value: v });
+      brightnessByMode = {
+        all: s.brightness_all,
+        bass: s.brightness_bass,
+        mid: s.brightness_mid,
+        treble: s.brightness_treble,
+        peak: s.brightness_peak,
+      };
+    } catch (e) {
+      el("error-line").textContent = String(e);
+    }
+  }, 120);
+}
+
 async function refreshPorts() {
   try {
     const ports = await invoke("list_ports");
@@ -49,10 +141,10 @@ async function stopBridge() {
   el("btn-stop").disabled = true;
 }
 
-function setBar(id, valId, value, max = 255) {
-  const pct = Math.round((value / max) * 100);
+function setBar(id, valId, value) {
+  const pct = Math.round((value / 255) * 100);
   el(id).style.width = Math.min(100, pct) + "%";
-  el(valId).textContent = typeof value === "number" && max === 255 ? value : value;
+  el(valId).textContent = value;
 }
 
 async function pollStatus() {
@@ -74,10 +166,7 @@ async function pollStatus() {
     el("fft-frames").textContent = String(s.fft_frames ?? 0);
     el("tx-packets").textContent = String(s.tx_packets ?? 0);
     el("last-pkt").textContent = s.last_packet_hex || "—";
-
-    // Visual cue: packet hex turns green when non-zero levels are flowing
-    const live = (s.bass | s.mid | s.treble) > 0;
-    el("last-pkt").classList.toggle("live", live);
+    el("last-pkt").classList.toggle("live", (s.bass | s.mid | s.treble) > 0);
 
     if (s.enabled) {
       el("btn-start").disabled = true;
@@ -93,6 +182,11 @@ window.addEventListener("DOMContentLoaded", () => {
   el("btn-refresh").addEventListener("click", refreshPorts);
   el("btn-start").addEventListener("click", startBridge);
   el("btn-stop").addEventListener("click", stopBridge);
+  el("brightness").addEventListener("input", onBrightnessInput);
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => changeMode(btn.dataset.mode));
+  });
+  loadSettings();
   refreshPorts();
   setInterval(pollStatus, 80);
   setInterval(() => {

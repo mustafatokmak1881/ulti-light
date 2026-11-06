@@ -10,7 +10,7 @@
   <body>
     <main class="container">
       <h1>UltiLight Music Dongle</h1>
-      <p class="subtitle">Sistem sesi (hoparlör / kulaklık) → FFT → USB Master → ESP-NOW</p>
+      <p class="subtitle">Sistem sesi → FFT → USB Master → ESP-NOW</p>
 
       <section class="card">
         <label for="port-select">Seri Port</label>
@@ -28,6 +28,27 @@
 
         <p id="status-line" class="status">Kapalı</p>
         <p id="error-line" class="error"></p>
+      </section>
+
+      <section class="card">
+        <label>Bant kaynağı</label>
+        <div class="mode-row" id="mode-row">
+          <button type="button" class="mode-btn" data-mode="all">All</button>
+          <button type="button" class="mode-btn" data-mode="bass">Bass</button>
+          <button type="button" class="mode-btn" data-mode="mid">Mid</button>
+          <button type="button" class="mode-btn" data-mode="treble">Treble</button>
+          <button type="button" class="mode-btn" data-mode="peak">Peak</button>
+        </div>
+        <p class="mode-hint" id="mode-hint">All: bass+mid+treble birlikte</p>
+
+        <label for="brightness" class="bright-label">
+          Parlaklık (<span id="mode-label">all</span>) — <span id="brightness-val">70</span>%
+        </label>
+        <input id="brightness" type="range" min="0" max="100" value="70" />
+        <p class="mode-hint">
+          Her modun kendi parlaklığı vardır. Değer ESP’ye <code>Bm</code> olarak yazılır ve
+          flash’ta saklanır; uygulama yeniden açılınca da aynı ayar yüklenir.
+        </p>
       </section>
 
       <section class="card meters">
@@ -54,7 +75,7 @@
       </section>
 
       <section class="card diag">
-        <h2>Giden veri (doğrulama)</h2>
+        <h2>Giden veri</h2>
         <dl class="kv">
           <dt>Capture</dt>
           <dd id="cap-device">—</dd>
@@ -67,18 +88,7 @@
           <dt>Son paket</dt>
           <dd id="last-pkt" class="mono">—</dd>
         </dl>
-        <p class="diag-hint">
-          Müzik çalarken <strong>Peak</strong> ve barlar hareket etmeli;
-          <strong>TX packets</strong> artmalı; son paket
-          <code>AA .. .. .. 55</code> formatında olmalı.
-          Peak 0’da kalıyorsa Windows varsayılan çıkış cihazı yanlış veya sessiz.
-        </p>
       </section>
-
-      <p class="hint">
-        Capture, varsayılan <strong>çıkış</strong> cihazından (hoparlör veya kulaklık) WASAPI
-        loopback ile alınır — mikrofon gerekmez. Oyun / idle efektleri bu uygulamadan geçmez.
-      </p>
     </main>
   </body>
 </html>

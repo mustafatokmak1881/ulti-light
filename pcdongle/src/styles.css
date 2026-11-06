@@ -207,3 +207,40 @@ button.primary:hover:not(:disabled) {
   padding: 1px 5px;
   border-radius: 4px;
 }
+
+.mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mode-btn {
+  flex: 1 1 auto;
+  min-width: 56px;
+  padding: 0.45em 0.6em;
+  font-size: 0.85rem;
+}
+
+.mode-btn.active {
+  background: #2b5cff;
+  border-color: #2b5cff;
+  font-weight: 600;
+}
+
+.mode-hint {
+  margin: 0 0 12px;
+  font-size: 0.75rem;
+  color: #7a8088;
+  line-height: 1.4;
+}
+
+.bright-label {
+  margin-top: 4px;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: #2b5cff;
+  margin: 4px 0 8px;
+}
