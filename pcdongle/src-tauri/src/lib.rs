@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::Serialize;
 use serialport::SerialPortType;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -40,6 +40,17 @@ struct BridgeState {
     last_error: Mutex<String>,
     status_text: Mutex<String>,
     stop_audio: AtomicBool,
+    /// WASAPI loopback capture device (default output: speakers or headphones).
+    capture_device: Mutex<String>,
+    sample_rate: std::sync::atomic::AtomicU32,
+    /// Packets successfully written to the master dongle USB serial.
+    tx_packets: std::sync::atomic::AtomicU64,
+    /// FFT frames processed from captured audio.
+    fft_frames: std::sync::atomic::AtomicU64,
+    /// Last USB payload hex, e.g. "AA 3C 12 08 55".
+    last_packet_hex: Mutex<String>,
+    /// Peak mono amplitude 0..1 (is there signal at all?).
+    peak_level: Mutex<f32>,
 }
 
 impl BridgeState {
@@ -53,6 +64,12 @@ impl BridgeState {
             last_error: Mutex::new(String::new()),
             status_text: Mutex::new("Kapalı".into()),
             stop_audio: AtomicBool::new(false),
+            capture_device: Mutex::new(String::new()),
+            sample_rate: std::sync::atomic::AtomicU32::new(0),
+            tx_packets: std::sync::atomic::AtomicU64::new(0),
+            fft_frames: std::sync::atomic::AtomicU64::new(0),
+            last_packet_hex: Mutex::new(String::new()),
+            peak_level: Mutex::new(0.0),
         }
     }
 }
@@ -231,32 +248,43 @@ struct Status {
     enabled: bool,
     running: bool,
     port: String,
-    force_port: String,
     bass: u8,
     mid: u8,
     treble: u8,
     status: String,
     error: String,
+    /// Default output device used for WASAPI loopback capture.
+    capture_device: String,
+    sample_rate: u32,
+    /// Packets successfully written to the master dongle.
+    tx_packets: u64,
+    /// FFT frames computed from captured audio.
+    fft_frames: u64,
+    /// Last serial payload as hex (AA BB CC DD 55).
+    last_packet_hex: String,
+    /// Instantaneous peak mono amplitude 0..1 after capture.
+    peak: f32,
 }
 
 #[tauri::command]
 fn get_status() -> Status {
     let st = state();
     let levels = *st.levels.lock();
-    let port = st.port_name.lock().clone();
-    let force_port = st.force_port.lock().clone();
-    let status = st.status_text.lock().clone();
-    let error = st.last_error.lock().clone();
     Status {
         enabled: st.enabled.load(Ordering::SeqCst),
         running: st.running.load(Ordering::SeqCst),
-        port,
-        force_port,
+        port: st.port_name.lock().clone(),
         bass: levels[0],
         mid: levels[1],
         treble: levels[2],
-        status,
-        error,
+        status: st.status_text.lock().clone(),
+        error: st.last_error.lock().clone(),
+        capture_device: st.capture_device.lock().clone(),
+        sample_rate: st.sample_rate.load(Ordering::Relaxed),
+        tx_packets: st.tx_packets.load(Ordering::Relaxed),
+        fft_frames: st.fft_frames.load(Ordering::Relaxed),
+        last_packet_hex: st.last_packet_hex.lock().clone(),
+        peak: *st.peak_level.lock(),
     }
 }
 
@@ -330,28 +358,76 @@ fn run_audio_session(
     mut port: Box<dyn serialport::SerialPort>,
     path: &str,
 ) -> Result<(), String> {
+    // WASAPI loopback: capture default *output* (speakers OR headphones —
+    // whatever Windows is currently routing to). Same idea as desktop music_react.
     let host = cpal::default_host();
     let device = host
-        .default_input_device()
-        .ok_or("Ses giriş cihazı yok (Stereo Mix / loopback)?")?;
+        .default_output_device()
+        .ok_or("Varsayılan hoparlör/kulaklık (output) bulunamadı")?;
+    let dev_name = device
+        .name()
+        .unwrap_or_else(|_| "<unknown>".into());
     let config = device
-        .default_input_config()
-        .map_err(|e| format!("Audio config: {e}"))?;
+        .default_output_config()
+        .map_err(|e| format!("default_output_config ({dev_name}): {e}"))?;
+    let sample_format = config.sample_format();
     let sample_rate = config.sample_rate().0 as f32;
     let channels = config.channels() as usize;
 
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(4);
+    *st.capture_device.lock() = dev_name.clone();
+    st.sample_rate.store(sample_rate as u32, Ordering::Relaxed);
+    st.tx_packets.store(0, Ordering::Relaxed);
+    st.fft_frames.store(0, Ordering::Relaxed);
+    *st.last_packet_hex.lock() = String::new();
+    *st.peak_level.lock() = 0.0;
+    *st.status_text.lock() = format!("Bağlı: {path} | capture: {dev_name}");
+    eprintln!(
+        "[pcdongle] loopback on \"{dev_name}\" @ {sample_rate} Hz ch={channels} → serial {path}"
+    );
+
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(8);
     let err_fn = |err| eprintln!("[pcdongle] audio error: {err}");
 
-    let stream = match config.sample_format() {
+    let mut stream_config: cpal::StreamConfig = config.clone().into();
+    let target_buf = (sample_rate as u32 / 150).max(128);
+    stream_config.buffer_size = cpal::BufferSize::Fixed(target_buf);
+
+    let stream = match sample_format {
         cpal::SampleFormat::F32 => {
-            build_stream::<f32>(&device, &config.into(), tx, channels, err_fn)?
+            match build_stream::<f32>(&device, &stream_config, tx.clone(), channels, err_fn) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[pcdongle] Fixed buffer failed ({e}), default buffer");
+                    let fallback: cpal::StreamConfig = config.into();
+                    build_stream::<f32>(&device, &fallback, tx, channels, |err| {
+                        eprintln!("[pcdongle] audio error: {err}")
+                    })?
+                }
+            }
         }
         cpal::SampleFormat::I16 => {
-            build_stream::<i16>(&device, &config.into(), tx, channels, err_fn)?
+            match build_stream::<i16>(&device, &stream_config, tx.clone(), channels, err_fn) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[pcdongle] Fixed buffer failed ({e}), default buffer");
+                    let fallback: cpal::StreamConfig = config.into();
+                    build_stream::<i16>(&device, &fallback, tx, channels, |err| {
+                        eprintln!("[pcdongle] audio error: {err}")
+                    })?
+                }
+            }
         }
         cpal::SampleFormat::U16 => {
-            build_stream::<u16>(&device, &config.into(), tx, channels, err_fn)?
+            match build_stream::<u16>(&device, &stream_config, tx.clone(), channels, err_fn) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[pcdongle] Fixed buffer failed ({e}), default buffer");
+                    let fallback: cpal::StreamConfig = config.into();
+                    build_stream::<u16>(&device, &fallback, tx, channels, |err| {
+                        eprintln!("[pcdongle] audio error: {err}")
+                    })?
+                }
+            }
         }
         other => return Err(format!("Unsupported format: {other:?}")),
     };
@@ -403,11 +479,22 @@ fn run_audio_session(
             continue;
         }
 
+        // Peak for UI: is *any* audio present on the loopback path?
+        let mut peak = 0.0f32;
+        for &s in &mono[..FFT_SIZE] {
+            let a = s.abs();
+            if a > peak {
+                peak = a;
+            }
+        }
+        *st.peak_level.lock() = peak;
+
         let mut input: Vec<Complex<f32>> = mono[..FFT_SIZE]
             .iter()
             .map(|&s| Complex { re: s, im: 0.0 })
             .collect();
         fft.process(&mut input);
+        st.fft_frames.fetch_add(1, Ordering::Relaxed);
 
         let bin_hz = sample_rate / FFT_SIZE as f32;
         let bass_end = ((150.0 / bin_hz) as usize).max(2);
@@ -426,12 +513,18 @@ fn run_audio_session(
         *st.levels.lock() = [b, m, t];
 
         let packet = [HDR, b, m, t, FTR];
+        let hex = format!(
+            "{:02X} {:02X} {:02X} {:02X} {:02X}",
+            packet[0], packet[1], packet[2], packet[3], packet[4]
+        );
+        *st.last_packet_hex.lock() = hex;
+
         // Retry a few times on Windows SEM_TIMEOUT (121) instead of tearing the session down.
-        // A single timeout is common right after open / during brief USB stalls.
         match port.write_all(&packet) {
             Ok(()) => {
                 write_fail_streak = 0;
                 let _ = port.flush();
+                st.tx_packets.fetch_add(1, Ordering::Relaxed);
             }
             Err(e) => {
                 write_fail_streak = write_fail_streak.saturating_add(1);
@@ -439,7 +532,6 @@ fn run_audio_session(
                 if write_fail_streak >= 8 {
                     return Err(format!("Serial yazma arka arkaya başarısız: {e}"));
                 }
-                // Back off briefly; do not reconnect yet.
                 thread::sleep(Duration::from_millis(30));
                 continue;
             }

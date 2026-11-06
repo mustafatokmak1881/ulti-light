@@ -10,7 +10,7 @@
   <body>
     <main class="container">
       <h1>UltiLight Music Dongle</h1>
-      <p class="subtitle">Sistem sesi → FFT → ESP32-C3 Master (sadece müzik)</p>
+      <p class="subtitle">Sistem sesi (hoparlör / kulaklık) → FFT → USB Master → ESP-NOW</p>
 
       <section class="card">
         <label for="port-select">Seri Port</label>
@@ -46,12 +46,38 @@
           <div class="bar"><div id="bar-treble" class="fill treble"></div></div>
           <span id="val-treble">0</span>
         </div>
+        <div class="meter">
+          <span>Peak</span>
+          <div class="bar"><div id="bar-peak" class="fill peak"></div></div>
+          <span id="val-peak">0</span>
+        </div>
+      </section>
+
+      <section class="card diag">
+        <h2>Giden veri (doğrulama)</h2>
+        <dl class="kv">
+          <dt>Capture</dt>
+          <dd id="cap-device">—</dd>
+          <dt>Sample rate</dt>
+          <dd id="cap-rate">—</dd>
+          <dt>FFT frames</dt>
+          <dd id="fft-frames">0</dd>
+          <dt>TX packets</dt>
+          <dd id="tx-packets">0</dd>
+          <dt>Son paket</dt>
+          <dd id="last-pkt" class="mono">—</dd>
+        </dl>
+        <p class="diag-hint">
+          Müzik çalarken <strong>Peak</strong> ve barlar hareket etmeli;
+          <strong>TX packets</strong> artmalı; son paket
+          <code>AA .. .. .. 55</code> formatında olmalı.
+          Peak 0’da kalıyorsa Windows varsayılan çıkış cihazı yanlış veya sessiz.
+        </p>
       </section>
 
       <p class="hint">
-        <strong>Otomatik</strong> seçiliyken Espressif (VID 0x303A) dongle’ı taranır ve
-        bağlanır; çıkınca yeniden arar. İstersen elle COM seçebilirsin.
-        Oyun / idle efektleri bu uygulamadan geçmez.
+        Capture, varsayılan <strong>çıkış</strong> cihazından (hoparlör veya kulaklık) WASAPI
+        loopback ile alınır — mikrofon gerekmez. Oyun / idle efektleri bu uygulamadan geçmez.
       </p>
     </main>
   </body>

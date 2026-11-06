@@ -155,3 +155,55 @@ button.primary:hover:not(:disabled) {
   text-align: center;
   line-height: 1.5;
 }
+
+.fill.peak { background: linear-gradient(90deg, #9aa0a6, #e8eaed); }
+
+.diag h2 {
+  margin: 0 0 12px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #c4c7cc;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.kv dt {
+  margin: 0;
+  color: #9aa0a6;
+}
+
+.kv dd {
+  margin: 0;
+  color: #e8eaed;
+  word-break: break-all;
+}
+
+.mono {
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+
+.mono.live {
+  color: #81c995;
+  font-weight: 600;
+}
+
+.diag-hint {
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  color: #7a8088;
+  line-height: 1.45;
+}
+
+.diag-hint code {
+  font-size: 0.72rem;
+  background: #1a1e28;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
