@@ -221,8 +221,8 @@ impl BridgeState {
         if g.len() > 16 {
             g.remove(0);
         }
-        g.push(line.trim_end_matches(['', '
-']).to_string());
+        let cleaned = line.trim().trim_end_matches(['\r', '\n']);
+        g.push(cleaned.to_string());
     }
 
     fn queue_bm_for_current(&self) {
