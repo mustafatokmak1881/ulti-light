@@ -148,7 +148,7 @@ async fn main(_spawner: Spawner) {
 
     // Radio for ESP-NOW only — no STA association, no BLE.
     crate::ulti_log::stage("espnow", "wifi::new for ESP-NOW radio");
-    let (_controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default())
+    let (mut controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default())
     {
         Ok(w) => {
             crate::ulti_log::ok("espnow", "wifi::new ok");
@@ -162,6 +162,16 @@ async fn main(_spawner: Spawner) {
             }
         }
     };
+
+    // Max TX (also helps RX AGC / link budget on some C3 boards). 84 → 20 dBm.
+    match controller.set_max_tx_power(84) {
+        Ok(()) => {
+            println!("[espnow] max_tx_power=20 dBm");
+            crate::ulti_log::ok("espnow", "TX 20 dBm");
+        }
+        Err(e) => println!("[espnow] set_max_tx_power failed: {:?}", e),
+    }
+    let _controller = controller;
 
     crate::ulti_log::stage("run", "join(device_loop + ESP-NOW RX)");
     join(

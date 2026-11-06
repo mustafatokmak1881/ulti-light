@@ -180,7 +180,12 @@ pub async fn run(esp_now: EspNow<'static>) {
             crate::ulti_log::fail("espnow", "set_channel failed");
         }
     }
-    println!("[espnow] RX task up — pure ESP-NOW (M/S/C)");
+    // Match master rate — keeps both ends on the same PHY assumption.
+    match esp_now.set_rate(esp_radio::esp_now::WifiPhyRate::Rate1mL) {
+        Ok(()) => println!("[espnow] rate=1 Mbps long"),
+        Err(e) => println!("[espnow] set_rate failed: {:?}", e),
+    }
+    println!("[espnow] RX task up — pure ESP-NOW (M/S/C) ch={}", ESPNOW_CHANNEL);
     crate::ulti_log::ok("espnow", "RX ready pure ESP-NOW");
 
     let mut last_log = Instant::now();

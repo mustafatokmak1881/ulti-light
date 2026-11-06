@@ -113,7 +113,7 @@ async fn main(_spawner: embassy_executor::Spawner) {
     let (mut usb_rx, mut usb_tx) = serial.split();
     usb_write(&mut usb_tx, b"[master] USB ready\r\n");
 
-    let (_controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default())
+    let (mut controller, interfaces) = match esp_radio::wifi::new(peripherals.WIFI, Default::default())
     {
         Ok(w) => w,
         Err(e) => {
@@ -125,14 +125,31 @@ async fn main(_spawner: embassy_executor::Spawner) {
         }
     };
 
+    // Max legal TX power: unit is 0.25 dBm, 84 → 20 dBm. Helps SuperMini PCB antennas.
+    match controller.set_max_tx_power(84) {
+        Ok(()) => {
+            println!("[master] max_tx_power=20 dBm");
+            usb_write(&mut usb_tx, b"[master] TX 20dBm\r\n");
+        }
+        Err(e) => println!("[master] set_max_tx_power failed: {:?}", e),
+    }
+
+    // Keep controller alive for the radio lifetime.
+    let _controller = controller;
+
     let mut esp_now = interfaces.esp_now;
     match esp_now.set_channel(ESPNOW_CHANNEL) {
         Ok(()) => println!("[master] ESP-NOW channel={}", ESPNOW_CHANNEL),
         Err(e) => println!("[master] set_channel failed: {:?}", e),
     }
+    // Lowest robust 802.11 rate → better range through weak onboard antennas.
+    match esp_now.set_rate(esp_radio::esp_now::WifiPhyRate::Rate1mL) {
+        Ok(()) => println!("[master] ESP-NOW rate=1 Mbps long"),
+        Err(e) => println!("[master] set_rate failed: {:?}", e),
+    }
 
     println!("[master] ESP-NOW ready — full command + music bridge");
-    usb_write(&mut usb_tx, b"[master] ESP-NOW ready (M/S/C)\r\n");
+    usb_write(&mut usb_tx, b"[master] ESP-NOW ready (M/S/C) 20dBm 1M\r\n");
 
     // --- parsers ---
     // legacy 3-band: state 0..4
