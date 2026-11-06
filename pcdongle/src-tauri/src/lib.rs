@@ -725,8 +725,15 @@ fn run_audio_session(
         let b_raw = (bass * 12.0).clamp(0.0, 255.0) as u8;
         let m_raw = (mid * 8.0).clamp(0.0, 255.0) as u8;
         let t_raw = (treb * 6.0).clamp(0.0, 255.0) as u8;
-        let mode = st.settings.lock().mode;
-        let [b, m, t] = filter_bands(mode, b_raw, m_raw, t_raw, peak);
+        let settings = st.settings.lock().clone();
+        let mode = settings.mode;
+        let bright = settings.brightness_for_mode() as u16; // 0..=100
+        let [b0, m0, t0] = filter_bands(mode, b_raw, m_raw, t_raw, peak);
+        // Scale packet levels by brightness % so 250 @ 50% → 125 (PC-side, not only Bm on ESP).
+        let scale = |v: u8| -> u8 { ((v as u16 * bright) / 100).min(255) as u8 };
+        let b = scale(b0);
+        let m = scale(m0);
+        let t = scale(t0);
         *st.levels.lock() = [b, m, t];
 
         // Flush pending ASCII (Bm…) before the music frame so ESP applies brightness first.
