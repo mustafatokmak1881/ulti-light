@@ -270,21 +270,27 @@ struct Status {
 fn get_status() -> Status {
     let st = state();
     let levels = *st.levels.lock();
+    let port = st.port_name.lock().clone();
+    let status = st.status_text.lock().clone();
+    let error = st.last_error.lock().clone();
+    let capture_device = st.capture_device.lock().clone();
+    let last_packet_hex = st.last_packet_hex.lock().clone();
+    let peak = *st.peak_level.lock();
     Status {
         enabled: st.enabled.load(Ordering::SeqCst),
         running: st.running.load(Ordering::SeqCst),
-        port: st.port_name.lock().clone(),
+        port,
         bass: levels[0],
         mid: levels[1],
         treble: levels[2],
-        status: st.status_text.lock().clone(),
-        error: st.last_error.lock().clone(),
-        capture_device: st.capture_device.lock().clone(),
+        status,
+        error,
+        capture_device,
         sample_rate: st.sample_rate.load(Ordering::Relaxed),
         tx_packets: st.tx_packets.load(Ordering::Relaxed),
         fft_frames: st.fft_frames.load(Ordering::Relaxed),
-        last_packet_hex: st.last_packet_hex.lock().clone(),
-        peak: *st.peak_level.lock(),
+        last_packet_hex,
+        peak,
     }
 }
 
